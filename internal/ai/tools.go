@@ -189,7 +189,19 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 					if a != nil && a.Config != nil {
 						memMB = clampMemMB(a.Config.ExecMemoryMB)
 					}
-					return runExec(ctx, dir, command, clampTimeout(timeout), memMB, argBool(args, "background"))
+					owner := ExecOwner{}
+					if opts != nil {
+						owner.ChatKey = opts.ChatID
+						owner.DeliveryChatID = opts.DeliveryChatID
+						if owner.DeliveryChatID == 0 {
+							owner.DeliveryChatID = opts.ChatID
+						}
+						owner.Channel = opts.Channel
+						if opts.User != nil {
+							owner.UserID = opts.User.ID
+						}
+					}
+					return runExec(ctx, dir, command, clampTimeout(timeout), memMB, argBool(args, "background"), owner)
 				default:
 					return errVal(outputErr("run_shell_command.unsupported_action", action))
 				}

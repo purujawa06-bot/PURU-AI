@@ -800,13 +800,28 @@ func processChat(ctx context.Context, agent *ai.Agent, hist *history.Store, mem 
 	opts := &ai.ProcessOptions{ChatID: chatID, Channel: "cli"}
 	if cfg.ShowToolsPreview() {
 		opts.OnTool = func(name string, args map[string]any) {
-			fmt.Printf("🔧 %s\n", name)
+			fmt.Printf("?? %s\n", name)
 		}
 	}
+	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+		if mem.Model == nil && agent != nil {
+			mem.Model = agent.Client
+		}
+		if _, err := mem.Compact(ctx, msgs); err != nil {
+			return nil, err
+		}
+		kept := messages.KeepLastExchange(msgs)
+		_ = hist.Set(chatID, kept)
+		return kept, nil
+	}
 	res := agent.ProcessMessage(ctx, p, stored, opts)
-	saved := append(append([]*messages.Message{}, stored...), userMsg(p)...)
-	// Keep as-is; no prune — compaction handles it.
-	saved = append(saved, messages.SanitizeHistoryMessages(res.ResponseMessages)...)
+	var saved []*messages.Message
+	if len(res.PersistHistory) > 0 {
+		saved = messages.SanitizeHistoryMessages(res.PersistHistory)
+	} else {
+		saved = append(append([]*messages.Message{}, stored...), userMsg(p)...)
+		saved = append(saved, messages.SanitizeHistoryMessages(res.ResponseMessages)...)
+	}
 	_ = hist.Set(chatID, saved)
 	return res.Text
 }

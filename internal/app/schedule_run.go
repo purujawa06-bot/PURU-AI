@@ -46,16 +46,33 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 	if job.UserID != 0 {
 		opts.User = &ai.TelegramUser{ID: job.UserID}
 	}
+	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+		if a.mem.Model == nil && a.agent != nil {
+			a.mem.Model = a.agent.Client
+		}
+		if _, err := a.mem.Compact(ctx, msgs); err != nil {
+			return nil, err
+		}
+		kept := messages.KeepLastExchange(msgs)
+		_ = a.hist.Set(job.ChatID, kept)
+		return kept, nil
+	}
 	res := a.agent.ProcessMessage(ctx, prompt, stored, opts)
 	if ctx.Err() != nil {
+		a.flushPendingBackgroundExecNotices(ai.ExecOwner{ChatKey: job.ChatID, DeliveryChatID: job.ChatID, UserID: job.UserID, Channel: "schedule"})
 		return ctx.Err()
 	}
-	saved := make([]*messages.Message, 0, len(stored)+1+len(res.ResponseMessages))
-	saved = append(saved, stored...)
-	userMsg := &messages.Message{Role: "user"}
-	messages.SetContentString(userMsg, prompt)
-	saved = append(saved, userMsg)
-	saved = append(saved, messages.SanitizeHistoryMessages(res.ResponseMessages)...)
+	var saved []*messages.Message
+	if len(res.PersistHistory) > 0 {
+		saved = messages.SanitizeHistoryMessages(res.PersistHistory)
+	} else {
+		saved = make([]*messages.Message, 0, len(stored)+1+len(res.ResponseMessages))
+		saved = append(saved, stored...)
+		userMsg := &messages.Message{Role: "user"}
+		messages.SetContentString(userMsg, prompt)
+		saved = append(saved, userMsg)
+		saved = append(saved, messages.SanitizeHistoryMessages(res.ResponseMessages)...)
+	}
 	_ = a.hist.Set(job.ChatID, saved)
 
 	text := strings.TrimSpace(res.Text)
@@ -63,17 +80,21 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 		text = "Scheduled task finished with no output."
 	}
 	header := "⏰ " + label + "\n"
+	var sendErr error
 	if a.tg == nil {
 		log.Printf("[schedule] no telegram client, result for chat %d: %.120s", job.ChatID, text)
-		return nil
+	} else {
+		full := header + text
+		if len(full) > maxMessageLength {
+			_ = a.tg.SendFile(ctx, job.ChatID, "schedule.md", []byte(full), "Scheduled task output.")
+		} else {
+			_, sendErr = a.tg.SendMessage(ctx, job.ChatID, full, nil)
+		}
 	}
-	full := header + text
-	if len(full) > maxMessageLength {
-		_ = a.tg.SendFile(ctx, job.ChatID, "schedule.md", []byte(full), "Scheduled task output.")
-		return nil
-	}
-	_, err := a.tg.SendMessage(ctx, job.ChatID, full, nil)
-	return err
+	owner := ai.ExecOwner{ChatKey: job.ChatID, DeliveryChatID: job.ChatID, UserID: job.UserID, Channel: "schedule"}
+	a.flushPendingBackgroundExecNotices(owner)
+	a.flushPendingInjectedPrompts(owner)
+	return sendErr
 }
 
 // FormatScheduleList renders jobs for /sched output.

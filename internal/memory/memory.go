@@ -37,13 +37,18 @@ const MaxSummaries = 20
 // summarizePrompt asks the model for a compact markdown summary of a
 // conversation transcript. English: summaries are injected into the
 // English system prompt.
-const summarizePrompt = `Summarize the conversation below into concise markdown (max ~400 words). ` +
-	`Focus on extracting lasting facts, task progress, and pending items. ` +
-	`Sections: ## Key facts (stable user info, preferences, decisions with reasons), ` +
-	`## Done (tasks completed + specific outcomes), ` +
-	`## Pending (open tasks, unanswered questions, ending with Next: immediate next step), ` +
-	`## Notes (gotchas, env quirks, tool limits for future turns). ` +
-	`Skip empty sections. No preamble, just the markdown.\n\n`
+const summarizePrompt = `Summarize the conversation below into concise markdown. ` +
+	`Use ONLY these sections, in this exact order:\n` +
+	`# goal\n` +
+	`# complete\n` +
+	`# next-move\n` +
+	`# relevant-file\n\n` +
+	`Rules:\n` +
+	`- # goal: current user goal/context.\n` +
+	`- # complete: what is already done.\n` +
+	`- # next-move: immediate next step(s).\n` +
+	`- # relevant-file: relevant files/paths; if none, write "- (none)".\n` +
+	`- Do not add any other sections or preamble.\n\n`
 
 type Manager struct {
 	Workspace string

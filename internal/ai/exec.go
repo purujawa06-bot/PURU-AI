@@ -28,6 +28,10 @@ type execSession struct {
 	IsRunning     bool
 	TimedOut      bool
 	MemoryLimited bool
+	Command       string
+	Owner         ExecOwner
+	Background    bool
+	Notified      bool
 	// killOnce guarantees the TERM-first escalation is scheduled exactly
 	// once even when timeout, parent-cancel and kill race each other.
 	killOnce sync.Once
@@ -191,7 +195,7 @@ func (s *execSession) finish(timedOut bool, memLimited bool) {
 // memory budget for the whole process group. The process starts in its own
 // process group (unix) so timeout/memory kills hit the PID group, not just
 // the shell — children can't leak RAM.
-func runExec(parent context.Context, dir, command string, timeoutSec, memMB int, background bool) (any, error) {
+func runExec(parent context.Context, dir, command string, timeoutSec, memMB int, background bool, owner ExecOwner) (any, error) {
 	if strings.TrimSpace(command) == "" {
 		return execResult{Success: false, ExitCode: -1, Output: outputText("run_shell_command.empty_command")}, nil
 	}
@@ -228,12 +232,15 @@ func runExec(parent context.Context, dir, command string, timeoutSec, memMB int,
 
 	sessionID := fmt.Sprintf("sess_%d", time.Now().UnixNano())
 	sess := &execSession{
-		ID:        sessionID,
-		Cmd:       cmd,
-		Output:    outW,
-		Cancel:    cancel,
-		StartTime: time.Now(),
-		IsRunning: true,
+		ID:         sessionID,
+		Cmd:        cmd,
+		Output:     outW,
+		Cancel:     cancel,
+		StartTime:  time.Now(),
+		IsRunning:  true,
+		Command:    command,
+		Owner:      owner,
+		Background: background,
 	}
 
 	sessionsMu.Lock()
@@ -256,13 +263,44 @@ func runExec(parent context.Context, dir, command string, timeoutSec, memMB int,
 		cancel()
 
 		timedOut := ctx.Err() == context.DeadlineExceeded
-		sess.finish(timedOut, memKilled.Load())
+		memLimited := memKilled.Load()
+		sess.finish(timedOut, memLimited)
 		if timedOut {
 			// Background runs have no blocking loop watching ctx, so the
 			// group outlives the shell here without this escalation.
 			// TERM-first: the shell (if still alive) reaps its children,
 			// leftovers are SIGKILLed by the timer, orphans by the reaper.
 			sess.requestTerminate(pid)
+		}
+		if background {
+			sess.mu.Lock()
+			already := sess.Notified
+			if !already {
+				sess.Notified = true
+			}
+			owner := sess.Owner
+			commandText := sess.Command
+			startTime := sess.StartTime
+			sess.mu.Unlock()
+			if !already && owner.ChatKey != 0 {
+				exitCode := -1
+				success := false
+				if cmd.ProcessState != nil {
+					exitCode = cmd.ProcessState.ExitCode()
+					success = cmd.ProcessState.Success() && !timedOut && !memLimited
+				}
+				emitBackgroundExecCompletion(ExecCompletionEvent{
+					SessionID:     sessionID,
+					Command:       commandText,
+					Owner:         owner,
+					ExitCode:      exitCode,
+					Success:       success,
+					TimedOut:      timedOut,
+					MemoryLimited: memLimited,
+					Output:        outW.String(),
+					Duration:      time.Since(startTime),
+				})
+			}
 		}
 	}()
 

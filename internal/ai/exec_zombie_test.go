@@ -105,7 +105,7 @@ func TestTerminateGroupKillsTree(t *testing.T) {
 // live processes behind in its group.
 func TestKillExecTreeLeavesNoLiveMembers(t *testing.T) {
 	requireSh(t)
-	out, _ := runExec(context.Background(), t.TempDir(), "sleep 30 & sleep 30 & wait", 60, 64, true)
+	out, _ := runExec(context.Background(), t.TempDir(), "sleep 30 & sleep 30 & wait", 60, 64, true, ExecOwner{})
 	m, _ := out.(map[string]any)
 	sid, _ := m["sessionId"].(string)
 	if sid == "" {
@@ -131,7 +131,7 @@ func TestKillExecTreeLeavesNoLiveMembers(t *testing.T) {
 func TestRunExecTimeoutTreeReportsTimedOut(t *testing.T) {
 	requireSh(t)
 	start := time.Now()
-	resAny, _ := runExec(context.Background(), t.TempDir(), "sleep 30 & sleep 30 & wait", 2, 64, false)
+	resAny, _ := runExec(context.Background(), t.TempDir(), "sleep 30 & sleep 30 & wait", 2, 64, false, ExecOwner{})
 	res, _ := resAny.(execResult)
 	if !res.TimedOut {
 		t.Fatalf("expected timed_out=true: %+v", res)

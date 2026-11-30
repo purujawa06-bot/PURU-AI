@@ -83,22 +83,22 @@ func TestToolCount(t *testing.T) {
 func TestPicoclawParamDeclarations(t *testing.T) {
 	tools := BuildTools(testAgent(t.TempDir()), nil)
 	want := map[string][]string{
-		"read_file":   {"path", "start_line", "length"},
-		"write_file":  {"path", "content", "overwrite"},
-		"list_dir":    {"path"},
-		"edit_file":   {"path", "old_string", "new_string"},
+		"read_file":         {"path", "start_line", "length"},
+		"write_file":        {"path", "content", "overwrite"},
+		"list_dir":          {"path"},
+		"edit_file":         {"path", "old_string", "new_string"},
 		"edit_file_by_line": {"path", "start_line", "end_line", "content"},
-		"append_file": {"path", "content"},
-		"run_shell_command":        {"action", "command", "sessionId", "background", "cwd", "timeout"},
+		"append_file":       {"path", "content"},
+		"run_shell_command": {"action", "command", "sessionId", "background", "cwd", "timeout"},
 	}
 	wantRequired := map[string][]string{
-		"read_file":   {"path"},
-		"write_file":  {"path", "content"},
-		"list_dir":    {"path"},
-		"edit_file":   {"path", "old_string", "new_string"},
+		"read_file":         {"path"},
+		"write_file":        {"path", "content"},
+		"list_dir":          {"path"},
+		"edit_file":         {"path", "old_string", "new_string"},
 		"edit_file_by_line": {"path", "start_line", "content"},
-		"append_file": {"path", "content"},
-		"run_shell_command":        {"action"},
+		"append_file":       {"path", "content"},
+		"run_shell_command": {"action"},
 	}
 	for name, props := range want {
 		params, _ := tools[name].Parameters["properties"].(map[string]any)
@@ -159,7 +159,7 @@ func TestWorkspaceJail(t *testing.T) {
 	}
 	// Try editing with different spacing/newline
 	er, _ = tools["edit_file"].Run(ctx, map[string]any{
-		"path":     filepath.Join(ws, "fuzzy.txt"),
+		"path":       filepath.Join(ws, "fuzzy.txt"),
 		"old_string": "line1\nline2", // missing spaces and different newline handling
 		"new_string": "replaced",
 	})
@@ -201,7 +201,7 @@ func TestClampTimeout(t *testing.T) {
 }
 
 func TestExecSuccess(t *testing.T) {
-	res, _ := runExec(context.Background(), t.TempDir(), "echo hi", 10, 256, false)
+	res, _ := runExec(context.Background(), t.TempDir(), "echo hi", 10, 256, false, ExecOwner{})
 	m := res.(execResult)
 	if !m.Success || m.ExitCode != 0 {
 		t.Fatalf("echo failed: %+v", res)
@@ -212,7 +212,7 @@ func TestExecTimeoutKills(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("sleep-based timeout test unix-only")
 	}
-	res, _ := runExec(context.Background(), t.TempDir(), "sleep 10", 1, 256, false)
+	res, _ := runExec(context.Background(), t.TempDir(), "sleep 10", 1, 256, false, ExecOwner{})
 	m := res.(execResult)
 	if !m.TimedOut {
 		t.Fatalf("expected timeout, got %+v", res)
@@ -370,6 +370,7 @@ func TestClampMemMB(t *testing.T) {
 		t.Errorf("512 -> %d", got)
 	}
 }
+
 // Single edit_file(path, old_string, new_string): unique-ok, ambiguous-fail,
 // missing-fail, jail-escape-fail.
 func TestEditSingle(t *testing.T) {

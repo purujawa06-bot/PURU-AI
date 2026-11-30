@@ -46,7 +46,7 @@ func (s *stubModel) Call(ctx context.Context, prompt string, options ...llms.Cal
 func TestCompactSummarizesToMD(t *testing.T) {
 	ws := t.TempDir()
 	m := New(ws)
-	m.Model = &stubModel{summary: "## Done\n- bahas topik A"}
+	m.Model = &stubModel{summary: "# goal\n- bahas topik A\n\n# complete\n- (none)\n\n# next-move\n- lanjut topik A\n\n# relevant-file\n- (none)"}
 	stored := []*messages.Message{textMsg("user", "halo"), textMsg("assistant", "hai")}
 	rel, err := m.Compact(context.Background(), stored)
 	if err != nil {
@@ -59,12 +59,17 @@ func TestCompactSummarizesToMD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "## Done") {
-		t.Fatalf("file harus ringkasan model: %q", b)
+	for _, sec := range []string{"# goal", "# complete", "# next-move", "# relevant-file"} {
+		if !strings.Contains(string(b), sec) {
+			t.Fatalf("file harus ringkasan model dengan section %q: %q", sec, b)
+		}
 	}
 	// Latest summary is available for injection into the system prompt.
-	if got := m.Latest(); !strings.Contains(got, "## Done") {
-		t.Fatalf("Latest = %q", got)
+	got := m.Latest()
+	for _, sec := range []string{"# goal", "# complete", "# next-move", "# relevant-file"} {
+		if !strings.Contains(got, sec) {
+			t.Fatalf("Latest missing %q: %q", sec, got)
+		}
 	}
 	// Kosong → Latest "".
 	empty := New(t.TempDir())

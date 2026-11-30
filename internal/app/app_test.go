@@ -83,7 +83,7 @@ func TestMaybeCompactSummarizesKeepsLastInjects(t *testing.T) {
 	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 1} // paksa trigger
 	hist := history.New(t.TempDir())
 	mem := memory.New(ws)
-	mem.Model = &stubSummarizer{summary: "## Done\n- topik A"}
+	mem.Model = &stubSummarizer{summary: "# goal\n- bahas topik A\n\n# complete\n- (none)\n\n# next-move\n- lanjut topik A\n\n# relevant-file\n- (none)"}
 	a := New(cfg, nil, hist, &ai.Agent{Client: mem.Model, Config: cfg}, mem)
 
 	assistant := &messages.Message{Role: "assistant"}
@@ -103,8 +103,10 @@ func TestMaybeCompactSummarizesKeepsLastInjects(t *testing.T) {
 		t.Fatalf("history harus sisakan user terakhir, got %+v", saved)
 	}
 	sys := a.renderedSystem()
-	if !strings.Contains(sys, "## Done") {
-		t.Fatalf("ringkasan terbaru harus di-inject ke system prompt, got %q", sys)
+	for _, sec := range []string{"# goal", "# complete", "# next-move", "# relevant-file"} {
+		if !strings.Contains(sys, sec) {
+			t.Fatalf("ringkasan terbaru harus di-inject ke system prompt dengan section %q, got %q", sec, sys)
+		}
 	}
 	// Self-heal may recreate MEMORY.md from defaults via renderedSystem,
 	// but compact must never write the summary into it.

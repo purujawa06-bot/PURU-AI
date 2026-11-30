@@ -114,6 +114,8 @@ func TestRunFetchRejectsBadRequests(t *testing.T) {
 
 func TestRunDoctorOffline(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	workspace := filepath.Join(dir, "workspace")
 	path := filepath.Join(dir, "config.json")
 	cfg := `{"telegram_bot_token":"123:abc","workspace":` + jsonString(workspace) +
@@ -137,7 +139,7 @@ func TestRunDoctorReportsBrokenConfig(t *testing.T) {
 }
 
 func TestDoctorToolReportSplitsFoundAndMissing(t *testing.T) {
-	found, missing := doctorToolReport([]string{"sh", "puru-not-a-real-binary-9000"})
+	found, missing := doctorToolReport([]string{"go", "puru-not-a-real-binary-9000"})
 	if len(found) == 0 || len(missing) != 1 {
 		t.Fatalf("found=%v missing=%v", found, missing)
 	}

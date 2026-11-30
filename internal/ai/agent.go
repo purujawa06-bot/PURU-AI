@@ -36,6 +36,7 @@ import (
 	"github.com/purujawa06-bot/PURU-AI/internal/memory"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/purujawa06-bot/PURU-AI/internal/prompt"
+	"github.com/purujawa06-bot/PURU-AI/internal/tokens"
 	"github.com/purujawa06-bot/PURU-AI/internal/workspace"
 )
 
@@ -54,6 +55,7 @@ type reasoningClient interface {
 }
 
 const stepLimitHint = "Step limit reached (max_iterations). Type `continue` to carry on."
+const midRunCompactionHint = "Lanjutkan tugas sebelumnya. Konteks sudah diringkas otomatis karena batas token terlampaui; gunakan ringkasan di system prompt dan jangan ulangi langkah yang sudah selesai."
 
 // Usage is the token usage of a single model round-trip.
 type Usage struct {
@@ -94,29 +96,41 @@ type Agent struct {
 
 type ProcessOptions struct {
 	ChatID int64
+	// DeliveryChatID is where proactive/background notifications should be sent.
+	// When zero, ChatID is used.
+	DeliveryChatID int64
 	// Channel is the origin channel (telegram, cli, schedule).
 	Channel string
 	// User is the Telegram requester (nil in CLI).
 	User *TelegramUser
 	// OnTool fires synchronously on every tool call (live preview hook).
 	OnTool func(name string, args map[string]any)
+	// Compact summarizes history mid-run when token limit is exceeded.
+	// It should persist the summary and return compacted history.
+	Compact func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error)
+	// OnCompacting is called when mid-run compaction starts/ends.
+	OnCompacting func(start bool)
 }
 
 type ProcessResult struct {
-	Text             string
-	ResponseMessages []*messages.Message
-	TotalTokens      int
-	LastStepUsage    Usage
-	LastFinishReason string
+	Text                 string
+	ResponseMessages     []*messages.Message
+	TotalTokens          int
+	LastStepUsage        Usage
+	LastFinishReason     string
+	InjectedUserMessages []string
+	PersistHistory       []*messages.Message
 }
 
 type runResult struct {
-	finalText        string
-	responseMessages []*messages.Message
-	totalTokens      int
-	lastStepUsage    Usage
-	lastFinishReason string
-	hitStepLimit     bool
+	finalText            string
+	responseMessages     []*messages.Message
+	totalTokens          int
+	lastStepUsage        Usage
+	lastFinishReason     string
+	hitStepLimit         bool
+	injectedUserMessages []string
+	needsCompaction      bool
 }
 
 func mustJSON(v any) []byte {
@@ -286,6 +300,8 @@ type requestAgent struct {
 	chatTemplate prompts.ChatPromptTemplate
 	loopDelay    time.Duration
 	plans        int
+	chatKey      int64
+	tokenLimit   int
 
 	totalTokens      int
 	lastUsage        Usage
@@ -293,9 +309,11 @@ type requestAgent struct {
 	nextToolIDSeq    int
 	reasoningByStep  []string
 	lastReasoning    string
+	consumedInjected []string
+	needsCompaction  bool
 }
 
-func newRequestAgent(model llms.Model, system string, history []*messages.Message, toolMap map[string]*Tool, temperature float64, loopDelay time.Duration) *requestAgent {
+func newRequestAgent(model llms.Model, system string, history []*messages.Message, toolMap map[string]*Tool, temperature float64, loopDelay time.Duration, chatKey int64, tokenLimit int) *requestAgent {
 	conv := toChatHistory(history)
 	if conv == nil {
 		conv = []llms.ChatMessage{}
@@ -308,6 +326,8 @@ func newRequestAgent(model llms.Model, system string, history []*messages.Messag
 		temperature: temperature,
 		history:     conv,
 		loopDelay:   loopDelay,
+		chatKey:     chatKey,
+		tokenLimit:  tokenLimit,
 		chatTemplate: prompts.NewChatPromptTemplate([]prompts.MessageFormatter{
 			systemMessageFormatter(system),
 			prompts.MessagesPlaceholder{VariableName: "chat_history"},
@@ -315,6 +335,31 @@ func newRequestAgent(model llms.Model, system string, history []*messages.Messag
 			prompts.MessagesPlaceholder{VariableName: "agent_scratchpad"},
 		}),
 	}
+}
+
+func estimateMessageContentTokens(msgs []llms.MessageContent) int {
+	total := 0
+	for _, m := range msgs {
+		total += 3 // message overhead
+		for _, p := range m.Parts {
+			switch v := p.(type) {
+			case llms.TextContent:
+				total += tokens.Count(v.Text)
+			case llms.ToolCall:
+				if v.FunctionCall != nil {
+					total += tokens.Count(v.FunctionCall.Name)
+					total += tokens.Count(v.FunctionCall.Arguments)
+				}
+			case llms.ToolCallResponse:
+				total += tokens.Count(v.Content)
+			default:
+				if b, err := json.Marshal(v); err == nil {
+					total += tokens.Count(string(b))
+				}
+			}
+		}
+	}
+	return total
 }
 
 func (ra *requestAgent) Plan(
@@ -350,6 +395,26 @@ func (ra *requestAgent) Plan(
 		}
 		msgList = append(msgList, chatMessageToContent(m))
 		reasonings = append(reasonings, reasoning)
+	}
+
+	if ra.chatKey != 0 {
+		if notices := DrainBackgroundExecNotices(ra.chatKey); len(notices) > 0 {
+			note := FormatBackgroundExecNotices(notices)
+			msgList = append(msgList, chatMessageToContent(llms.HumanChatMessage{Content: note}))
+			reasonings = append(reasonings, "")
+		}
+		if injected := DrainInjectedUserPrompts(ra.chatKey); len(injected) > 0 {
+			for _, text := range injected {
+				msgList = append(msgList, chatMessageToContent(llms.HumanChatMessage{Content: text}))
+				reasonings = append(reasonings, "")
+			}
+			ra.consumedInjected = append(ra.consumedInjected, injected...)
+		}
+	}
+
+	if ra.tokenLimit > 0 && estimateMessageContentTokens(msgList) >= ra.tokenLimit {
+		ra.needsCompaction = true
+		return nil, &schema.AgentFinish{ReturnValues: map[string]any{"output": ""}}, nil
 	}
 
 	callOpts := []llms.CallOption{llms.WithStreamingFunc(noopStream)}
@@ -498,7 +563,15 @@ func (a *Agent) runOnce(ctx context.Context, system string, history []*messages.
 		return nil, errNoModel
 	}
 	maxSteps := a.maxSteps()
-	ra := newRequestAgent(a.Client, system, history, toolMap, a.temperature(), a.loopDelay())
+	chatKey := int64(0)
+	if opts != nil {
+		chatKey = opts.ChatID
+	}
+	tokenLimit := 0
+	if a.Config != nil {
+		tokenLimit = a.Config.HistoryTokenLimit
+	}
+	ra := newRequestAgent(a.Client, system, history, toolMap, a.temperature(), a.loopDelay(), chatKey, tokenLimit)
 
 	executor := agents.NewExecutor(ra,
 		agents.WithMaxIterations(maxSteps),
@@ -517,7 +590,12 @@ func (a *Agent) runOnce(ctx context.Context, system string, history []*messages.
 		res.hitStepLimit = true
 	}
 	res.responseMessages = responseFromSteps(steps, ra.reasoningByStep)
+	res.injectedUserMessages = append([]string(nil), ra.consumedInjected...)
 
+	if ra.needsCompaction {
+		res.needsCompaction = true
+		return res, nil
+	}
 	if errors.Is(runErr, agents.ErrNotFinished) {
 		res.hitStepLimit = true
 		return res, nil
@@ -546,73 +624,150 @@ func (a *Agent) runOnce(ctx context.Context, system string, history []*messages.
 // (app layer) summarizes history with the model into a memory/context/*.md
 // file when the token limit is hit, keeps the last user+assistant exchange,
 // and the newest summary is injected into the system prompt (see memory.LatestSummary).
-// Single executor run, no provider fallback; API errors are retried per model
-// call (5x total, 2s delay) inside the model wrapper.
-// The system prompt is built picoclaw-style: kernel identity + workspace
-// bootstrap + skill catalog + memory + per-request runtime (time, session,
-// sender) + summary.
+// Mid-run, if the loop exceeds the token limit, ProcessMessage can compact and
+// restart the executor to continue the same task.
 func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history []*messages.Message, opts *ProcessOptions) *ProcessResult {
 	workspacePath := ""
 	if a.Config != nil {
 		workspacePath = a.Config.Workspace
 	}
-	// Self-heal before reading: recreate missing AGENTS.md, SOUL.md,
-	// USER.md, memory/MEMORY.md from embedded defaults so physical
-	// files always exist on every new prompt. Never overwrites edits.
 	if strings.TrimSpace(workspacePath) != "" {
 		_ = workspace.Ensure(workspacePath)
 	}
-	memoryContent := ""
-	summary := ""
-	if a.Config != nil {
-		if b, err := os.ReadFile(a.Config.MemoryPath()); err == nil {
-			memoryContent = string(b)
+
+	chatKey := int64(0)
+	if opts != nil {
+		chatKey = opts.ChatID
+	}
+	BeginActiveAgentRun(chatKey)
+	defer EndActiveAgentRun(chatKey)
+
+	currentHistory := append([]*messages.Message(nil), history...)
+	currentInput := userMessage
+	accumulatedResp := []*messages.Message{}
+	accumulatedInjected := []string{}
+	allResp := []*messages.Message{}
+	allInjected := []string{}
+	totalTokens := 0
+	var lastUsage Usage
+	lastFinishReason := ""
+
+	persistHistory := func(history []*messages.Message, input string, injected []string, resp []*messages.Message) []*messages.Message {
+		out := make([]*messages.Message, 0, len(history)+1+len(injected)+len(resp))
+		out = append(out, history...)
+		um := &messages.Message{Role: "user"}
+		messages.SetContentString(um, input)
+		out = append(out, um)
+		for _, inj := range injected {
+			im := &messages.Message{Role: "user"}
+			messages.SetContentString(im, inj)
+			out = append(out, im)
 		}
-		summary = memory.LatestSummary(a.Config.Workspace)
+		out = append(out, resp...)
+		return out
 	}
 
-	systemPrompt, err := prompt.Build(prompt.Request{
-		Workspace:         workspacePath,
-		Memory:            memoryContent,
-		Summary:           summary,
-		Channel:           processChannel(opts),
-		ChatID:            processChatID(opts),
-		SenderID:          processSenderID(opts),
-		SenderDisplayName: processSenderName(opts),
-		ActiveSkills:      ActiveSkillsFor(a, opts),
-		Policy:            a.Config.SkillsPolicy(),
-	})
-	if err != nil {
-		log.Printf("[ai] prompt.Build failed: %v", err)
-		systemPrompt = ""
-	}
+	const maxMidRunCompactions = 3
+	for attempt := 0; attempt <= maxMidRunCompactions; attempt++ {
+		memoryContent := ""
+		summary := ""
+		if a.Config != nil {
+			if b, err := os.ReadFile(a.Config.MemoryPath()); err == nil {
+				memoryContent = string(b)
+			}
+			summary = memory.LatestSummary(a.Config.Workspace)
+		}
 
-	toolMap, terr := a.toolsFor(opts)
-	if terr != nil || len(toolMap) == 0 {
-		log.Printf("[ai] ToolsBuild failed (err=%v, tools=%d)", terr, len(toolMap))
+		systemPrompt, err := prompt.Build(prompt.Request{
+			Workspace:         workspacePath,
+			Memory:            memoryContent,
+			Summary:           summary,
+			Channel:           processChannel(opts),
+			ChatID:            processChatID(opts),
+			SenderID:          processSenderID(opts),
+			SenderDisplayName: processSenderName(opts),
+			ActiveSkills:      ActiveSkillsFor(a, opts),
+			Policy:            a.Config.SkillsPolicy(),
+		})
+		if err != nil {
+			log.Printf("[ai] prompt.Build failed: %v", err)
+			systemPrompt = ""
+		}
+
+		toolMap, terr := a.toolsFor(opts)
+		if terr != nil || len(toolMap) == 0 {
+			log.Printf("[ai] ToolsBuild failed (err=%v, tools=%d)", terr, len(toolMap))
+			return errResult()
+		}
+
+		run, rerr := a.runOnce(ctx, systemPrompt, currentHistory, currentInput, opts, toolMap)
+		if rerr != nil {
+			log.Printf("[ai] run failed: %v", rerr)
+			return errResult()
+		}
+
+		accumulatedResp = append(accumulatedResp, run.responseMessages...)
+		accumulatedInjected = append(accumulatedInjected, run.injectedUserMessages...)
+		allResp = append(allResp, run.responseMessages...)
+		allInjected = append(allInjected, run.injectedUserMessages...)
+		totalTokens += run.totalTokens
+		lastUsage = run.lastStepUsage
+		if strings.TrimSpace(run.lastFinishReason) != "" {
+			lastFinishReason = run.lastFinishReason
+		}
+
+		if run.needsCompaction {
+			if opts == nil || opts.Compact == nil || attempt >= maxMidRunCompactions {
+				log.Printf("[ai] mid-run compaction unavailable or exhausted (attempt=%d)", attempt)
+				return makeResult("Token limit reached during execution and compaction could not continue.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
+			}
+			if opts.OnCompacting != nil {
+				opts.OnCompacting(true)
+			}
+			compactMsgs := make([]*messages.Message, 0, len(currentHistory)+1+len(accumulatedInjected)+len(accumulatedResp))
+			compactMsgs = append(compactMsgs, currentHistory...)
+			um := &messages.Message{Role: "user"}
+			messages.SetContentString(um, currentInput)
+			compactMsgs = append(compactMsgs, um)
+			for _, injected := range run.injectedUserMessages {
+				im := &messages.Message{Role: "user"}
+				messages.SetContentString(im, injected)
+				compactMsgs = append(compactMsgs, im)
+			}
+			compactMsgs = append(compactMsgs, run.responseMessages...)
+			compacted, cerr := opts.Compact(ctx, compactMsgs)
+			if opts.OnCompacting != nil {
+				opts.OnCompacting(false)
+			}
+			if cerr != nil {
+				log.Printf("[ai] mid-run compact failed: %v", cerr)
+				return makeResult("Token limit reached during execution and compaction failed.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
+			}
+			currentHistory = compacted
+			currentInput = midRunCompactionHint
+			accumulatedResp = nil
+			accumulatedInjected = nil
+			continue
+		}
+
+		if run.hitStepLimit {
+			return makeResult(stepLimitHint, allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
+		}
+		if strings.TrimSpace(run.finalText) != "" {
+			return makeResult(run.finalText, allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
+		}
+		log.Printf("[ai] empty final text (finish_reason=%q)", run.lastFinishReason)
 		return errResult()
 	}
 
-	run, rerr := a.runOnce(ctx, systemPrompt, history, userMessage, opts, toolMap)
-	if rerr != nil {
-		log.Printf("[ai] run failed: %v", rerr)
-		return errResult()
-	}
-	if run.hitStepLimit {
-		return makeResult(stepLimitHint, run.responseMessages, run.totalTokens, run.lastStepUsage, run.lastFinishReason)
-	}
-	if strings.TrimSpace(run.finalText) != "" {
-		return makeResult(run.finalText, run.responseMessages, run.totalTokens, run.lastStepUsage, run.lastFinishReason)
-	}
-	log.Printf("[ai] empty final text (finish_reason=%q)", run.lastFinishReason)
-	return errResult()
+	return makeResult("Token limit reached during execution and compaction could not continue.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
 }
 
-func makeResult(text string, resp []*messages.Message, total int, usage Usage, finishReason string) *ProcessResult {
+func makeResult(text string, resp []*messages.Message, total int, usage Usage, finishReason string, injected []string, persist []*messages.Message) *ProcessResult {
 	if strings.TrimSpace(text) == "" {
 		text = "Sorry, I can't respond right now."
 	}
-	return &ProcessResult{Text: text, ResponseMessages: resp, TotalTokens: total, LastStepUsage: usage, LastFinishReason: finishReason}
+	return &ProcessResult{Text: text, ResponseMessages: resp, TotalTokens: total, LastStepUsage: usage, LastFinishReason: finishReason, InjectedUserMessages: injected, PersistHistory: persist}
 }
 
 func errResult() *ProcessResult {

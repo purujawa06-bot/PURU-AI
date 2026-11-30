@@ -23,7 +23,7 @@ func TestRunExecParentCancelStopsBlocking(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(500*time.Millisecond, cancel)
 	start := time.Now()
-	res, _ := runExec(ctx, t.TempDir(), sleepCmd(), 120, 64, false)
+	res, _ := runExec(ctx, t.TempDir(), sleepCmd(), 120, 64, false, ExecOwner{})
 	if elapsed := time.Since(start); elapsed > 60*time.Second {
 		t.Fatalf("cancel did not stop blocking run: %v", elapsed)
 	}
@@ -41,7 +41,7 @@ func TestRunExecParentCancelStopsBlocking(t *testing.T) {
 func TestRunExecBackgroundSurvivesParentCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	out, _ := runExec(ctx, t.TempDir(), sleepCmd(), 120, 64, true)
+	out, _ := runExec(ctx, t.TempDir(), sleepCmd(), 120, 64, true, ExecOwner{})
 	m, _ := out.(map[string]any)
 	sid, _ := m["sessionId"].(string)
 	if m["success"] != true || sid == "" {

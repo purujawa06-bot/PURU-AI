@@ -43,7 +43,9 @@ type App struct {
 }
 
 func New(cfg *config.Config, tg *telegram.API, h *history.Store, a *ai.Agent, m *memory.Manager) *App {
-	return &App{cfg: cfg, tg: tg, hist: h, agent: a, mem: m}
+	app := &App{cfg: cfg, tg: tg, hist: h, agent: a, mem: m}
+	app.registerBackgroundExecHandler()
+	return app
 }
 
 // busySession is a per-user busy-guard entry. Stored as a pointer so
@@ -158,14 +160,27 @@ func (a *App) Handle(ctx context.Context, upd *telegram.Update) error {
 	sess := &busySession{cancel: cancel}
 	if !a.tryAcquire(userID, sess) {
 		cancel()
-		return a.safeReply(ctx, msg, "⏳ Still processing your previous message, please wait a moment...", true)
+		if strings.TrimSpace(userMessage) == "" {
+			return a.safeReply(ctx, msg, "⏳ Still processing your previous message, please wait a moment...", true)
+		}
+		ai.EnqueueInjectedUserPrompt(userID, userMessage)
+		return a.safeReply(ctx, msg, "📝 Pesan diterima, akan disisipkan ke proses yang sedang berjalan.", true)
 	}
 	go func() {
 		defer cancel()
-		defer a.releaseCancel(userID, sess)
-		if err := a.processMessage(rctx, msg, userMessage); err != nil {
+		err := a.processMessage(rctx, msg, userMessage)
+		a.releaseCancel(userID, sess)
+		if err != nil {
 			log.Printf("[app] handle user %d: %v", userID, err)
 		}
+		owner := ai.ExecOwner{
+			ChatKey:        userID,
+			DeliveryChatID: msg.Chat.ID,
+			UserID:         userID,
+			Channel:        "telegram",
+		}
+		a.flushPendingBackgroundExecNotices(owner)
+		a.flushPendingInjectedPrompts(owner)
 	}()
 	return nil
 }
@@ -466,7 +481,7 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 	// to the loading state when summarize finishes.
 	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID)
 
-	opts := &ai.ProcessOptions{ChatID: userID, Channel: "telegram"}
+	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram"}
 	if msg.From != nil {
 		opts.User = &ai.TelegramUser{
 			ID: msg.From.ID, Username: msg.From.Username,
@@ -475,6 +490,24 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 	}
 	if a.cfg.ShowToolsPreview() {
 		opts.OnTool = a.previewHook(ctx, msg.Chat.ID, thID)
+	}
+	opts.OnCompacting = func(start bool) {
+		if start {
+			a.editThinking(ctx, msg.Chat.ID, thID, compactingText)
+		} else {
+			a.editThinking(ctx, msg.Chat.ID, thID, thinkingText)
+		}
+	}
+	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+		if a.mem.Model == nil && a.agent != nil {
+			a.mem.Model = a.agent.Client
+		}
+		if _, err := a.mem.Compact(ctx, msgs); err != nil {
+			return nil, err
+		}
+		kept := messages.KeepLastExchange(msgs)
+		_ = a.hist.Set(userID, kept)
+		return kept, nil
 	}
 
 	res := a.agent.ProcessMessage(ctx, userMessage, stored, opts)
@@ -485,15 +518,22 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 		return ctx.Err()
 	}
 
-	saved := make([]*messages.Message, 0, len(stored)+1+len(res.ResponseMessages))
-	saved = append(saved, stored...)
-	u := &messages.Message{Role: "user"}
-	messages.SetContentString(u, userMessage)
-	saved = append(saved, u)
-	// Keep as-is (reasoning + empty responses preserved);
-	// only size-truncated via Sanitize. No prune — compaction handles
-	// it at history_token_limit.
-	saved = append(saved, messages.SanitizeHistoryMessages(res.ResponseMessages)...)
+	var saved []*messages.Message
+	if len(res.PersistHistory) > 0 {
+		saved = messages.SanitizeHistoryMessages(res.PersistHistory)
+	} else {
+		saved = make([]*messages.Message, 0, len(stored)+1+len(res.InjectedUserMessages)+len(res.ResponseMessages))
+		saved = append(saved, stored...)
+		u := &messages.Message{Role: "user"}
+		messages.SetContentString(u, userMessage)
+		saved = append(saved, u)
+		for _, injected := range res.InjectedUserMessages {
+			m := &messages.Message{Role: "user"}
+			messages.SetContentString(m, injected)
+			saved = append(saved, m)
+		}
+		saved = append(saved, messages.SanitizeHistoryMessages(res.ResponseMessages)...)
+	}
 	_ = a.hist.Set(userID, saved)
 
 	if err := a.safeSend(ctx, msg, res.Text); err != nil {
@@ -509,7 +549,11 @@ func (a *App) sendThinking(ctx context.Context, msg *telegram.Message) (int64, e
 	if a.tg == nil {
 		return 0, errors.New("telegram client not configured")
 	}
-	return a.tg.SendMessage(ctx, msg.Chat.ID, thinkingText, map[string]any{"reply_to_message_id": msg.MessageID})
+	opts := map[string]any{}
+	if msg != nil && msg.MessageID > 0 {
+		opts["reply_to_message_id"] = msg.MessageID
+	}
+	return a.tg.SendMessage(ctx, msg.Chat.ID, thinkingText, opts)
 }
 
 // previewHook returns an OnTool callback that live-edits the thinking message
@@ -712,4 +756,53 @@ func FormatSkillsList(installed []workspace.SkillInfo, active []string) string {
 		out += "\n\nNo active skills. Use `use_skill` or list in AGENTS.md frontmatter."
 	}
 	return out
+}
+
+func (a *App) flushPendingInjectedPrompts(owner ai.ExecOwner) {
+	if a == nil || owner.ChatKey == 0 {
+		return
+	}
+	if ai.HasActiveAgentRun(owner.ChatKey) {
+		return
+	}
+	if _, busy := a.busy.Load(owner.UserID); busy {
+		return
+	}
+	prompts := ai.DrainInjectedUserPrompts(owner.ChatKey)
+	if len(prompts) == 0 {
+		return
+	}
+	deliveryChatID := owner.DeliveryChatID
+	if deliveryChatID == 0 {
+		deliveryChatID = owner.ChatKey
+	}
+	userID := owner.UserID
+	if userID == 0 {
+		userID = owner.ChatKey
+	}
+	joined := strings.Join(prompts, "\n\n")
+	msg := &telegram.Message{
+		MessageID: 0,
+		From:      &telegram.User{ID: userID},
+		Chat:      &telegram.Chat{ID: deliveryChatID},
+		Text:      joined,
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+		defer cancel()
+		sess := &busySession{cancel: cancel}
+		if !a.tryAcquire(userID, sess) {
+			for _, p := range prompts {
+				ai.EnqueueInjectedUserPrompt(owner.ChatKey, p)
+			}
+			return
+		}
+		err := a.processMessage(ctx, msg, joined)
+		a.releaseCancel(userID, sess)
+		if err != nil {
+			log.Printf("[app] injected prompt flush chat %d: %v", deliveryChatID, err)
+		}
+		a.flushPendingBackgroundExecNotices(owner)
+		a.flushPendingInjectedPrompts(owner)
+	}()
 }
