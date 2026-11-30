@@ -1,6 +1,6 @@
 # run_shell_command output
 
-> Run or manage shell commands on the host. Use action=run to execute (set background=true for long commands, then poll with action=poll and the returned sessionId). action=list shows sessions, action=read reads output, action=kill stops a running session. Commands run with cwd inside the workspace unless overridden.
+> Run or manage shell commands on the host. Use action=run to execute (set background=true for long commands; when the background command finishes, PuruClaw is notified automatically with the sessionId, and logs can be read with action=read). action=list shows sessions, action=poll checks status, action=read reads output, action=kill stops a running session. Commands run with cwd inside the workspace unless overridden.
 
 ## args
 
