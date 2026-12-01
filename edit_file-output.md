@@ -8,12 +8,12 @@
 {
   "new_string": "Puru",
   "old_string": "world",
-  "path": "/tmp/puru-tools-dump-608053866/editme.txt"
+  "path": "/tmp/puru-tools-dump-3063149191/editme.txt"
 }
 ```
 
 ## output
 
 ```
-File edited: /tmp/puru-tools-dump-608053866/editme.txt
+File edited: /tmp/puru-tools-dump-3063149191/editme.txt
 ```
