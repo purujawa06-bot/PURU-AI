@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -115,8 +116,10 @@ func DrainBackgroundExecNotices(chatKey int64) []ExecCompletionEvent {
 
 func emitBackgroundExecCompletion(evt ExecCompletionEvent) {
 	if evt.Owner.ChatKey == 0 {
+		log.Printf("[exec] background completion dropped: missing owner chat key session=%s cmd=%q", evt.SessionID, evt.Command)
 		return
 	}
+	log.Printf("[exec] background completion session=%s chat=%d exit=%d success=%v timed_out=%v mem=%v", evt.SessionID, evt.Owner.ChatKey, evt.ExitCode, evt.Success, evt.TimedOut, evt.MemoryLimited)
 	if fn := getBackgroundExecHandler(); fn != nil {
 		fn(evt)
 		return

@@ -34,12 +34,13 @@ const (
 )
 
 type App struct {
-	cfg   *config.Config
-	tg    *telegram.API
-	hist  *history.Store
-	agent *ai.Agent
-	mem   *memory.Manager
-	busy  sync.Map
+	cfg       *config.Config
+	tg        *telegram.API
+	hist      *history.Store
+	agent     *ai.Agent
+	mem       *memory.Manager
+	busy      sync.Map
+	notifyRun sync.Map // chatKey -> struct{}, prevents concurrent background-exec notify spawns
 }
 
 func New(cfg *config.Config, tg *telegram.API, h *history.Store, a *ai.Agent, m *memory.Manager) *App {
