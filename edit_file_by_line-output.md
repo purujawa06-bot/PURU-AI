@@ -7,7 +7,7 @@
 ```json
 {
   "content": "LINE-DUA",
-  "path": "/tmp/puru-tools-dump-2401005680/hello.txt",
+  "path": "/tmp/puru-tools-dump-608053866/hello.txt",
   "start_line": 2
 }
 ```
@@ -15,5 +15,5 @@
 ## output
 
 ```
-File edited: /tmp/puru-tools-dump-2401005680/hello.txt
+File edited: /tmp/puru-tools-dump-608053866/hello.txt
 ```
