@@ -17,6 +17,6 @@
   "memory_mb": 0,
   "os": "linux",
   "restricted": true,
-  "workspace": "/tmp/puru-tools-dump-1102716744"
+  "workspace": "/tmp/puru-tools-dump-2401005680"
 }
 ```

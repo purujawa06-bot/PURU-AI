@@ -7,12 +7,12 @@
 ```json
 {
   "content": "\nappended",
-  "path": "/tmp/puru-tools-dump-1102716744/appendme.txt"
+  "path": "/tmp/puru-tools-dump-2401005680/appendme.txt"
 }
 ```
 
 ## output
 
 ```
-Appended to /tmp/puru-tools-dump-1102716744/appendme.txt
+Appended to /tmp/puru-tools-dump-2401005680/appendme.txt
 ```
