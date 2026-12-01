@@ -112,6 +112,19 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message) (stri
 	}
 	out := strings.TrimSpace(resp.Choices[0].Content)
 	if out == "" {
+		out = strings.TrimSpace(resp.Choices[0].ReasoningContent)
+	}
+	if out == "" {
+		if v, ok := resp.Choices[0].GenerationInfo["ThinkingContent"].(string); ok {
+			out = strings.TrimSpace(v)
+		}
+	}
+	if out == "" {
+		if v, ok := resp.Choices[0].GenerationInfo["ReasoningContent"].(string); ok {
+			out = strings.TrimSpace(v)
+		}
+	}
+	if out == "" {
 		return "", errEmptySummary
 	}
 	return out + "\n", nil

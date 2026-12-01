@@ -332,9 +332,16 @@ func (c *Client) GenerateContentWithReasoning(ctx context.Context, messages []ll
 
 	choices := make([]*llms.ContentChoice, len(resp.Choices))
 	for i, ch := range resp.Choices {
+		reasoning := ch.Message.ReasoningContent
+		if reasoning == "" {
+			reasoning = ch.Message.Reasoning
+		}
+		if reasoning == "" {
+			reasoning = ch.Message.Thinking
+		}
 		cc := &llms.ContentChoice{
 			Content:          ch.Message.Content,
-			ReasoningContent: ch.Message.ReasoningContent,
+			ReasoningContent: reasoning,
 			StopReason:       ch.FinishReason,
 			GenerationInfo: map[string]any{
 				"CompletionTokens": resp.Usage.CompletionTokens,
@@ -342,7 +349,7 @@ func (c *Client) GenerateContentWithReasoning(ctx context.Context, messages []ll
 				"TotalTokens":      resp.Usage.TotalTokens,
 				// Standardized alias for diagnostics (parity with
 				// langchaingo's openai client).
-				"ThinkingContent": ch.Message.ReasoningContent,
+				"ThinkingContent": reasoning,
 			},
 		}
 		for _, tc := range ch.Message.ToolCalls {
@@ -380,6 +387,8 @@ type wireRespMessage struct {
 	ToolCallID       string         `json:"tool_call_id,omitempty"`
 	FunctionCall     *wireFuncCall  `json:"function_call,omitempty"`
 	ReasoningContent string         `json:"reasoning_content,omitempty"`
+	Reasoning        string         `json:"reasoning,omitempty"`
+	Thinking         string         `json:"thinking,omitempty"`
 }
 
 type wireChoice struct {

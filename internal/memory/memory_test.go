@@ -150,3 +150,29 @@ func TestContextFilenameIsDateTimeOnly(t *testing.T) {
 		t.Fatalf("nama file harus tanggal+jam saja (YYYY-MM-DD_HH-MM-SS.md), got %q", rel)
 	}
 }
+
+type reasoningOnlyModel struct{}
+
+func (reasoningOnlyModel) GenerateContent(context.Context, []llms.MessageContent, ...llms.CallOption) (*llms.ContentResponse, error) {
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: "", ReasoningContent: "# goal\n- g\n\n# complete\n- c\n\n# next-move\n- n\n\n# relevant-file\n- (none)"}}}, nil
+}
+func (reasoningOnlyModel) Call(context.Context, string, ...llms.CallOption) (string, error) {
+	return "", nil
+}
+
+func TestCompactFallsBackToReasoningContent(t *testing.T) {
+	ws := t.TempDir()
+	m := New(ws)
+	m.Model = reasoningOnlyModel{}
+	rel, err := m.Compact(context.Background(), []*messages.Message{textMsg("user", "halo")})
+	if err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(ws, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "# goal") {
+		t.Fatalf("expected summary content, got %q", string(b))
+	}
+}

@@ -620,6 +620,32 @@ func (a *Agent) runOnce(ctx context.Context, system string, history []*messages.
 	return res, nil
 }
 
+func compactMessagesForSummary(history []*messages.Message, userMessage string, injected []string, resp []*messages.Message) []*messages.Message {
+	out := make([]*messages.Message, 0, len(history)+1+len(injected)+len(resp))
+	out = append(out, history...)
+	um := &messages.Message{Role: "user"}
+	messages.SetContentString(um, userMessage)
+	out = append(out, um)
+	for _, inj := range injected {
+		im := &messages.Message{Role: "user"}
+		messages.SetContentString(im, inj)
+		out = append(out, im)
+	}
+	for _, m := range resp {
+		if m == nil || m.Role != "assistant" {
+			continue
+		}
+		text := strings.TrimSpace(m.Text())
+		if text == "" {
+			continue
+		}
+		am := &messages.Message{Role: "assistant"}
+		messages.SetContentString(am, text)
+		out = append(out, am)
+	}
+	return out
+}
+
 // ProcessMessage runs one request: NO history trimming here — the caller
 // (app layer) summarizes history with the model into a memory/context/*.md
 // file when the token limit is hit, keeps the last user+assistant exchange,
@@ -643,6 +669,7 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 	defer EndActiveAgentRun(chatKey)
 
 	currentHistory := append([]*messages.Message(nil), history...)
+	originalInput := userMessage
 	currentInput := userMessage
 	accumulatedResp := []*messages.Message{}
 	accumulatedInjected := []string{}
@@ -724,17 +751,7 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			if opts.OnCompacting != nil {
 				opts.OnCompacting(true)
 			}
-			compactMsgs := make([]*messages.Message, 0, len(currentHistory)+1+len(accumulatedInjected)+len(accumulatedResp))
-			compactMsgs = append(compactMsgs, currentHistory...)
-			um := &messages.Message{Role: "user"}
-			messages.SetContentString(um, currentInput)
-			compactMsgs = append(compactMsgs, um)
-			for _, injected := range run.injectedUserMessages {
-				im := &messages.Message{Role: "user"}
-				messages.SetContentString(im, injected)
-				compactMsgs = append(compactMsgs, im)
-			}
-			compactMsgs = append(compactMsgs, run.responseMessages...)
+			compactMsgs := compactMessagesForSummary(currentHistory, originalInput, accumulatedInjected, accumulatedResp)
 			compacted, cerr := opts.Compact(ctx, compactMsgs)
 			if opts.OnCompacting != nil {
 				opts.OnCompacting(false)

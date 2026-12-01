@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -41,5 +42,23 @@ func TestProcessMessageMidRunCompaction(t *testing.T) {
 	}
 	if res == nil || strings.TrimSpace(res.Text) == "" {
 		t.Fatalf("expected result, got %#v", res)
+	}
+}
+
+func TestCompactMessagesForSummaryStripsToolParts(t *testing.T) {
+	h := []*messages.Message{{Role: "user"}}
+	messages.SetContentString(h[0], "hi")
+	resp := []*messages.Message{{Role: "assistant"}}
+	messages.SetContentParts(resp[0], []messages.Part{
+		{"type": json.RawMessage(`"text"`), "text": json.RawMessage(`"working"`)},
+		{"type": json.RawMessage(`"tool-call"`), "toolCallId": json.RawMessage(`"tc1"`), "toolName": json.RawMessage(`"exec"`), "input": json.RawMessage(`{"command":"ls"}`)},
+	})
+	injected := []string{"extra"}
+	out := compactMessagesForSummary(h, "task", injected, resp)
+	if len(out) != 4 { // history + user + injected + assistant text
+		t.Fatalf("len=%d %#v", len(out), out)
+	}
+	if out[3].Role != "assistant" || strings.TrimSpace(out[3].Text()) != "working" {
+		t.Fatalf("unexpected assistant msg: %#v", out[3])
 	}
 }
