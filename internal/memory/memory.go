@@ -44,9 +44,11 @@ const summarizePrompt = `Summarize the conversation below into concise markdown.
 	`# next-move\n` +
 	`# relevant-file\n\n` +
 	`Rules:\n` +
-	`- # goal: current user goal/context.\n` +
-	`- # complete: what is already done.\n` +
-	`- # next-move: immediate next step(s).\n` +
+	`- If a message contains "PINNED USER GOAL (verbatim, do not narrow):", copy that goal into # goal VERBATIM (do not narrow it to the latest sub-step).\n` +
+	`- If a message contains "PREVIOUS SUMMARY (merge, keep completed facts):", merge it: keep completed facts in # complete and preserve still-relevant next steps/files unless superseded.\n` +
+	`- # goal: the original user goal/context.\n` +
+	`- # complete: what is already done (cumulative).\n` +
+	`- # next-move: immediate next step(s) to finish the original goal.\n` +
 	`- # relevant-file: relevant files/paths; if none, write "- (none)".\n` +
 	`- Do not add any other sections or preamble.\n\n`
 

@@ -42,7 +42,8 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 		label = job.ID
 	}
 	prompt := fmt.Sprintf("[Scheduled task %s]\n%s", label, strings.TrimSpace(job.Prompt))
-	opts := &ai.ProcessOptions{ChatID: job.ChatID, Channel: "schedule"}
+	goal := loadGoal(job.ChatID)
+	opts := &ai.ProcessOptions{ChatID: job.ChatID, Channel: "schedule", TaskGoal: goal}
 	if job.UserID != 0 {
 		opts.User = &ai.TelegramUser{ID: job.UserID}
 	}
@@ -54,6 +55,7 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 			return nil, err
 		}
 		kept := messages.KeepLastExchange(msgs)
+		kept = ensureGoalKept(kept, goal)
 		_ = a.hist.Set(job.ChatID, kept)
 		return kept, nil
 	}

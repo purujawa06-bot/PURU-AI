@@ -3,6 +3,9 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,25 +26,122 @@ func (doneModel) GenerateContent(_ context.Context, _ []llms.MessageContent, _ .
 
 func TestProcessMessageMidRunCompaction(t *testing.T) {
 	ws := t.TempDir()
-	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 1, MaxIterations: 5}
+	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 2000, MaxIterations: 5}
 	agent := &Agent{Client: doneModel{}, Config: cfg}
 
 	compacted := 0
-	opts := &ProcessOptions{ChatID: 7, Compact: func(_ context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+	opts := &ProcessOptions{ChatID: 7, TaskGoal: "halo", Compact: func(_ context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
 		compacted++
 		// Return small history so next run can proceed if token estimate allows.
-		if len(msgs) > 1 {
-			return msgs[len(msgs)-1:], nil
+		kept := messages.KeepLastExchange(msgs)
+		kept = ensureGoalInHistory(kept, "halo")
+		if len(kept) == 0 {
+			m := &messages.Message{Role: "user"}
+			messages.SetContentString(m, "halo")
+			kept = []*messages.Message{m}
 		}
-		return nil, nil
+		return kept, nil
 	}}
 
-	res := agent.ProcessMessage(context.Background(), "halo", nil, opts)
+	bigHist := &messages.Message{Role: "assistant"}
+	messages.SetContentString(bigHist, strings.Repeat("z", 20000))
+	res := agent.ProcessMessage(context.Background(), "halo", []*messages.Message{bigHist}, opts)
 	if compacted == 0 {
 		t.Fatalf("expected mid-run compaction to be triggered")
 	}
 	if res == nil || strings.TrimSpace(res.Text) == "" {
 		t.Fatalf("expected result, got %#v", res)
+	}
+}
+
+func TestMidRunCompactionPreservesPinnedGoalAcrossMultipleCompactions(t *testing.T) {
+	ws := t.TempDir()
+	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 4000, MaxIterations: 5}
+	agent := &Agent{Client: doneModel{}, Config: cfg}
+
+	goal := "Kirim link mirror video_w6W3wIJ.mp4 ke user"
+	type snap struct {
+		hasGoal bool
+		hasPrev bool
+	}
+	var snaps []snap
+	compacted := 0
+	opts := &ProcessOptions{ChatID: 42, TaskGoal: goal, Compact: func(_ context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+		compacted++
+		s := snap{}
+		for _, m := range msgs {
+			if m == nil {
+				continue
+			}
+			txt := m.Text()
+			if strings.Contains(txt, "PINNED USER GOAL") && strings.Contains(txt, goal) {
+				s.hasGoal = true
+			}
+			if strings.Contains(txt, "PREVIOUS SUMMARY") {
+				s.hasPrev = true
+			}
+		}
+		snaps = append(snaps, s)
+		// simulate real compact: write summary to disk so next iteration sees it
+		_ = os.MkdirAll(cfg.ContextDir(), 0o755)
+		sumName := fmt.Sprintf("2026-12-01_00-00-0%d.md", compacted)
+		_ = os.WriteFile(filepath.Join(cfg.ContextDir(), sumName), []byte("# goal\n"+goal+"\n# complete\n- step\n# next-move\n- lanjut\n# relevant-file\n- (none)\n"), 0o644)
+
+		// Return large history for first 2 compactions to force another compaction,
+		// then small history so run can finish.
+		if compacted < 3 {
+			big := &messages.Message{Role: "assistant"}
+			messages.SetContentString(big, strings.Repeat("x", 24000))
+			goalMsg := &messages.Message{Role: "user"}
+			messages.SetContentString(goalMsg, "PINNED USER GOAL (verbatim, do not narrow):\n"+goal)
+			return []*messages.Message{goalMsg, big}, nil
+		}
+		kept := ensureGoalInHistory(messages.KeepLastExchange(msgs), goal)
+		if len(kept) == 0 {
+			m := &messages.Message{Role: "user"}
+			messages.SetContentString(m, goal)
+			kept = []*messages.Message{m}
+		}
+		return kept, nil
+	}}
+
+	bigHist := &messages.Message{Role: "assistant"}
+	messages.SetContentString(bigHist, strings.Repeat("z", 20000))
+	res := agent.ProcessMessage(context.Background(), goal, []*messages.Message{bigHist}, opts)
+	if compacted < 3 {
+		t.Fatalf("expected >=3 compactions, got %d", compacted)
+	}
+	if res == nil || strings.TrimSpace(res.Text) == "" {
+		t.Fatalf("expected result, got %#v", res)
+	}
+	for i, s := range snaps {
+		if !s.hasGoal {
+			t.Fatalf("compaction %d missing pinned goal", i+1)
+		}
+		if i > 0 && !s.hasPrev {
+			t.Fatalf("compaction %d missing previous summary marker", i+1)
+		}
+	}
+	// PersistHistory must keep goal
+	foundGoal := false
+	foundHint := false
+	for _, m := range res.PersistHistory {
+		if m == nil {
+			continue
+		}
+		txt := m.Text()
+		if strings.Contains(txt, goal) {
+			foundGoal = true
+		}
+		if strings.Contains(txt, "PINNED USER GOAL") && strings.Contains(txt, goal) {
+			foundHint = true
+		}
+	}
+	if !foundGoal {
+		t.Fatalf("PersistHistory missing goal: %#v", res.PersistHistory)
+	}
+	if !foundHint {
+		t.Fatalf("PersistHistory missing pinned goal hint: %#v", res.PersistHistory)
 	}
 }
 
@@ -54,11 +154,18 @@ func TestCompactMessagesForSummaryStripsToolParts(t *testing.T) {
 		{"type": json.RawMessage(`"tool-call"`), "toolCallId": json.RawMessage(`"tc1"`), "toolName": json.RawMessage(`"exec"`), "input": json.RawMessage(`{"command":"ls"}`)},
 	})
 	injected := []string{"extra"}
-	out := compactMessagesForSummary(h, "task", injected, resp)
-	if len(out) != 4 { // history + user + injected + assistant text
+	out := compactMessagesForSummary(h, "task", "goal asli", "summary lama", injected, resp)
+	// goal + prev summary + history + user + injected + assistant text
+	if len(out) != 6 {
 		t.Fatalf("len=%d %#v", len(out), out)
 	}
-	if out[3].Role != "assistant" || strings.TrimSpace(out[3].Text()) != "working" {
-		t.Fatalf("unexpected assistant msg: %#v", out[3])
+	if !strings.Contains(out[0].Text(), "PINNED USER GOAL") || !strings.Contains(out[0].Text(), "goal asli") {
+		t.Fatalf("goal missing: %#v", out[0])
+	}
+	if !strings.Contains(out[1].Text(), "PREVIOUS SUMMARY") || !strings.Contains(out[1].Text(), "summary lama") {
+		t.Fatalf("prev summary missing: %#v", out[1])
+	}
+	if out[5].Role != "assistant" || strings.TrimSpace(out[5].Text()) != "working" {
+		t.Fatalf("unexpected assistant msg: %#v", out[5])
 	}
 }

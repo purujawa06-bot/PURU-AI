@@ -164,9 +164,11 @@ func (a *App) Handle(ctx context.Context, upd *telegram.Update) error {
 		if strings.TrimSpace(userMessage) == "" {
 			return a.safeReply(ctx, msg, "⏳ Still processing your previous message, please wait a moment...", true)
 		}
+		_ = saveGoal(userID, userMessage)
 		ai.EnqueueInjectedUserPrompt(userID, userMessage)
 		return a.safeReply(ctx, msg, "📝 Pesan diterima, akan disisipkan ke proses yang sedang berjalan.", true)
 	}
+	_ = saveGoal(userID, userMessage)
 	go func() {
 		defer cancel()
 		err := a.processMessage(rctx, msg, userMessage)
@@ -262,6 +264,7 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 		return a.handleSkillsCommand(ctx, msg)
 	default: // /clear
 		_ = a.hist.Clear(msg.From.ID)
+		_ = clearGoal(msg.From.ID)
 		return a.safeReply(ctx, msg, "History cleared.", true)
 	}
 }
@@ -482,7 +485,8 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 	// to the loading state when summarize finishes.
 	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID)
 
-	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram"}
+	goal := loadGoal(userID)
+	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", TaskGoal: goal}
 	if msg.From != nil {
 		opts.User = &ai.TelegramUser{
 			ID: msg.From.ID, Username: msg.From.Username,
@@ -507,6 +511,7 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 			return nil, err
 		}
 		kept := messages.KeepLastExchange(msgs)
+		kept = ensureGoalKept(kept, goal)
 		_ = a.hist.Set(userID, kept)
 		return kept, nil
 	}
@@ -782,6 +787,7 @@ func (a *App) flushPendingInjectedPrompts(owner ai.ExecOwner) {
 		userID = owner.ChatKey
 	}
 	joined := strings.Join(prompts, "\n\n")
+	_ = saveGoal(owner.ChatKey, joined)
 	msg := &telegram.Message{
 		MessageID: 0,
 		From:      &telegram.User{ID: userID},

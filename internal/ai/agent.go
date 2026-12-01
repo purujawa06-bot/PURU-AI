@@ -55,7 +55,7 @@ type reasoningClient interface {
 }
 
 const stepLimitHint = "Step limit reached (max_iterations). Type `continue` to carry on."
-const midRunCompactionHint = "Lanjutkan tugas sebelumnya. Konteks sudah diringkas otomatis karena batas token terlampaui; gunakan ringkasan di system prompt dan jangan ulangi langkah yang sudah selesai."
+const midRunCompactionHint = "Lanjutkan tugas sebelumnya. Konteks sudah diringkas otomatis karena batas token terlampaui; gunakan ringkasan di system prompt dan PINNED USER GOAL di bawah. Jangan ulangi langkah yang sudah selesai."
 
 // Usage is the token usage of a single model round-trip.
 type Usage struct {
@@ -103,6 +103,10 @@ type ProcessOptions struct {
 	Channel string
 	// User is the Telegram requester (nil in CLI).
 	User *TelegramUser
+	// TaskGoal is the pinned original user request for this chat. It is preserved
+	// across mid-run compactions and injected into summaries/continuations so the
+	// agent does not drift to the last sub-step.
+	TaskGoal string
 	// OnTool fires synchronously on every tool call (live preview hook).
 	OnTool func(name string, args map[string]any)
 	// Compact summarizes history mid-run when token limit is exceeded.
@@ -620,8 +624,44 @@ func (a *Agent) runOnce(ctx context.Context, system string, history []*messages.
 	return res, nil
 }
 
-func compactMessagesForSummary(history []*messages.Message, userMessage string, injected []string, resp []*messages.Message) []*messages.Message {
-	out := make([]*messages.Message, 0, len(history)+1+len(injected)+len(resp))
+const pinnedGoalPrefix = "PINNED USER GOAL (verbatim, do not narrow):\n"
+
+func ensureGoalInHistory(history []*messages.Message, goal string) []*messages.Message {
+	goal = strings.TrimSpace(goal)
+	if goal == "" {
+		return history
+	}
+	for _, m := range history {
+		if m != nil && m.Role == "user" && strings.Contains(m.Text(), "PINNED USER GOAL") && strings.Contains(m.Text(), goal) {
+			return history
+		}
+	}
+	gm := &messages.Message{Role: "user"}
+	messages.SetContentString(gm, "PINNED USER GOAL (verbatim, do not narrow):\n"+goal)
+	return append([]*messages.Message{gm}, history...)
+}
+
+func compactMessagesForSummary(history []*messages.Message, userMessage, goal, prevSummary string, injected []string, resp []*messages.Message) []*messages.Message {
+	out := make([]*messages.Message, 0, len(history)+4+len(injected)+len(resp))
+	goal = strings.TrimSpace(goal)
+	if goal == "" {
+		goal = strings.TrimSpace(userMessage)
+	}
+	if goal != "" {
+		gm := &messages.Message{Role: "user"}
+		messages.SetContentString(gm, "PINNED USER GOAL (verbatim, do not narrow):\n"+goal)
+		out = append(out, gm)
+	}
+	if prev := strings.TrimSpace(prevSummary); prev != "" {
+		const maxPrev = 3000
+		if len([]rune(prev)) > maxPrev {
+			r := []rune(prev)
+			prev = string(r[:maxPrev]) + "\n...[truncated]"
+		}
+		sm := &messages.Message{Role: "user"}
+		messages.SetContentString(sm, "PREVIOUS SUMMARY (merge, keep completed facts):\n"+prev)
+		out = append(out, sm)
+	}
 	out = append(out, history...)
 	um := &messages.Message{Role: "user"}
 	messages.SetContentString(um, userMessage)
@@ -694,7 +734,7 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 		return out
 	}
 
-	const maxMidRunCompactions = 3
+	const maxMidRunCompactions = 6
 	for attempt := 0; attempt <= maxMidRunCompactions; attempt++ {
 		memoryContent := ""
 		summary := ""
@@ -703,6 +743,10 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 				memoryContent = string(b)
 			}
 			summary = memory.LatestSummary(a.Config.Workspace)
+		}
+		taskGoal := strings.TrimSpace(originalInput)
+		if opts != nil && strings.TrimSpace(opts.TaskGoal) != "" {
+			taskGoal = strings.TrimSpace(opts.TaskGoal)
 		}
 
 		systemPrompt, err := prompt.Build(prompt.Request{
@@ -751,7 +795,9 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			if opts.OnCompacting != nil {
 				opts.OnCompacting(true)
 			}
-			compactMsgs := compactMessagesForSummary(currentHistory, originalInput, accumulatedInjected, accumulatedResp)
+			prevSummary := summary
+			compactMsgs := compactMessagesForSummary(currentHistory, originalInput, taskGoal, prevSummary, accumulatedInjected, accumulatedResp)
+			log.Printf("[ai] mid-run compact #%d chat=%d msgs=%d goal_len=%d prev_summary=%d", attempt+1, chatKey, len(compactMsgs), len([]rune(taskGoal)), len([]rune(prevSummary)))
 			compacted, cerr := opts.Compact(ctx, compactMsgs)
 			if opts.OnCompacting != nil {
 				opts.OnCompacting(false)
@@ -760,8 +806,11 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 				log.Printf("[ai] mid-run compact failed: %v", cerr)
 				return makeResult("Token limit reached during execution and compaction failed.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
 			}
-			currentHistory = compacted
+			currentHistory = ensureGoalInHistory(compacted, taskGoal)
 			currentInput = midRunCompactionHint
+			if taskGoal != "" {
+				currentInput = midRunCompactionHint + "\n\nPINNED USER GOAL:\n" + taskGoal
+			}
 			accumulatedResp = nil
 			accumulatedInjected = nil
 			continue
