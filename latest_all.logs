@@ -1,5 +1,5 @@
-github.com/purujawa06-bot/PURU-AI/cmd/cli
 github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt
+github.com/purujawa06-bot/PURU-AI/cmd/cli
 github.com/purujawa06-bot/PURU-AI/cmd/dump-tools
 github.com/purujawa06-bot/PURU-AI
 github.com/purujawa06-bot/PURU-AI/cmd/puru
@@ -7,13 +7,13 @@ TAP version 13
 # Subtest: resolveTag keeps an explicit prefix and adds a missing v
 ok 1 - resolveTag keeps an explicit prefix and adds a missing v
   ---
-  duration_ms: 1.678985
+  duration_ms: 1.636535
   type: 'test'
   ...
 # Subtest: tagVariants also tries the other prefix spelling
 ok 2 - tagVariants also tries the other prefix spelling
   ---
-  duration_ms: 0.581675
+  duration_ms: 0.681612
   type: 'test'
   ...
 1..2
@@ -24,38 +24,52 @@ ok 2 - tagVariants also tries the other prefix spelling
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 98.751718
+# duration_ms 73.667713
 ?   	github.com/purujawa06-bot/PURU-AI	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/cli	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.050s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	17.022s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.021s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.566s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.008s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.005s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.015s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.241s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.125s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/skillstate	0.004s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.030s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.016s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.163s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.101s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	18.001s
+?   	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	[no test files]
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.020s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.599s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.017s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.011s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.039s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.018s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.010s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.016s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.080s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/skillstate	0.005s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.061s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.038s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.025s
 go: downloading github.com/tmc/langchaingo v0.1.14
+go: downloading google.golang.org/genai v1.79.1
+go: downloading github.com/mymmrac/telego v1.11.0
 go: downloading golang.org/x/text v0.38.0
 go: downloading github.com/tiktoken-go/tokenizer v0.8.1
-go: downloading github.com/mymmrac/telego v1.11.0
+go: downloading cloud.google.com/go/auth v0.14.0
+go: downloading cloud.google.com/go v0.116.0
+go: downloading github.com/google/go-cmp v0.7.0
+go: downloading github.com/gorilla/websocket v1.5.3
 go: downloading github.com/pkoukk/tiktoken-go v0.1.6
+go: downloading github.com/valyala/fasthttp v1.72.0
+go: downloading github.com/valyala/fastjson v1.6.10
 go: downloading github.com/Masterminds/sprig/v3 v3.2.3
 go: downloading github.com/nikolalohinski/gonja v1.5.3
 go: downloading go.starlark.net v0.0.0-20230302034142-4b1e35fe2254
-go: downloading github.com/valyala/fasthttp v1.72.0
-go: downloading github.com/valyala/fastjson v1.6.10
+go: downloading github.com/googleapis/gax-go/v2 v2.14.1
+go: downloading go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.61.0
+go: downloading golang.org/x/net v0.56.0
+go: downloading cloud.google.com/go/compute/metadata v0.9.0
 go: downloading github.com/dlclark/regexp2 v1.10.0
 go: downloading github.com/google/uuid v1.6.0
+go: downloading github.com/grbit/go-json v0.11.0
+go: downloading github.com/andybalholm/brotli v1.2.1
+go: downloading github.com/klauspost/compress v1.18.6
+go: downloading github.com/valyala/bytebufferpool v1.0.0
 go: downloading github.com/Masterminds/goutils v1.1.1
 go: downloading github.com/Masterminds/semver/v3 v3.5.0
 go: downloading github.com/huandu/xstrings v1.3.3
@@ -65,12 +79,15 @@ go: downloading github.com/shopspring/decimal v1.2.0
 go: downloading github.com/spf13/cast v1.3.1
 go: downloading golang.org/x/crypto v0.53.0
 go: downloading github.com/goph/emperror v0.17.2
-go: downloading golang.org/x/sys v0.46.0
 go: downloading github.com/dlclark/regexp2/v2 v2.5.2
-go: downloading github.com/grbit/go-json v0.11.0
-go: downloading github.com/andybalholm/brotli v1.2.1
-go: downloading github.com/klauspost/compress v1.18.6
-go: downloading github.com/valyala/bytebufferpool v1.0.0
+go: downloading golang.org/x/sys v0.46.0
+go: downloading github.com/google/s2a-go v0.1.9
+go: downloading google.golang.org/grpc v1.82.1
+go: downloading github.com/googleapis/enterprise-certificate-proxy v0.3.4
+go: downloading github.com/felixge/httpsnoop v1.0.4
+go: downloading go.opentelemetry.io/otel v1.43.0
+go: downloading go.opentelemetry.io/otel/metric v1.43.0
+go: downloading go.opentelemetry.io/otel/trace v1.43.0
 go: downloading github.com/mitchellh/reflectwalk v1.0.0
 go: downloading github.com/pkg/errors v0.9.1
 go: downloading github.com/dustin/go-humanize v1.0.1
@@ -80,5 +97,11 @@ go: downloading github.com/yargevad/filepathx v1.0.0
 go: downloading golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f
 go: downloading gopkg.in/yaml.v3 v3.0.1
 go: downloading github.com/sirupsen/logrus v1.9.3
+go: downloading google.golang.org/protobuf v1.36.11
+go: downloading github.com/go-logr/logr v1.4.3
 go: downloading github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd
 go: downloading github.com/modern-go/reflect2 v1.0.2
+go: downloading github.com/go-logr/stdr v1.2.2
+go: downloading go.opentelemetry.io/auto/sdk v1.2.1
+go: downloading github.com/cespare/xxhash/v2 v2.3.0
+go: downloading google.golang.org/genproto/googleapis/rpc v0.0.0-20260414002931-afd174a4e478
