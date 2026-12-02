@@ -38,14 +38,15 @@ func main() {
 		log.Fatalf("config: %v", err)
 	}
 	hc := &http.Client{} // No timeout, let the API decide
-	llm, err := ai.NewModel(cfg, hc)
+	reg, err := ai.NewModelRegistry(cfg, hc)
 	if err != nil {
 		log.Fatalf("ai model: %v", err)
 	}
+	llm := reg.Default()
 	hist := history.New(cfg.HistoryDir())
 	mem := memory.New(cfg.Workspace)
 	mem.Model = llm
-	agent := &ai.Agent{Client: llm, Config: cfg, HTTP: hc}
+	agent := &ai.Agent{Client: llm, Models: reg, Config: cfg, HTTP: hc}
 	ctx := context.Background()
 
 	if *reset {
@@ -54,7 +55,7 @@ func main() {
 		return
 	}
 	if flag.NArg() == 0 {
-		fmt.Printf("CLI PURU-AI — chat=%d — /exit to quit, /reset to clear history\n", *chatID)
+		fmt.Printf("CLI PURU-AI â€” chat=%d â€” /exit to quit, /reset to clear history\n", *chatID)
 		sc := bufio.NewScanner(os.Stdin)
 		for {
 			fmt.Print("You > ")

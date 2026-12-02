@@ -199,6 +199,7 @@ func botCommands() []telego.BotCommand {
 		{Command: "stop", Description: "Stop the running process"},
 		{Command: "sched", Description: "List scheduled jobs"},
 		{Command: "skills", Description: "List installed and active skills"},
+		{Command: "model", Description: "List or switch AI model"},
 	}
 }
 

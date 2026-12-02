@@ -20,7 +20,7 @@ import (
 )
 
 func TestIsCommandMenu(t *testing.T) {
-	for _, c := range []string{"/help", "/help@bot", "/clear", "/token", "/stop", "/stop@bot", "/sched", "/sched remove abc", "/skills"} {
+	for _, c := range []string{"/help", "/help@bot", "/clear", "/token", "/stop", "/stop@bot", "/sched", "/sched remove abc", "/skills", "/model", "/model@bot", "/model gemini-flash"} {
 		if !isCommand(c) {
 			t.Errorf("%q harus dikenali sebagai command", c)
 		}
@@ -254,7 +254,7 @@ func TestFormatSkillsList(t *testing.T) {
 		{Name: "skill-creator", Description: "Author skills"},
 	}
 	got := FormatSkillsList(installed, []string{"find-skills"})
-	if !strings.Contains(got, "● find-skills") || !strings.Contains(got, "○ skill-creator") {
+	if !strings.Contains(got, "â— find-skills") || !strings.Contains(got, "â—‹ skill-creator") {
 		t.Fatalf("marks wrong: %q", got)
 	}
 	if !strings.Contains(got, "Active: find-skills") {
@@ -263,4 +263,52 @@ func TestFormatSkillsList(t *testing.T) {
 	if got := FormatSkillsList(nil, nil); !strings.Contains(got, "No skills installed") {
 		t.Fatalf("empty must hint install: %q", got)
 	}
+}
+
+func TestModelCommand(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	ws := t.TempDir()
+	cfg := &config.Config{
+		Workspace:         ws,
+		HistoryTokenLimit: 30000,
+		Model: config.ModelConfig{
+			Provider: "openai",
+			BaseURL:  "http://m/v1",
+			APIKey:   "k",
+			Default:  "gpt-4o-mini",
+			Models: []config.ModelEntry{
+				{Name: "gpt-4o-mini", Model: "gpt-4o-mini", Provider: "openai"},
+				{Name: "gpt-4o", Model: "gpt-4o", Provider: "openai"},
+			},
+		},
+	}
+	reg, err := ai.NewModelRegistry(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hist := history.New(t.TempDir())
+	a := New(cfg, nil, hist, &ai.Agent{Client: reg.Default(), Models: reg, Config: cfg}, memory.New(ws))
+
+	msg := &telegram.Message{Text: "/model", From: &telegram.User{ID: 42}, Chat: &telegram.Chat{ID: 42}}
+	// handleModelCommand uses safeReply which needs tg; with nil tg it may fail.
+	// Instead test the helper logic directly.
+	if got := loadModelName(42); got != "" {
+		t.Fatalf("expected empty, got %q", got)
+	}
+	if err := saveModelName(42, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadModelName(42); got != "gpt-4o" {
+		t.Fatalf("got %q", got)
+	}
+	if err := clearModelName(42); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadModelName(42); got != "" {
+		t.Fatalf("expected empty after clear, got %q", got)
+	}
+	_ = a
+	_ = msg
 }

@@ -66,8 +66,17 @@ func runDoctor(args []string) error {
 		} else {
 			fmt.Printf("     restrict_workspace=false: the agent may touch any path its OS user can write\n")
 		}
-		if host := baseURLHost(cfg.Model.BaseURL); host != "" {
-			fmt.Printf("     model endpoint host: %s\n", host)
+		models, err := cfg.Model.ResolvedModels()
+		if err == nil {
+			def, _ := cfg.Model.DefaultModelName()
+			fmt.Printf("     model default: %s\n", def)
+			for _, m := range models {
+				host := baseURLHost(m.BaseURL)
+				if host == "" {
+					host = "(no base_url)"
+				}
+				fmt.Printf("     model: %s provider=%s model=%s host=%s\n", m.Name, m.Provider, m.Model, host)
+			}
 		}
 	}
 
@@ -105,16 +114,59 @@ func runDoctor(args []string) error {
 	return nil
 }
 
-// doctorHosts are the hosts worth resolving: the model endpoint the user
-// configured, plus Telegram, which every gateway needs.
+// doctorHosts are the hosts worth resolving: configured model endpoints,
+// Telegram, and Gemini API when genai is configured.
 func doctorHosts(cfg *config.Config) []string {
-	hosts := []string{"api.telegram.org"}
+	seen := map[string]bool{}
+	add := func(h string) {
+		h = strings.TrimSpace(h)
+		if h == "" || seen[h] {
+			return
+		}
+		seen[h] = true
+	}
+	add("api.telegram.org")
 	if cfg != nil {
-		if host := baseURLHost(cfg.Model.BaseURL); host != "" && host != "api.telegram.org" {
-			hosts = append(hosts, host)
+		models, err := cfg.Model.ResolvedModels()
+		if err == nil {
+			for _, m := range models {
+				if h := baseURLHost(m.BaseURL); h != "" {
+					add(h)
+				}
+				if m.Provider == config.ProviderGenAI {
+					add("generativelanguage.googleapis.com")
+				}
+			}
+		} else if h := baseURLHost(cfg.Model.BaseURL); h != "" {
+			add(h)
 		}
 	}
-	return hosts
+	out := make([]string, 0, len(seen))
+	for h := range seen {
+		out = append(out, h)
+	}
+	// stable order for readability
+	// keep telegram first, then others sorted
+	sortStrings(out)
+	if len(out) > 0 && out[0] != "api.telegram.org" {
+		for i, h := range out {
+			if h == "api.telegram.org" {
+				out[0], out[i] = out[i], out[0]
+				break
+			}
+		}
+	}
+	return out
+}
+
+func sortStrings(s []string) {
+	for i := 0; i < len(s); i++ {
+		for j := i + 1; j < len(s); j++ {
+			if s[j] < s[i] {
+				s[i], s[j] = s[j], s[i]
+			}
+		}
+	}
 }
 
 // baseURLHost extracts the host of a configured base_url ("" when unusable).

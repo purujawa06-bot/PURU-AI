@@ -43,13 +43,17 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 	}
 	prompt := fmt.Sprintf("[Scheduled task %s]\n%s", label, strings.TrimSpace(job.Prompt))
 	goal := loadGoal(job.ChatID)
-	opts := &ai.ProcessOptions{ChatID: job.ChatID, Channel: "schedule", TaskGoal: goal}
+	modelKey := job.ChatID
+	if job.UserID != 0 {
+		modelKey = job.UserID
+	}
+	opts := &ai.ProcessOptions{ChatID: job.ChatID, Channel: "schedule", TaskGoal: goal, Model: loadModelName(modelKey)}
 	if job.UserID != 0 {
 		opts.User = &ai.TelegramUser{ID: job.UserID}
 	}
 	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
 		if a.mem.Model == nil && a.agent != nil {
-			a.mem.Model = a.agent.Client
+			a.mem.Model = a.agent.DefaultModel()
 		}
 		if _, err := a.mem.Compact(ctx, msgs); err != nil {
 			return nil, err
@@ -81,7 +85,7 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 	if text == "" {
 		text = "Scheduled task finished with no output."
 	}
-	header := "⏰ " + label + "\n"
+	header := "â° " + label + "\n"
 	var sendErr error
 	if a.tg == nil {
 		log.Printf("[schedule] no telegram client, result for chat %d: %.120s", job.ChatID, text)
@@ -106,7 +110,7 @@ func FormatScheduleList(jobs []schedule.Job) string {
 	}
 	lines := make([]string, 0, len(jobs))
 	for _, j := range jobs {
-		lines = append(lines, "• "+j.Describe())
+		lines = append(lines, "â€¢ "+j.Describe())
 	}
-	return "⏰ Scheduled jobs:\n" + strings.Join(lines, "\n")
+	return "â° Scheduled jobs:\n" + strings.Join(lines, "\n")
 }

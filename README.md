@@ -1,4 +1,4 @@
-# 🤖 PURU-AI
+﻿# ðŸ¤– PURU-AI
 
 [![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat&logo=go&logoColor=white)](https://golang.org/)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -8,19 +8,19 @@
 
 ---
 
-## ✨ Key Highlights
+## âœ¨ Key Highlights
 
-- ⚡ **Minimalist & Fast** — Single Go binary with a tiny footprint. No heavy runtimes.
-- 🛠️ **Local Tool Intelligence** — Native file operations, shell execution, and web navigation.
-- 🧠 **Smart Context Management** — Long-term memory via `memory/MEMORY.md` and automated history summarization into `memory/context/`.
-- 🧩 **Skills** — Picoclaw-style `skills/*/SKILL.md` catalog (metadata only in the prompt; the agent reads bodies via `read_file`). Builtins `find-skills` + `skill-creator` are seeded on first run; list more skills in `AGENTS.md` frontmatter (`skills: [...]`) to inject them as Active Skills.
-- 🔄 **Async Process Control** — Manage long-running background tasks with real-time polling and termination.
-- 🔒 **Security First** — Granular workspace restrictions and memory-capped execution.
-- 🐳 **Cloud Ready** — Pre-configured for Docker and GitHub Container Registry (GHCR).
+- âš¡ **Minimalist & Fast** â€” Single Go binary with a tiny footprint. No heavy runtimes.
+- ðŸ› ï¸ **Local Tool Intelligence** â€” Native file operations, shell execution, and web navigation.
+- ðŸ§  **Smart Context Management** â€” Long-term memory via `memory/MEMORY.md` and automated history summarization into `memory/context/`.
+- ðŸ§© **Skills** â€” Picoclaw-style `skills/*/SKILL.md` catalog (metadata only in the prompt; the agent reads bodies via `read_file`). Builtins `find-skills` + `skill-creator` are seeded on first run; list more skills in `AGENTS.md` frontmatter (`skills: [...]`) to inject them as Active Skills.
+- ðŸ”„ **Async Process Control** â€” Manage long-running background tasks with real-time polling and termination.
+- ðŸ”’ **Security First** â€” Granular workspace restrictions and memory-capped execution.
+- ðŸ³ **Cloud Ready** â€” Pre-configured for Docker and GitHub Container Registry (GHCR).
 
 ---
 
-## 🏗️ Architecture
+## ðŸ—ï¸ Architecture
 
 ```mermaid
 graph TD
@@ -59,13 +59,13 @@ Disable skills via `config.json`: `"skills_mode": "off"` drops every skill secti
 
 ---
 
-## 🚀 Getting Started
+## ðŸš€ Getting Started
 
 ### Install via npm (easiest, no web server)
 
 ```bash
 npm i -g @rikipurpur/puru-ai
-puru setup        # wizard → writes ~/.puru/config.json
+puru setup        # wizard â†’ writes ~/.puru/config.json
 puru gateway      # run the Telegram bot (long-polling, no /health by default)
 puru gateway --health --port 8080   # opt-in health check for Docker/VPS
 puru chat "halo"  # local debug without Telegram
@@ -74,9 +74,9 @@ puru fetch -o tool URL   # download with the bot's network stack (no curl needed
 ```
 
 > The npm package downloads the prebuilt `puru` binary from GitHub Releases
-> on postinstall (linux/darwin/windows × amd64/arm64, plus linux/arm untuk
+> on postinstall (linux/darwin/windows Ã— amd64/arm64, plus linux/arm untuk
 > Termux Android 32-bit). Releases are built by the **Release** workflow
-> (`verify → tag → build-binaries + docker → GitHub Release → npm publish`),
+> (`verify â†’ tag â†’ build-binaries + docker â†’ GitHub Release â†’ npm publish`),
 > triggered either by pushing a version tag (`git push origin v6.3.0`, `V6.3.0`
 > also accepted) or manually via *Run workflow* with a major/minor/patch bump.
 
@@ -132,7 +132,7 @@ docker run -d \
 
 ---
 
-## 🛠️ Capability Suite
+## ðŸ› ï¸ Capability Suite
 
 | Category | Tool | Description |
 | :--- | :--- | :--- |
@@ -145,7 +145,7 @@ docker run -d \
 
 ---
 
-## ⚙️ Configuration
+## âš™ï¸ Configuration
 
 | Key | Type | Description |
 | :--- | :--- | :--- |
@@ -157,17 +157,64 @@ docker run -d \
 
 ---
 
-## 📱 User Interface
+## ðŸ“± User Interface
 
 In Telegram, use the following commands:
-- `/help` — List available features.
-- `/clear` — Reset conversation context.
-- `/token` — Monitor token usage and costs.
-- `/stop` — Force-kill the active background session.
-- `/sched` — List scheduled jobs (`/sched remove <id>` deletes one). Ask in chat to schedule, e.g. "every day 6am WIB check stocks".
-- `/skills` — List installed skills (● active, ○ installed).
+- `/help` â€” List available features.
+- `/clear` â€” Reset conversation context.
+- `/token` â€” Monitor token usage and costs.
+- `/stop` â€” Force-kill the active background session.
+- `/sched` â€” List scheduled jobs (`/sched remove <id>` deletes one). Ask in chat to schedule, e.g. "every day 6am WIB check stocks".
+- `/skills` - List installed skills (active/installed).
+- `/model` - List or switch the active AI model for your user (`/model <name>`, `/model default`).
 
-### ⏰ Scheduled tasks (Picoclaw cron-like)
+### Model config
+
+`model` supports multiple providers and a selectable default. Legacy single-model configs still work.
+
+```json
+{
+  "model": {
+    "provider": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "api_key": "sk-replace-with-openai-key",
+    "default": "gpt-4o-mini",
+    "temperature": 0,
+    "models": [
+      "gpt-4o-mini",
+      "gpt-4o",
+      {
+        "name": "gemini-flash",
+        "provider": "genai",
+        "model": "gemini-2.5-flash",
+        "api_key": "replace-with-gemini-api-key"
+      }
+    ]
+  }
+}
+```
+
+GenAI-only (no `base_url` required):
+
+```json
+{
+  "model": {
+    "provider": "genai",
+    "api_key": "replace-with-gemini-api-key",
+    "default": "gemini-flash",
+    "temperature": 0,
+    "models": [
+      { "name": "gemini-flash", "model": "gemini-2.5-flash" },
+      { "name": "gemini-pro", "model": "gemini-2.5-pro" }
+    ]
+  }
+}
+```
+
+Use `/model` to list models and `/model <name>` to switch the active model for your user.
+
+---
+### â° Scheduled tasks (Picoclaw cron-like)
 
 - Types: `once` (`run_once_at`, e.g. `18:00`), `every` (`every_seconds`, min 60), `daily` (`daily_time HH:MM` + optional `weekdays mon,tue`), `cron` (`cron_expr`, 5 fields).
 - Timezone defaults to `Asia/Jakarta` (WIB); override per job or via `timezone` in `config.json`.
@@ -177,7 +224,7 @@ In Telegram, use the following commands:
 
 ---
 
-## 🧪 Development
+## ðŸ§ª Development
 
 Maintain the codebase with these commands:
 
@@ -194,9 +241,11 @@ gofmt -s -w .
 
 ---
 
-## 📜 License
+## ðŸ“œ License
 
 Distributed under the **MIT License**. See `LICENSE` for details.
 
 ---
-<p align="center">Made with Ricky & PuruClaw 🦞</p>
+<p align="center">Made with Ricky & PuruClaw ðŸ¦ž</p>
+
+

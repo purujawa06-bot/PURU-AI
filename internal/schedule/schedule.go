@@ -33,26 +33,26 @@ const (
 
 // Job is one scheduled task. Prompt runs as an agent turn when due.
 type Job struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Prompt      string     `json:"prompt"`
-	ChatID      int64      `json:"chat_id"`
-	UserID      int64      `json:"user_id"`
-	Timezone    string     `json:"timezone"`
-	Type        string     `json:"type"`
-	At          time.Time  `json:"at,omitempty"`
-	EverySeconds int64     `json:"every_seconds,omitempty"`
-	DailyTime   string     `json:"daily_time,omitempty"`
-	Weekdays    []string   `json:"weekdays,omitempty"`
-	CronExpr    string     `json:"cron_expr,omitempty"`
-	EndAt       *time.Time `json:"end_at,omitempty"`
-	MaxRuns     int        `json:"max_runs,omitempty"`
-	Enabled     bool       `json:"enabled"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
-	LastRunAt   *time.Time `json:"last_run_at,omitempty"`
-	NextRunAt   time.Time  `json:"next_run_at"`
-	RunCount    int        `json:"run_count"`
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Prompt       string     `json:"prompt"`
+	ChatID       int64      `json:"chat_id"`
+	UserID       int64      `json:"user_id"`
+	Timezone     string     `json:"timezone"`
+	Type         string     `json:"type"`
+	At           time.Time  `json:"at,omitempty"`
+	EverySeconds int64      `json:"every_seconds,omitempty"`
+	DailyTime    string     `json:"daily_time,omitempty"`
+	Weekdays     []string   `json:"weekdays,omitempty"`
+	CronExpr     string     `json:"cron_expr,omitempty"`
+	EndAt        *time.Time `json:"end_at,omitempty"`
+	MaxRuns      int        `json:"max_runs,omitempty"`
+	Enabled      bool       `json:"enabled"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	LastRunAt    *time.Time `json:"last_run_at,omitempty"`
+	NextRunAt    time.Time  `json:"next_run_at"`
+	RunCount     int        `json:"run_count"`
 }
 
 // Store persists jobs in <workspace>/schedule/jobs.json.

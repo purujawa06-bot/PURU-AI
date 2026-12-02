@@ -84,9 +84,10 @@ type Tool struct {
 	Run         func(ctx context.Context, args map[string]any) (any, error)
 }
 
-// Agent owns one model + local workspace. No per-user overrides.
+// Agent owns model(s) + local workspace.
 type Agent struct {
 	Client   llms.Model
+	Models   *ModelRegistry
 	Config   *config.Config
 	HTTP     *http.Client
 	Telegram TelegramClient
@@ -107,6 +108,9 @@ type ProcessOptions struct {
 	// across mid-run compactions and injected into summaries/continuations so the
 	// agent does not drift to the last sub-step.
 	TaskGoal string
+	// Model selects a configured model alias for this request. Empty uses the
+	// default model.
+	Model string
 	// OnTool fires synchronously on every tool call (live preview hook).
 	OnTool func(name string, args map[string]any)
 	// Compact summarizes history mid-run when token limit is exceeded.
@@ -562,8 +566,31 @@ func (a *Agent) toolsFor(opts *ProcessOptions) (map[string]*Tool, error) {
 	return BuildTools(a, opts), nil
 }
 
+// DefaultModel returns the default model for background work (summaries, etc).
+func (a *Agent) DefaultModel() llms.Model {
+	return a.modelFor(nil)
+}
+
+func (a *Agent) modelFor(opts *ProcessOptions) llms.Model {
+	if a == nil {
+		return nil
+	}
+	if a.Models != nil {
+		name := ""
+		if opts != nil {
+			name = opts.Model
+		}
+		m, _, _ := a.Models.Resolve(name)
+		if m != nil {
+			return m
+		}
+	}
+	return a.Client
+}
+
 func (a *Agent) runOnce(ctx context.Context, system string, history []*messages.Message, userText string, opts *ProcessOptions, toolMap map[string]*Tool) (*runResult, error) {
-	if a.Client == nil {
+	llm := a.modelFor(opts)
+	if llm == nil {
 		return nil, errNoModel
 	}
 	maxSteps := a.maxSteps()
@@ -575,7 +602,7 @@ func (a *Agent) runOnce(ctx context.Context, system string, history []*messages.
 	if a.Config != nil {
 		tokenLimit = a.Config.HistoryTokenLimit
 	}
-	ra := newRequestAgent(a.Client, system, history, toolMap, a.temperature(), a.loopDelay(), chatKey, tokenLimit)
+	ra := newRequestAgent(llm, system, history, toolMap, a.temperature(), a.loopDelay(), chatKey, tokenLimit)
 
 	executor := agents.NewExecutor(ra,
 		agents.WithMaxIterations(maxSteps),

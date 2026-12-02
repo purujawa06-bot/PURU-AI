@@ -2,9 +2,9 @@
 //
 // Usage:
 //
-//	puru setup [--config PATH] [--force]   — interactive wizard, writes config.json
-//	puru gateway [--config PATH] [--health] — run Telegram bot (no /health unless --health)
-//	puru chat "message..." [--config PATH] [--chat ID] [--reset] — local debug, no Telegram
+//	puru setup [--config PATH] [--force]   â€” interactive wizard, writes config.json
+//	puru gateway [--config PATH] [--health] â€” run Telegram bot (no /health unless --health)
+//	puru chat "message..." [--config PATH] [--chat ID] [--reset] â€” local debug, no Telegram
 package main
 
 import (
@@ -84,7 +84,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Printf(`puru %s — PURU-AI CLI (no web server unless opted in)
+	fmt.Printf(`puru %s â€” PURU-AI CLI (no web server unless opted in)
 
 Usage:
   puru setup [--config PATH] [--force] [--full]
@@ -103,7 +103,7 @@ Usage:
     PURU_EXEC_MEMORY_MB, PURU_SKILLS_MODE, PURU_SKILLS_ALLOW,
     PURU_HEALTH_HOST, PURU_HEALTH_PORT, PURU_WEBSEARCH_AISTUDIO_ACTIVE,
     PURU_WEBSEARCH_AISTUDIO_MODEL, PURU_WEBSEARCH_AISTUDIO_KEY,
-    PURU_WEBSEARCH_EXA_ACTIVE, PURU_WEBSEARCH_EXA_KEY — every wizard field,
+    PURU_WEBSEARCH_EXA_ACTIVE, PURU_WEBSEARCH_EXA_KEY â€” every wizard field,
     so a GUI can drive the same setup. Add --force to overwrite without asking,
     --full for full setup without asking.
 
@@ -171,7 +171,7 @@ func runSetup(args []string) error {
 
 	nonInteractive := os.Getenv("PURU_NON_INTERACTIVE") != "" || !isTerminal(in)
 
-	banner("PURU-AI setup", version+" · config: "+path)
+	banner("PURU-AI setup", version+" Â· config: "+path)
 	if _, err := os.Stat(path); err == nil && !o.force {
 		warnf("config already exists: %s", path)
 		if !askBool(in, "Overwrite it?", false) {
@@ -201,9 +201,19 @@ func runSetup(args []string) error {
 	}
 
 	token := firstNonEmpty(os.Getenv("TELEGRAM_BOT_TOKEN"), prev.TelegramBotToken)
+	provider := config.NormalizeModelProvider(envOrString("PURU_PROVIDER", string(prev.Model.DefaultProvider())))
 	baseURL := firstNonEmpty(os.Getenv("PURU_BASE_URL"), prev.Model.BaseURL, "https://api.openai.com/v1")
 	apiKey := firstNonEmpty(os.Getenv("PURU_API_KEY"), prev.Model.APIKey)
-	model := firstNonEmpty(os.Getenv("PURU_MODEL"), prev.Model.Model, "gpt-4o-mini")
+	defaultModel := firstNonEmpty(os.Getenv("PURU_DEFAULT_MODEL"), prev.Model.Default, os.Getenv("PURU_MODEL"), prev.Model.Model, "gpt-4o-mini")
+	modelNames := modelNamesFromConfig(prev.Model, defaultModel)
+	modelsFromEnvOrWizard := false
+	if v := strings.TrimSpace(os.Getenv("PURU_MODELS")); v != "" {
+		modelNames = splitCSV(v)
+		modelsFromEnvOrWizard = true
+	}
+	if len(modelNames) == 0 {
+		modelNames = []string{defaultModel}
+	}
 	workspace := firstNonEmpty(os.Getenv("PURU_WORKSPACE"), prev.Workspace, filepath.Join(config.DefaultDir(), "workspace"))
 
 	allowedUsers := prev.TelegramAllowedUsers
@@ -252,12 +262,25 @@ func runSetup(args []string) error {
 			allowedUsers = askInt64List(in, "Allowed user IDs (comma-separated, empty = everyone allowed)", allowedUsers)
 		}
 
-		section("Model (OpenAI-compatible)")
-		baseURL = askLine(in, "Base URL", baseURL, true)
-		apiKey = askLine(in, "API key", apiKey, false)
-		model = askLine(in, "Model name", model, true)
+		section("Model")
+		provider = config.NormalizeModelProvider(askLine(in, "Provider (openai/genai)", string(provider), true))
+		if provider == config.ProviderOpenAI {
+			baseURL = askLine(in, "Base URL", baseURL, true)
+		} else {
+			baseURL = askLine(in, "Base URL (optional)", baseURL, false)
+		}
+		apiKey = askLine(in, "API key", apiKey, provider == config.ProviderGenAI)
+		defaultModel = askLine(in, "Default model", defaultModel, true)
 		if full {
+			modelNames = askStringList(in, "Models (comma-separated, name or same as wire model)", modelNames)
+			modelsFromEnvOrWizard = true
 			temperature = askFloat(in, "Temperature (0 = provider default)", temperature)
+		}
+		if len(modelNames) == 0 {
+			modelNames = []string{defaultModel}
+		}
+		if !containsFold(modelNames, defaultModel) {
+			modelNames = append([]string{defaultModel}, modelNames...)
 		}
 
 		section("Workspace")
@@ -294,21 +317,59 @@ func runSetup(args []string) error {
 	if strings.TrimSpace(token) == "" {
 		return errors.New("telegram_bot_token is required (env TELEGRAM_BOT_TOKEN)")
 	}
-	if strings.TrimSpace(baseURL) == "" {
-		return errors.New("model.base_url is required (env PURU_BASE_URL)")
+	provider = config.NormalizeModelProvider(string(provider))
+	if provider != config.ProviderOpenAI && provider != config.ProviderGenAI {
+		return fmt.Errorf("model.provider must be openai or genai (got %q)", provider)
 	}
-	if strings.TrimSpace(model) == "" {
-		return errors.New("model.model is required (env PURU_MODEL)")
+	if provider == config.ProviderOpenAI && strings.TrimSpace(baseURL) == "" {
+		return errors.New("model.base_url is required for openai (env PURU_BASE_URL)")
+	}
+	if strings.TrimSpace(defaultModel) == "" {
+		return errors.New("model.default/model is required (env PURU_DEFAULT_MODEL or PURU_MODEL)")
+	}
+	if provider == config.ProviderGenAI && strings.TrimSpace(apiKey) == "" {
+		return errors.New("model.api_key is required for genai (env PURU_API_KEY)")
 	}
 
+	modelEntries := make([]any, 0, len(modelNames))
+	if !modelsFromEnvOrWizard && len(prev.Model.Models) > 0 {
+		for _, e := range prev.Model.Models {
+			b, err := json.Marshal(e)
+			if err != nil {
+				continue
+			}
+			var v any
+			if err := json.Unmarshal(b, &v); err != nil {
+				continue
+			}
+			modelEntries = append(modelEntries, v)
+		}
+	} else {
+		for _, n := range modelNames {
+			n = strings.TrimSpace(n)
+			if n == "" {
+				continue
+			}
+			modelEntries = append(modelEntries, n)
+		}
+	}
+	if len(modelEntries) == 0 {
+		modelEntries = []any{strings.TrimSpace(defaultModel)}
+	}
+	if !modelEntriesContainName(modelEntries, defaultModel) {
+		modelEntries = append([]any{strings.TrimSpace(defaultModel)}, modelEntries...)
+	}
 	cfg := map[string]any{
 		"telegram_bot_token":     strings.TrimSpace(token),
 		"telegram_allowed_users": allowedUsers,
 		"model": map[string]any{
+			"provider":    string(provider),
 			"base_url":    strings.TrimSpace(baseURL),
 			"api_key":     strings.TrimSpace(apiKey),
-			"model":       strings.TrimSpace(model),
+			"model":       strings.TrimSpace(defaultModel),
+			"default":     strings.TrimSpace(defaultModel),
 			"temperature": temperature,
+			"models":      modelEntries,
 		},
 		"workspace":           strings.TrimSpace(workspace),
 		"restrict_workspace":  restrictWorkspace,
@@ -338,7 +399,9 @@ func runSetup(args []string) error {
 	rows := [][2]string{
 		{"telegram token", maskSecret(token)},
 		{"telegram users", userIDsText(allowedUsers)},
-		{"model", strings.TrimSpace(model)},
+		{"provider", string(provider)},
+		{"model default", strings.TrimSpace(defaultModel)},
+		{"models", strings.Join(modelNames, ", ")},
 		{"base_url", strings.TrimSpace(baseURL)},
 		{"api_key", maskSecret(apiKey)},
 		{"workspace", strings.TrimSpace(workspace)},
@@ -356,8 +419,8 @@ func runSetup(args []string) error {
 			[2]string{"health", strings.TrimSpace(host) + ":" + strconv.Itoa(port)},
 			[2]string{"skills_mode", skillsMode},
 			[2]string{"skills_allow", listText(skillsAllow)},
-			[2]string{"web aistudio", boolText(webActive) + " · " + webModel + " · key " + secretText(webAPIKey)},
-			[2]string{"web exa", boolText(exaActive) + " · key " + secretText(exaAPIKey)},
+			[2]string{"web aistudio", boolText(webActive) + " Â· " + webModel + " Â· key " + secretText(webAPIKey)},
+			[2]string{"web exa", boolText(exaActive) + " Â· key " + secretText(exaAPIKey)},
 		)
 	}
 	summary("Configuration", rows)
@@ -556,6 +619,70 @@ func envInt64List(name string) ([]int64, bool) {
 	return ids, true
 }
 
+func modelEntriesContainName(entries []any, name string) bool {
+	name = strings.TrimSpace(name)
+	for _, e := range entries {
+		switch v := e.(type) {
+		case string:
+			if strings.EqualFold(strings.TrimSpace(v), name) {
+				return true
+			}
+		case map[string]any:
+			n, _ := v["name"].(string)
+			m, _ := v["model"].(string)
+			if strings.EqualFold(strings.TrimSpace(n), name) || strings.EqualFold(strings.TrimSpace(m), name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+func modelNamesFromConfig(m config.ModelConfig, fallback string) []string {
+	if len(m.Models) > 0 {
+		out := make([]string, 0, len(m.Models))
+		for _, e := range m.Models {
+			name := strings.TrimSpace(e.Name)
+			if name == "" {
+				name = strings.TrimSpace(e.Model)
+			}
+			if name != "" {
+				out = append(out, name)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	if strings.TrimSpace(fallback) != "" {
+		return []string{strings.TrimSpace(fallback)}
+	}
+	if strings.TrimSpace(m.Model) != "" {
+		return []string{strings.TrimSpace(m.Model)}
+	}
+	return nil
+}
+
+func splitCSV(s string) []string {
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func containsFold(list []string, s string) bool {
+	s = strings.TrimSpace(s)
+	for _, v := range list {
+		if strings.EqualFold(strings.TrimSpace(v), s) {
+			return true
+		}
+	}
+	return false
+}
 func envOrString(name, fallback string) string {
 	if value, ok := envString(name); ok {
 		return value
@@ -598,7 +725,7 @@ func envOrInt64List(name string, fallback []int64) []int64 {
 	return fallback
 }
 
-// firstNonZero returns v, or fallback when v is zero or negative — the
+// firstNonZero returns v, or fallback when v is zero or negative â€” the
 // "unset" sentinel config.Load uses for the optional numeric fields.
 func firstNonZero(v, fallback int) int {
 	if v > 0 {
@@ -651,10 +778,11 @@ func runGateway(args []string) error {
 	}
 	hc := &http.Client{}
 
-	llm, err := ai.NewModel(cfg, hc)
+	reg, err := ai.NewModelRegistry(cfg, hc)
 	if err != nil {
 		return fmt.Errorf("ai model: %w", err)
 	}
+	llm := reg.Default()
 	histStore := history.New(cfg.HistoryDir())
 	memSvc := memory.New(cfg.Workspace)
 	memSvc.Model = llm
@@ -662,7 +790,7 @@ func runGateway(args []string) error {
 	if err != nil {
 		return fmt.Errorf("telegram: %w", err)
 	}
-	agentSvc := &ai.Agent{Client: llm, Config: cfg, HTTP: hc, Telegram: tg}
+	agentSvc := &ai.Agent{Client: llm, Models: reg, Config: cfg, HTTP: hc, Telegram: tg}
 	appSvc := app.New(cfg, tg, histStore, agentSvc, memSvc)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -741,14 +869,15 @@ func runChat(args []string) error {
 		return err
 	}
 	hc := &http.Client{}
-	llm, err := ai.NewModel(cfg, hc)
+	reg, err := ai.NewModelRegistry(cfg, hc)
 	if err != nil {
 		return fmt.Errorf("ai model: %w", err)
 	}
+	llm := reg.Default()
 	hist := history.New(cfg.HistoryDir())
 	mem := memory.New(cfg.Workspace)
 	mem.Model = llm
-	agent := &ai.Agent{Client: llm, Config: cfg, HTTP: hc}
+	agent := &ai.Agent{Client: llm, Models: reg, Config: cfg, HTTP: hc}
 	ctx := context.Background()
 
 	if o.reset {
@@ -757,7 +886,7 @@ func runChat(args []string) error {
 		return nil
 	}
 	if len(rest) == 0 {
-		fmt.Printf("CLI PURU-AI — chat=%d — /exit to quit, /reset to clear history\n", o.chatID)
+		fmt.Printf("CLI PURU-AI â€” chat=%d â€” /exit to quit, /reset to clear history\n", o.chatID)
 		sc := bufio.NewScanner(os.Stdin)
 		for {
 			fmt.Print("You > ")

@@ -1,4 +1,4 @@
-// Package ai: single OpenAI-compatible model from config.json.
+// Package ai: model construction and runtime selection from config.json.
 package ai
 
 import (
@@ -9,7 +9,6 @@ import (
 
 	"github.com/tmc/langchaingo/llms"
 
-	"github.com/purujawa06-bot/PURU-AI/internal/ai/openai"
 	"github.com/purujawa06-bot/PURU-AI/internal/config"
 )
 
@@ -103,13 +102,16 @@ func (r *retryModel) GenerateContentWithReasoning(ctx context.Context, messages 
 	return out, err
 }
 
-// NewModel builds the single model from config (no fallback, no relay).
-// Every API call streams (agent Plan always sets a StreamingFunc)
-// and is retried up to 5x total on API errors.
+// NewModel builds the default configured model. It supports legacy single-model
+// configs and multi-model/provider configs.
 func NewModel(cfg *config.Config, hc *http.Client) (llms.Model, error) {
-	inner, err := openai.New(cfg.Model.BaseURL, cfg.Model.APIKey, cfg.Model.Model, hc)
+	reg, err := NewModelRegistry(cfg, hc)
 	if err != nil {
 		return nil, err
 	}
-	return &retryModel{inner: inner}, nil
+	m := reg.Default()
+	if m == nil {
+		return nil, errNoModel
+	}
+	return m, nil
 }

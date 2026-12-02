@@ -41,13 +41,235 @@ const (
 	DefaultTimezone = "Asia/Jakarta"
 )
 
-// ModelConfig is the single OpenAI-compatible endpoint. No fallback,
-// no per-user override, no relay.
+// ModelProvider identifies the LLM backend.
+type ModelProvider string
+
+const (
+	ProviderOpenAI ModelProvider = "openai"
+	ProviderGenAI  ModelProvider = "genai"
+)
+
+// NormalizeModelProvider canonicalizes provider names and aliases.
+func NormalizeModelProvider(s string) ModelProvider {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "openai", "openai-compatible", "openaicompatible":
+		return ProviderOpenAI
+	case "genai", "gemini", "google", "google-genai":
+		return ProviderGenAI
+	default:
+		return ModelProvider(strings.ToLower(strings.TrimSpace(s)))
+	}
+}
+
+// ModelEntry describes one selectable model. It may be configured as a string
+// shorthand ("gpt-4o-mini") or an object with per-entry overrides.
+type ModelEntry struct {
+	Name     string        `json:"name,omitempty"`
+	Provider ModelProvider `json:"provider,omitempty"`
+	Model    string        `json:"model,omitempty"`
+	BaseURL  string        `json:"base_url,omitempty"`
+	APIKey   string        `json:"api_key,omitempty"`
+}
+
+// UnmarshalJSON accepts "model-name" or an object form.
+func (e *ModelEntry) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		e.Name = strings.TrimSpace(s)
+		e.Model = strings.TrimSpace(s)
+		e.Provider = ""
+		e.BaseURL = ""
+		e.APIKey = ""
+		return nil
+	}
+	type rawEntry struct {
+		Name      string `json:"name"`
+		Alias     string `json:"alias"`
+		Provider  string `json:"provider"`
+		Model     string `json:"model"`
+		BaseURL   string `json:"base_url"`
+		APIKey    string `json:"api_key"`
+		APIKeyAlt string `json:"apikey"`
+	}
+	var r rawEntry
+	if err := json.Unmarshal(b, &r); err != nil {
+		return err
+	}
+	name := strings.TrimSpace(r.Name)
+	if name == "" {
+		name = strings.TrimSpace(r.Alias)
+	}
+	model := strings.TrimSpace(r.Model)
+	if name == "" {
+		name = model
+	}
+	if model == "" {
+		model = name
+	}
+	e.Name = name
+	e.Model = model
+	e.Provider = NormalizeModelProvider(r.Provider)
+	if strings.TrimSpace(r.Provider) == "" {
+		e.Provider = ""
+	}
+	e.BaseURL = strings.TrimSpace(r.BaseURL)
+	e.APIKey = strings.TrimSpace(r.APIKey)
+	if e.APIKey == "" {
+		e.APIKey = strings.TrimSpace(r.APIKeyAlt)
+	}
+	return nil
+}
+
+// MarshalJSON writes a stable object form for configured entries.
+func (e ModelEntry) MarshalJSON() ([]byte, error) {
+	type out struct {
+		Name     string `json:"name"`
+		Provider string `json:"provider,omitempty"`
+		Model    string `json:"model,omitempty"`
+		BaseURL  string `json:"base_url,omitempty"`
+		APIKey   string `json:"api_key,omitempty"`
+	}
+	o := out{Name: e.Name, Model: e.Model, BaseURL: e.BaseURL, APIKey: e.APIKey}
+	if e.Provider != "" {
+		o.Provider = string(e.Provider)
+	}
+	return json.Marshal(o)
+}
+
+// ModelConfig configures one or more LLM endpoints. Legacy single-endpoint
+// fields (base_url/api_key/model) remain supported and are used as defaults.
 type ModelConfig struct {
-	BaseURL     string  `json:"base_url"`
-	APIKey      string  `json:"api_key"`
-	Model       string  `json:"model"`
-	Temperature float64 `json:"temperature"`
+	Provider    ModelProvider `json:"provider,omitempty"`
+	BaseURL     string        `json:"base_url,omitempty"`
+	APIKey      string        `json:"api_key,omitempty"`
+	Model       string        `json:"model,omitempty"`
+	Default     string        `json:"default,omitempty"`
+	Temperature float64       `json:"temperature"`
+	Models      []ModelEntry  `json:"models,omitempty"`
+}
+
+// ResolvedModel is a validated, runnable model entry with inherited defaults.
+type ResolvedModel struct {
+	Name     string
+	Provider ModelProvider
+	Model    string
+	BaseURL  string
+	APIKey   string
+}
+
+// DefaultProvider returns the configured top-level provider (default openai).
+func (c ModelConfig) DefaultProvider() ModelProvider {
+	p := NormalizeModelProvider(string(c.Provider))
+	if p == "" {
+		return ProviderOpenAI
+	}
+	return p
+}
+
+// ResolvedModels returns validated model entries with inherited defaults.
+// Legacy configs without model.models resolve to a single entry from
+// base_url/api_key/model.
+func (c ModelConfig) ResolvedModels() ([]ResolvedModel, error) {
+	topProvider := c.DefaultProvider()
+	switch topProvider {
+	case ProviderOpenAI, ProviderGenAI:
+	default:
+		return nil, fmt.Errorf("model.provider must be openai or genai")
+	}
+
+	raw := c.Models
+	if len(raw) == 0 {
+		legacyModel := strings.TrimSpace(c.Model)
+		if legacyModel == "" {
+			return nil, fmt.Errorf("model.model is required")
+		}
+		raw = []ModelEntry{{Name: legacyModel, Model: legacyModel, Provider: topProvider}}
+	}
+
+	out := make([]ResolvedModel, 0, len(raw))
+	seen := map[string]string{}
+	for i, e := range raw {
+		name := strings.TrimSpace(e.Name)
+		model := strings.TrimSpace(e.Model)
+		if name == "" {
+			name = model
+		}
+		if model == "" {
+			model = name
+		}
+		if name == "" {
+			return nil, fmt.Errorf("model.models[%d]: name/model is required", i)
+		}
+		provider := topProvider
+		if strings.TrimSpace(string(e.Provider)) != "" {
+			provider = NormalizeModelProvider(string(e.Provider))
+		}
+		switch provider {
+		case ProviderOpenAI, ProviderGenAI:
+		default:
+			return nil, fmt.Errorf("model.models[%d] (%s): provider must be openai or genai", i, name)
+		}
+
+		key := strings.ToLower(name)
+		if prev, ok := seen[key]; ok {
+			return nil, fmt.Errorf("model.models: duplicate name %q (also %q)", name, prev)
+		}
+		seen[key] = name
+
+		baseURL := strings.TrimSpace(e.BaseURL)
+		apiKey := strings.TrimSpace(e.APIKey)
+		if baseURL == "" && provider == topProvider {
+			baseURL = strings.TrimSpace(c.BaseURL)
+		}
+		if apiKey == "" && provider == topProvider {
+			apiKey = strings.TrimSpace(c.APIKey)
+		}
+
+		if provider == ProviderOpenAI && baseURL == "" {
+			return nil, fmt.Errorf("model.models[%d] (%s): base_url is required for openai", i, name)
+		}
+		if provider == ProviderGenAI && apiKey == "" {
+			return nil, fmt.Errorf("model.models[%d] (%s): api_key is required for genai", i, name)
+		}
+
+		out = append(out, ResolvedModel{
+			Name:     name,
+			Provider: provider,
+			Model:    model,
+			BaseURL:  baseURL,
+			APIKey:   apiKey,
+		})
+	}
+	return out, nil
+}
+
+// DefaultModelName returns the configured default model alias.
+func (c ModelConfig) DefaultModelName() (string, error) {
+	models, err := c.ResolvedModels()
+	if err != nil {
+		return "", err
+	}
+	if len(models) == 0 {
+		return "", fmt.Errorf("model.models is required")
+	}
+	def := strings.TrimSpace(c.Default)
+	if def == "" {
+		legacy := strings.TrimSpace(c.Model)
+		if legacy != "" {
+			for _, m := range models {
+				if strings.EqualFold(m.Name, legacy) || strings.EqualFold(m.Model, legacy) {
+					return m.Name, nil
+				}
+			}
+		}
+		return models[0].Name, nil
+	}
+	for _, m := range models {
+		if strings.EqualFold(m.Name, def) || strings.EqualFold(m.Model, def) {
+			return m.Name, nil
+		}
+	}
+	return "", fmt.Errorf("model.default %q not found in model.models", def)
 }
 
 // AIStudioSearchConfig is the third-party web_search provider via Google
@@ -170,7 +392,7 @@ type Config struct {
 	// WebSearch groups third-party web_search providers. Optional: when
 	// absent or inactive, the web_search tool is removed from the tool list.
 	WebSearch WebSearchConfig `json:"web_search"`
-	ConfigDir string `json:"-"`
+	ConfigDir string          `json:"-"`
 }
 
 // DefaultDir returns $HOME/.puru (/root/.puru for root).
@@ -230,11 +452,18 @@ func Load(path string) (*Config, error) {
 	if c.TelegramBotToken == "" {
 		return nil, fmt.Errorf("config %s: telegram_bot_token is required", source)
 	}
-	if c.Model.BaseURL == "" {
-		return nil, fmt.Errorf("config %s: model.base_url is required", source)
+	c.Model.Provider = c.Model.DefaultProvider()
+	c.Model.BaseURL = strings.TrimSpace(c.Model.BaseURL)
+	c.Model.APIKey = strings.TrimSpace(c.Model.APIKey)
+	c.Model.Model = strings.TrimSpace(c.Model.Model)
+	c.Model.Default = strings.TrimSpace(c.Model.Default)
+	if _, err := c.Model.ResolvedModels(); err != nil {
+		return nil, fmt.Errorf("config %s: %w", source, err)
 	}
-	if c.Model.Model == "" {
-		return nil, fmt.Errorf("config %s: model.model is required", source)
+	if def, err := c.Model.DefaultModelName(); err != nil {
+		return nil, fmt.Errorf("config %s: %w", source, err)
+	} else if c.Model.Default == "" {
+		c.Model.Default = def
 	}
 	if c.MaxIterations <= 0 {
 		c.MaxIterations = DefaultMaxIterations

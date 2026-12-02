@@ -281,3 +281,117 @@ func TestWebSearchExaEnabled(t *testing.T) {
 		t.Errorf("dua provider ready harus enabled: %+v", c.WebSearch)
 	}
 }
+
+func TestModelLegacyStillWorks(t *testing.T) {
+	p := writeCfg(t, `{"telegram_bot_token":"x","model":{"base_url":"http://m/v1","api_key":"k","model":"gpt-4o-mini","temperature":0.2}}`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Model.DefaultProvider() != ProviderOpenAI {
+		t.Fatalf("provider=%q", c.Model.DefaultProvider())
+	}
+	ms, err := c.Model.ResolvedModels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) != 1 || ms[0].Name != "gpt-4o-mini" || ms[0].Provider != ProviderOpenAI || ms[0].BaseURL != "http://m/v1" {
+		t.Fatalf("resolved=%+v", ms)
+	}
+	def, err := c.Model.DefaultModelName()
+	if err != nil || def != "gpt-4o-mini" {
+		t.Fatalf("default=%q err=%v", def, err)
+	}
+}
+
+func TestModelMixedProviders(t *testing.T) {
+	p := writeCfg(t, `{
+		"telegram_bot_token":"x",
+		"model":{
+			"provider":"openai",
+			"base_url":"http://m/v1",
+			"api_key":"openai-key",
+			"default":"gemini-flash",
+			"temperature":0,
+			"models":[
+				"gpt-4o-mini",
+				{"name":"gemini-flash","provider":"genai","model":"gemini-2.5-flash","api_key":"gk"},
+				{"name":"proxy-gemini","provider":"genai","model":"gemini-2.5-pro","api_key":"gk2","base_url":"https://proxy.example/v1"}
+			]
+		}
+	}`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := c.Model.ResolvedModels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) != 3 {
+		t.Fatalf("len=%d", len(ms))
+	}
+	if ms[0].Provider != ProviderOpenAI || ms[0].BaseURL != "http://m/v1" || ms[0].APIKey != "openai-key" {
+		t.Fatalf("openai=%+v", ms[0])
+	}
+	if ms[1].Provider != ProviderGenAI || ms[1].APIKey != "gk" || ms[1].BaseURL != "" {
+		t.Fatalf("genai=%+v", ms[1])
+	}
+	if ms[2].BaseURL != "https://proxy.example/v1" {
+		t.Fatalf("proxy=%+v", ms[2])
+	}
+	def, err := c.Model.DefaultModelName()
+	if err != nil || def != "gemini-flash" {
+		t.Fatalf("default=%q err=%v", def, err)
+	}
+}
+
+func TestModelGenAIOnlyNoBaseURL(t *testing.T) {
+	p := writeCfg(t, `{
+		"telegram_bot_token":"x",
+		"model":{
+			"provider":"genai",
+			"api_key":"gk",
+			"default":"gemini-flash",
+			"models":[
+				{"name":"gemini-flash","model":"gemini-2.5-flash"},
+				{"name":"gemini-pro","model":"gemini-2.5-pro"}
+			]
+		}
+	}`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := c.Model.ResolvedModels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) != 2 || ms[0].Provider != ProviderGenAI || ms[0].BaseURL != "" || ms[0].APIKey != "gk" {
+		t.Fatalf("resolved=%+v", ms)
+	}
+}
+
+func TestModelValidation(t *testing.T) {
+	cases := []string{
+		`{"telegram_bot_token":"x","model":{"provider":"openai","model":"gpt-4o-mini"}}`,
+		`{"telegram_bot_token":"x","model":{"provider":"genai","models":[{"name":"g","model":"gemini-2.5-flash"}]}}`,
+		`{"telegram_bot_token":"x","model":{"provider":"openai","base_url":"http://m/v1","models":["a","a"]}}`,
+		`{"telegram_bot_token":"x","model":{"provider":"openai","base_url":"http://m/v1","models":["a"],"default":"b"}}`,
+		`{"telegram_bot_token":"x","model":{"provider":"bad","base_url":"http://m/v1","model":"m"}}`,
+	}
+	for i, c := range cases {
+		p := writeCfg(t, c)
+		if _, err := Load(p); err == nil {
+			t.Fatalf("case %d expected error", i)
+		}
+	}
+}
+
+func TestModelCredentialInheritance(t *testing.T) {
+	// GenAI entry should not inherit OpenAI top-level key when top-level provider is openai.
+	p := writeCfg(t, `{"telegram_bot_token":"x","model":{"provider":"openai","base_url":"http://m/v1","api_key":"ok","models":[{"name":"g","provider":"genai","model":"gemini-2.5-flash"}]}}`)
+	if _, err := Load(p); err == nil {
+		t.Fatal("expected error: genai must not inherit openai api key")
+	}
+}

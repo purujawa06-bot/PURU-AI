@@ -1,33 +1,43 @@
-{
-  "telegram_bot_token": "123456:ABCDEF-replace-with-bot-token",
-  "telegram_allowed_users": [],
+﻿{
+  "telegram_bot_token": "your_telegram_bot_token_here",
   "model": {
+    "provider": "openai",
     "base_url": "https://api.openai.com/v1",
     "api_key": "sk-replace-with-openai-key",
-    "model": "gpt-4o-mini",
-    "temperature": 0
+    "default": "gpt-4o-mini",
+    "temperature": 0,
+    "models": [
+      "gpt-4o-mini",
+      "gpt-4o",
+      {
+        "name": "gemini-flash",
+        "provider": "genai",
+        "model": "gemini-2.5-flash",
+        "api_key": "replace-with-gemini-api-key"
+      }
+    ]
   },
-  "workspace": "/root/.puru/workspace",
-  "restrict_workspace": true,
+  "telegram_allowed_users": [],
+  "workspace": "./workspace",
+  "restrict_workspace": false,
   "max_iterations": 500,
   "history_token_limit": 30000,
   "host": "0.0.0.0",
   "port": 8080,
   "tools_preview": true,
   "loop_delay_seconds": 3,
-  "exec_memory_mb": 64,
   "skills_mode": "default",
   "skills_allow": [],
   "timezone": "Asia/Jakarta",
   "web_search": {
     "aistudio": {
       "active": false,
-      "model": "gemini-flash-lite-latest",
-      "api_key": "replace-with-aistudio-key"
+      "model": "gemini-2.5-flash",
+      "api_key": ""
     },
     "exa": {
       "active": false,
-      "api_key": "replace-with-exa-key"
+      "api_key": ""
     }
   }
 }
