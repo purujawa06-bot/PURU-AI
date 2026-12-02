@@ -76,7 +76,7 @@ puru fetch -o tool URL   # download with the bot's network stack (no curl needed
 > The npm package downloads the prebuilt `puru` binary from GitHub Releases
 > on postinstall (linux/darwin/windows × amd64/arm64, plus linux/arm untuk
 > Termux Android 32-bit). Releases are built by the **Release** workflow
-> (`verify → tag → build-binaries + docker → GitHub Release → npm publish → APK`),
+> (`verify → tag → build-binaries + docker → GitHub Release → npm publish`),
 > triggered either by pushing a version tag (`git push origin v6.3.0`, `V6.3.0`
 > also accepted) or manually via *Run workflow* with a major/minor/patch bump.
 
@@ -88,30 +88,6 @@ npm i -g @rikipurpur/puru-ai
 puru setup
 puru gateway
 ```
-
-### Android APK launcher (no Termux)
-
-`android/` holds a self-contained launcher APK: the same `puru` binary is
-bundled inside the APK and runs `puru gateway` as a foreground service, with a
-config form, start/stop buttons, and a log view on the phone.
-
-- Download: **Actions → Android APK** artifact `puru-launcher-apk`, or
-  `puru-launcher-<tag>.apk` on the release of a tag (the Release workflow builds
-  it for `v*` / `V*` tags).
-- The form marks every row **required** or **optional** (required: bot token,
-  base URL, model name) and hides the runtime/skills/web-search knobs behind
-  *Show advanced settings*; an empty optional row keeps what `config.json`
-  already has.
-- **Import config.json** / **Export config.json** (file picker) move a config
-  between this phone and a laptop or a backup, after `puru setup` validates and
-  normalizes it.
-- With storage access granted the agent works on real files: the workspace
-  defaults to `/sdcard/PURU-AI/workspace` and `restrict_workspace` off lets it
-  read, write and delete anywhere on `/sdcard`. Tools are installed with
-  `puru fetch -o $HOME/bin/tool URL` (Android has no curl).
-- Needs Android 8.0+ on `arm64-v8a` / `armeabi-v7a`; config and logs stay in the
-  app's private storage (`<filesDir>/.puru/`).
-- Build, signing, storage mode, and limits: [`android/README.md`](android/README.md).
 
 ### Deploy with Docker (Recommended)
 

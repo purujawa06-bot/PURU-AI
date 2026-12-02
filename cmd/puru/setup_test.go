@@ -166,7 +166,7 @@ func TestRunSetupFreshConfigUsesBuiltInDefaults(t *testing.T) {
 	}
 }
 
-// Every wizard field has an env override, so a GUI (the Android launcher) can
+// Every wizard field has an env override, so a GUI can
 // drive `puru setup` without a terminal.
 func TestRunSetupEnvOverridesEveryField(t *testing.T) {
 	home := isolateSetupEnv(t)
