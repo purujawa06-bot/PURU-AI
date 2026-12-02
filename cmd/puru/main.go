@@ -205,6 +205,7 @@ func runSetup(args []string) error {
 	baseURL := firstNonEmpty(os.Getenv("PURU_BASE_URL"), prev.Model.BaseURL, "https://api.openai.com/v1")
 	apiKey := firstNonEmpty(os.Getenv("PURU_API_KEY"), prev.Model.APIKey)
 	defaultModel := firstNonEmpty(os.Getenv("PURU_DEFAULT_MODEL"), prev.Model.Default, os.Getenv("PURU_MODEL"), prev.Model.Model, "gpt-4o-mini")
+	toolsMethod := config.NormalizeToolsMethod(envOrString("PURU_TOOLS_METHOD", string(prev.Model.ToolsMethod)))
 	modelNames := modelNamesFromConfig(prev.Model, defaultModel)
 	modelsFromEnvOrWizard := false
 	if v := strings.TrimSpace(os.Getenv("PURU_MODELS")); v != "" {
@@ -272,6 +273,7 @@ func runSetup(args []string) error {
 		apiKey = askLine(in, "API key", apiKey, provider == config.ProviderGenAI)
 		defaultModel = askLine(in, "Default model", defaultModel, true)
 		if full {
+			toolsMethod = config.NormalizeToolsMethod(askLine(in, "Tools method (native/puru/morph)", string(toolsMethod), true))
 			modelNames = askStringList(in, "Models (comma-separated, name or same as wire model)", modelNames)
 			modelsFromEnvOrWizard = true
 			temperature = askFloat(in, "Temperature (0 = provider default)", temperature)
@@ -330,6 +332,12 @@ func runSetup(args []string) error {
 	if provider == config.ProviderGenAI && strings.TrimSpace(apiKey) == "" {
 		return errors.New("model.api_key is required for genai (env PURU_API_KEY)")
 	}
+	toolsMethod = config.NormalizeToolsMethod(string(toolsMethod))
+	switch toolsMethod {
+	case config.ToolsNative, config.ToolsPuru, config.ToolsMorph:
+	default:
+		return fmt.Errorf("model.tools_method must be native, puru, or morph (got %q)", toolsMethod)
+	}
 
 	modelEntries := make([]any, 0, len(modelNames))
 	if !modelsFromEnvOrWizard && len(prev.Model.Models) > 0 {
@@ -363,13 +371,14 @@ func runSetup(args []string) error {
 		"telegram_bot_token":     strings.TrimSpace(token),
 		"telegram_allowed_users": allowedUsers,
 		"model": map[string]any{
-			"provider":    string(provider),
-			"base_url":    strings.TrimSpace(baseURL),
-			"api_key":     strings.TrimSpace(apiKey),
-			"model":       strings.TrimSpace(defaultModel),
-			"default":     strings.TrimSpace(defaultModel),
-			"temperature": temperature,
-			"models":      modelEntries,
+			"provider":     string(provider),
+			"base_url":     strings.TrimSpace(baseURL),
+			"api_key":      strings.TrimSpace(apiKey),
+			"model":        strings.TrimSpace(defaultModel),
+			"default":      strings.TrimSpace(defaultModel),
+			"temperature":  temperature,
+			"tools_method": string(toolsMethod),
+			"models":       modelEntries,
 		},
 		"workspace":           strings.TrimSpace(workspace),
 		"restrict_workspace":  restrictWorkspace,
@@ -401,6 +410,7 @@ func runSetup(args []string) error {
 		{"telegram users", userIDsText(allowedUsers)},
 		{"provider", string(provider)},
 		{"model default", strings.TrimSpace(defaultModel)},
+		{"tools method", string(toolsMethod)},
 		{"models", strings.Join(modelNames, ", ")},
 		{"base_url", strings.TrimSpace(baseURL)},
 		{"api_key", maskSecret(apiKey)},

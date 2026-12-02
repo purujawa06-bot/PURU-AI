@@ -32,6 +32,8 @@ import (
 	"github.com/tmc/langchaingo/schema"
 	"github.com/tmc/langchaingo/tools"
 
+	ptp "github.com/purujawa06-bot/PuruToolsParser"
+
 	"github.com/purujawa06-bot/PURU-AI/internal/config"
 	"github.com/purujawa06-bot/PURU-AI/internal/memory"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
@@ -310,6 +312,8 @@ type requestAgent struct {
 	plans        int
 	chatKey      int64
 	tokenLimit   int
+	toolMap      map[string]*Tool
+	protocol     *toolProtocol
 
 	totalTokens      int
 	lastUsage        Usage
@@ -321,8 +325,8 @@ type requestAgent struct {
 	needsCompaction  bool
 }
 
-func newRequestAgent(model llms.Model, system string, history []*messages.Message, toolMap map[string]*Tool, temperature float64, loopDelay time.Duration, chatKey int64, tokenLimit int) *requestAgent {
-	conv := toChatHistory(history)
+func newRequestAgent(model llms.Model, system string, history []*messages.Message, toolMap map[string]*Tool, protocol *toolProtocol, temperature float64, loopDelay time.Duration, chatKey int64, tokenLimit int) *requestAgent {
+	conv := toChatHistory(history, protocol)
 	if conv == nil {
 		conv = []llms.ChatMessage{}
 	}
@@ -336,6 +340,8 @@ func newRequestAgent(model llms.Model, system string, history []*messages.Messag
 		loopDelay:   loopDelay,
 		chatKey:     chatKey,
 		tokenLimit:  tokenLimit,
+		toolMap:     toolMap,
+		protocol:    protocol,
 		chatTemplate: prompts.NewChatPromptTemplate([]prompts.MessageFormatter{
 			systemMessageFormatter(system),
 			prompts.MessagesPlaceholder{VariableName: "chat_history"},
@@ -387,7 +393,7 @@ func (ra *requestAgent) Plan(
 	pv, err := ra.chatTemplate.FormatPrompt(map[string]any{
 		"input":            inputs["input"],
 		"chat_history":     ra.history,
-		"agent_scratchpad": stepsToChatMessages(intermediateSteps, ra.reasoningByStep),
+		"agent_scratchpad": stepsToChatMessages(intermediateSteps, ra.reasoningByStep, ra.protocol),
 	})
 	if err != nil {
 		return nil, nil, err
@@ -429,29 +435,88 @@ func (ra *requestAgent) Plan(
 	if ra.temperature != 0 {
 		callOpts = append(callOpts, llms.WithTemperature(ra.temperature))
 	}
-	if len(ra.functions) > 0 {
+	if ra.protocol == nil && len(ra.functions) > 0 {
 		callOpts = append(callOpts, llms.WithFunctions(ra.functions))
 	}
 
-	var resp *llms.ContentResponse
-	if rc, ok := ra.llm.(reasoningClient); ok {
-		resp, err = rc.GenerateContentWithReasoning(ctx, msgList, reasonings, callOpts...)
-	} else {
-		resp, err = ra.llm.GenerateContent(ctx, msgList, callOpts...)
+	generate := func(ctx context.Context, mlist []llms.MessageContent, rlist []string) (*llms.ContentResponse, error) {
+		var r *llms.ContentResponse
+		var gerr error
+		if rc, ok := ra.llm.(reasoningClient); ok {
+			r, gerr = rc.GenerateContentWithReasoning(ctx, mlist, rlist, callOpts...)
+		} else {
+			r, gerr = ra.llm.GenerateContent(ctx, mlist, callOpts...)
+		}
+		if gerr != nil {
+			log.Printf("[ai] GenerateContent failed: %v", gerr)
+			return nil, gerr
+		}
+		if r == nil || len(r.Choices) == 0 {
+			log.Printf("[ai] model returned empty response")
+			return nil, errors.New("empty model response")
+		}
+		ra.totalTokens += usageFromChoices(r)
+		ra.lastUsage = lastUsageFrom(r)
+		return r, nil
 	}
+
+	resp, err := generate(ctx, msgList, reasonings)
 	if err != nil {
-		log.Printf("[ai] GenerateContent failed: %v", err)
 		return nil, nil, err
 	}
-	if resp == nil || len(resp.Choices) == 0 {
-		log.Printf("[ai] model returned empty response")
-		return nil, nil, errors.New("empty model response")
-	}
-	ra.totalTokens += usageFromChoices(resp)
-	ra.lastUsage = lastUsageFrom(resp)
-
 	choice := resp.Choices[0]
 	ra.lastFinishReason = choice.StopReason
+
+	if ra.protocol != nil {
+		outcome, perr := ra.protocol.ParseWithRetry(ctx, choice.Content, func(ctx context.Context, req ptp.RetryRequest) (string, error) {
+			fbList := append([]llms.MessageContent(nil), msgList...)
+			fbReasons := append([]string(nil), reasonings...)
+			// Include the previous (bad) assistant output and the parser feedback.
+			if strings.TrimSpace(req.PreviousOutput) != "" {
+				fbList = append(fbList, chatMessageToContent(llms.AIChatMessage{Content: req.PreviousOutput}))
+				fbReasons = append(fbReasons, "")
+			}
+			fbList = append(fbList, chatMessageToContent(llms.HumanChatMessage{Content: req.Feedback}))
+			fbReasons = append(fbReasons, "")
+			r, e := generate(ctx, fbList, fbReasons)
+			if e != nil {
+				return "", e
+			}
+			choice = r.Choices[0]
+			ra.lastFinishReason = choice.StopReason
+			return choice.Content, nil
+		})
+		if perr != nil && !ptp.IsExhausted(perr) {
+			return nil, nil, perr
+		}
+		parsed := outcome.Result
+		if parsed != nil && len(parsed.Calls) > 0 && (!parsed.HasErrors() || ra.protocol.engine.AllowPartial) {
+			actions := make([]schema.AgentAction, 0, len(parsed.Calls))
+			for _, tc := range parsed.Calls {
+				actions = append(actions, schema.AgentAction{
+					Tool:      tc.Name,
+					ToolInput: tc.InputJSON(),
+					ToolID:    ra.toolID(tc.ID),
+					Log:       choice.Content,
+				})
+			}
+			ra.recordReasoning(choice.ReasoningContent, len(intermediateSteps), len(actions))
+			return actions, nil, nil
+		}
+		// No valid tool calls: treat as final text answer.
+		finalText := strings.TrimSpace(choice.Content)
+		if parsed != nil {
+			if t := strings.TrimSpace(parsed.Text()); t != "" {
+				finalText = t
+			}
+		}
+		ra.lastReasoning = choice.ReasoningContent
+		return nil, &schema.AgentFinish{
+			ReturnValues: map[string]any{"output": finalText},
+			Log:          choice.Content,
+		}, nil
+	}
+
 	if len(choice.ToolCalls) > 0 {
 		actions := make([]schema.AgentAction, 0, len(choice.ToolCalls))
 		for _, tc := range choice.ToolCalls {
@@ -588,7 +653,44 @@ func (a *Agent) modelFor(opts *ProcessOptions) llms.Model {
 	return a.Client
 }
 
-func (a *Agent) runOnce(ctx context.Context, system string, history []*messages.Message, userText string, opts *ProcessOptions, toolMap map[string]*Tool) (*runResult, error) {
+func (a *Agent) toolsMethodFor(opts *ProcessOptions) config.ToolsMethod {
+	if a == nil || a.Models == nil {
+		return config.ToolsNative
+	}
+	name := ""
+	if opts != nil {
+		name = opts.Model
+	}
+	m, _ := a.Models.ToolsMethodFor(name)
+	return config.NormalizeToolsMethod(string(m))
+}
+
+func (a *Agent) toolProtocolFor(opts *ProcessOptions, toolMap map[string]*Tool) *toolProtocol {
+	method := a.toolsMethodFor(opts)
+	if method == config.ToolsNative {
+		return nil
+	}
+	return newToolProtocol(method, toolMap)
+}
+
+// ToolProtocolPrompt returns the text tool-call protocol prompt for the given
+// request, or empty string for native mode. Used for token accounting.
+func (a *Agent) ToolProtocolPrompt(opts *ProcessOptions) string {
+	if a == nil {
+		return ""
+	}
+	toolMap, err := a.toolsFor(opts)
+	if err != nil || len(toolMap) == 0 {
+		return ""
+	}
+	p := a.toolProtocolFor(opts, toolMap)
+	if p == nil {
+		return ""
+	}
+	return p.SystemPrompt()
+}
+
+func (a *Agent) runOnce(ctx context.Context, system string, history []*messages.Message, userText string, opts *ProcessOptions, toolMap map[string]*Tool, protocol *toolProtocol) (*runResult, error) {
 	llm := a.modelFor(opts)
 	if llm == nil {
 		return nil, errNoModel
@@ -602,7 +704,7 @@ func (a *Agent) runOnce(ctx context.Context, system string, history []*messages.
 	if a.Config != nil {
 		tokenLimit = a.Config.HistoryTokenLimit
 	}
-	ra := newRequestAgent(llm, system, history, toolMap, a.temperature(), a.loopDelay(), chatKey, tokenLimit)
+	ra := newRequestAgent(llm, system, history, toolMap, protocol, a.temperature(), a.loopDelay(), chatKey, tokenLimit)
 
 	executor := agents.NewExecutor(ra,
 		agents.WithMaxIterations(maxSteps),
@@ -776,6 +878,13 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			taskGoal = strings.TrimSpace(opts.TaskGoal)
 		}
 
+		toolMap, terr := a.toolsFor(opts)
+		if terr != nil || len(toolMap) == 0 {
+			log.Printf("[ai] ToolsBuild failed (err=%v, tools=%d)", terr, len(toolMap))
+			return errResult()
+		}
+		protocol := a.toolProtocolFor(opts, toolMap)
+
 		systemPrompt, err := prompt.Build(prompt.Request{
 			Workspace:         workspacePath,
 			Memory:            memoryContent,
@@ -785,6 +894,7 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			SenderID:          processSenderID(opts),
 			SenderDisplayName: processSenderName(opts),
 			ActiveSkills:      ActiveSkillsFor(a, opts),
+			ToolProtocol:      protocol.SystemPrompt(),
 			Policy:            a.Config.SkillsPolicy(),
 		})
 		if err != nil {
@@ -792,13 +902,7 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			systemPrompt = ""
 		}
 
-		toolMap, terr := a.toolsFor(opts)
-		if terr != nil || len(toolMap) == 0 {
-			log.Printf("[ai] ToolsBuild failed (err=%v, tools=%d)", terr, len(toolMap))
-			return errResult()
-		}
-
-		run, rerr := a.runOnce(ctx, systemPrompt, currentHistory, currentInput, opts, toolMap)
+		run, rerr := a.runOnce(ctx, systemPrompt, currentHistory, currentInput, opts, toolMap, protocol)
 		if rerr != nil {
 			log.Printf("[ai] run failed: %v", rerr)
 			return errResult()

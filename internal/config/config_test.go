@@ -395,3 +395,61 @@ func TestModelCredentialInheritance(t *testing.T) {
 		t.Fatal("expected error: genai must not inherit openai api key")
 	}
 }
+
+func TestToolsMethodNormalization(t *testing.T) {
+	cases := map[string]ToolsMethod{
+		"": ToolsNative, "native": ToolsNative, "NATIVE": ToolsNative,
+		"puru": ToolsPuru, "PuruTools": ToolsPuru,
+		"morph": ToolsMorph, "morphxml": ToolsMorph,
+	}
+	for in, want := range cases {
+		if got := NormalizeToolsMethod(in); got != want {
+			t.Fatalf("NormalizeToolsMethod(%q)=%q want %q", in, got, want)
+		}
+	}
+}
+
+func TestToolsMethodConfigAndInheritance(t *testing.T) {
+	p := writeCfg(t, `{
+		"telegram_bot_token":"x",
+		"model":{
+			"provider":"openai",
+			"base_url":"http://m/v1",
+			"api_key":"k",
+			"tools_method":"puru",
+			"default":"gpt-4o",
+			"models":[
+				"gpt-4o-mini",
+				{"name":"gpt-4o","model":"gpt-4o","tools_method":"native"},
+				{"name":"gemini","provider":"genai","model":"gemini-2.5-flash","api_key":"gk","tools_method":"morph"}
+			]
+		}
+	}`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := c.Model.ResolvedModels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) != 3 {
+		t.Fatalf("got %d", len(ms))
+	}
+	if ms[0].ToolsMethod != ToolsPuru {
+		t.Fatalf("inherited: %+v", ms[0])
+	}
+	if ms[1].ToolsMethod != ToolsNative {
+		t.Fatalf("explicit native: %+v", ms[1])
+	}
+	if ms[2].ToolsMethod != ToolsMorph {
+		t.Fatalf("morph: %+v", ms[2])
+	}
+}
+
+func TestToolsMethodInvalid(t *testing.T) {
+	p := writeCfg(t, `{"telegram_bot_token":"x","model":{"provider":"openai","base_url":"http://m/v1","model":"m","tools_method":"bad"}}`)
+	if _, err := Load(p); err == nil {
+		t.Fatal("expected error")
+	}
+}

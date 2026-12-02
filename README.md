@@ -180,19 +180,23 @@ In Telegram, use the following commands:
     "api_key": "sk-replace-with-openai-key",
     "default": "gpt-4o-mini",
     "temperature": 0,
+    "tools_method": "native",
     "models": [
       "gpt-4o-mini",
-      "gpt-4o",
+      {"name": "gpt-4o", "provider": "openai", "model": "gpt-4o", "tools_method": "puru"},
       {
         "name": "gemini-flash",
         "provider": "genai",
         "model": "gemini-2.5-flash",
-        "api_key": "replace-with-gemini-api-key"
+        "api_key": "replace-with-gemini-api-key",
+        "tools_method": "morph"
       }
     ]
   }
 }
 ```
+
+`tools_method` per model (default `native`): `native` = function calling API, `puru` = PuruToolsParser `<puru_call>` protocol, `morph` = MorphXML protocol. Berguna untuk model yang tidak mendukung native tool calling.
 
 GenAI-only (no `base_url` required):
 

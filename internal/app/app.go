@@ -355,13 +355,18 @@ func (a *App) renderedSystemFor(chatID int64) string {
 	}
 	var opts *ai.ProcessOptions
 	if chatID != 0 && a.agent != nil {
-		opts = &ai.ProcessOptions{ChatID: chatID}
+		opts = &ai.ProcessOptions{ChatID: chatID, Model: loadModelName(chatID)}
+	}
+	toolProto := ""
+	if a.agent != nil {
+		toolProto = a.agent.ToolProtocolPrompt(opts)
 	}
 	s, err := prompt.Build(prompt.Request{
 		Workspace:    workspace,
 		Memory:       mem,
 		Summary:      summary,
 		ActiveSkills: ai.ActiveSkillsFor(a.agent, opts),
+		ToolProtocol: toolProto,
 		Policy:       a.cfg.SkillsPolicy(),
 	})
 	if err != nil {
@@ -701,7 +706,11 @@ func (a *App) handleModelCommand(ctx context.Context, msg *telegram.Message) err
 			if m.Default {
 				def = " (default)"
 			}
-			fmt.Fprintf(&b, "%s %s [%s] %s%s\n", marker, m.Name, m.Provider, m.Model, def)
+			method := string(m.ToolsMethod)
+			if method == "" {
+				method = "native"
+			}
+			fmt.Fprintf(&b, "%s %s [%s] %s tools=%s%s\n", marker, m.Name, m.Provider, m.Model, method, def)
 		}
 		b.WriteString("\nUse /model <name> to switch. Use /model default to reset.")
 		return a.safeReply(ctx, msg, strings.TrimSpace(b.String()), true)

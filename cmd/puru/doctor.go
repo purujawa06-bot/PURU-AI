@@ -75,7 +75,11 @@ func runDoctor(args []string) error {
 				if host == "" {
 					host = "(no base_url)"
 				}
-				fmt.Printf("     model: %s provider=%s model=%s host=%s\n", m.Name, m.Provider, m.Model, host)
+				method := string(m.ToolsMethod)
+				if method == "" {
+					method = "native"
+				}
+				fmt.Printf("     model: %s provider=%s model=%s host=%s tools=%s\n", m.Name, m.Provider, m.Model, host, method)
 			}
 		}
 	}

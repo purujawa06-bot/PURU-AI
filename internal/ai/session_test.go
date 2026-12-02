@@ -54,7 +54,7 @@ func TestToChatHistoryToolIDPairing(t *testing.T) {
 	tool := &messages.Message{Role: "tool"}
 	messages.SetContentParts(tool, toolResultParts(2, nil))
 
-	conv := toChatHistory([]*messages.Message{assistant, tool})
+	conv := toChatHistory([]*messages.Message{assistant, tool}, nil)
 
 	toolIDs := make([]string, 0, 2)
 	resultIDs := make([]string, 0, 2)
@@ -93,7 +93,7 @@ func TestToChatHistoryKeepsStoredIDs(t *testing.T) {
 	tool := &messages.Message{Role: "tool"}
 	messages.SetContentParts(tool, toolResultParts(1, []string{"a1"}))
 
-	conv := toChatHistory([]*messages.Message{assistant, tool})
+	conv := toChatHistory([]*messages.Message{assistant, tool}, nil)
 
 	var got []string
 	for _, m := range conv {
@@ -122,7 +122,7 @@ func TestToChatHistoryReasoning(t *testing.T) {
 		{"type": mustJSON("tool-call"), "toolCallId": mustJSON("c1"), "toolName": mustJSON("test_tool"), "input": mustJSON(map[string]any{})},
 	})
 
-	conv := toChatHistory([]*messages.Message{assistant})
+	conv := toChatHistory([]*messages.Message{assistant}, nil)
 	if len(conv) != 1 {
 		t.Fatalf("expected 1 message, got %d", len(conv))
 	}
@@ -149,7 +149,7 @@ func TestStepsToChatMessagesReasoning(t *testing.T) {
 		{Action: schema.AgentAction{Tool: "a", ToolInput: `{}`, ToolID: "c1", Log: ""}},
 		{Action: schema.AgentAction{Tool: "a", ToolInput: `{}`, ToolID: "c2", Log: ""}, Observation: "x"},
 	}
-	out := stepsToChatMessages(steps, []string{"reasoning-a", "reasoning-a"})
+	out := stepsToChatMessages(steps, []string{"reasoning-a", "reasoning-a"}, nil)
 	if len(out) != 3 {
 		t.Fatalf("expected 3 messages (1 ai + 2 tool), got %d", len(out))
 	}
@@ -175,7 +175,7 @@ func TestToChatHistoryMultipleResultsPerMessage(t *testing.T) {
 	tool := &messages.Message{Role: "tool"}
 	messages.SetContentParts(tool, toolResultParts(2, nil))
 
-	conv := toChatHistory([]*messages.Message{assistant, tool})
+	conv := toChatHistory([]*messages.Message{assistant, tool}, nil)
 	toolMsgs := 0
 	for _, m := range conv {
 		if _, ok := m.(llms.ToolChatMessage); ok {

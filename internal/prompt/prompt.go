@@ -70,6 +70,7 @@ const (
 	PromptSourceAgentDiscovery PromptSourceID = "agent:discovery"
 	PromptSourceToolRegistry   PromptSourceID = "tool_registry:native"
 	PromptSourceToolDiscovery  PromptSourceID = "tool_registry:discovery"
+	PromptSourceToolProtocol   PromptSourceID = "tool_registry:protocol"
 	PromptSourceOutputPolicy   PromptSourceID = "runtime.output"
 	PromptSourceSubTurnProfile PromptSourceID = "subturn.profile"
 	PromptSourceUserMessage    PromptSourceID = "turn:user_message"
@@ -145,6 +146,10 @@ type Request struct {
 	AllowedSkills []string
 	AllowedTools  []string
 
+	// ToolProtocol is extra system-prompt text describing a text-based tool
+	// calling protocol (puru/morph). Empty means native function calling.
+	ToolProtocol string
+
 	ToolUseFallback bool
 
 	Policy workspace.SkillsPolicy
@@ -212,6 +217,13 @@ func builtinPromptSources() []PromptSourceDescriptor {
 			ID:              PromptSourceToolRegistry,
 			Owner:           "tools",
 			Description:     "Native provider tool definitions",
+			Allowed:         []PromptPlacement{{Layer: PromptLayerCapability, Slot: PromptSlotTooling}},
+			StableByDefault: true,
+		},
+		{
+			ID:              PromptSourceToolProtocol,
+			Owner:           "tools",
+			Description:     "Text tool-call protocol instructions",
 			Allowed:         []PromptPlacement{{Layer: PromptLayerCapability, Slot: PromptSlotTooling}},
 			StableByDefault: true,
 		},
@@ -459,7 +471,7 @@ func ToolUseRule() string {
 	return "**Always use tools** - When an action is needed (reminders, messages, commands, file edits), call the tool. Never say you'll do it or pretend to."
 }
 
-func getIdentity(workspacePath string, includeToolUseRule bool) string {
+func getIdentity(workspacePath string, includeToolUseRule bool, textProtocol bool) string {
 	sections := []string{
 		"You are a personal assistant running inside PuruClaw.",
 		fmt.Sprintf(`## Workspace
@@ -480,10 +492,16 @@ Workspace root: %s
 		),
 	}
 	if includeToolUseRule {
-		sections = append(sections,
-			`## Tooling
+		tooling := `## Tooling
 Tools are declared via native function calls; names are case-sensitive, call them exactly.
-Availability is gated by config: telegram_* tools need a Telegram chat, web_search needs a ready provider.`,
+Availability is gated by config: telegram_* tools need a Telegram chat, web_search needs a ready provider.`
+		if textProtocol {
+			tooling = `## Tooling
+Use the text tool-call protocol described in the "Tool Call Protocol" section. Names are case-sensitive; use only listed tools and arguments.
+Availability is gated by config: telegram_* tools need a Telegram chat, web_search needs a ready provider.`
+		}
+		sections = append(sections,
+			tooling,
 			`## Tool Call Style
 Routine low-risk calls: act silently, no narration.
 Narrate only complex, sensitive/destructive, or explicitly requested steps.`,
@@ -656,6 +674,7 @@ func Build(req Request) (string, error) {
 
 	includeToolUseRule := !req.SuppressToolUseRule
 	policy := effectiveSkillsPolicy(req)
+	textProtocol := strings.TrimSpace(req.ToolProtocol) != ""
 
 	stack := NewPromptStack(defaultRegistry)
 	add := func(part PromptPart) {
@@ -670,10 +689,23 @@ func Build(req Request) (string, error) {
 		Slot:    PromptSlotIdentity,
 		Source:  PromptSource{ID: PromptSourceKernel, Name: "identity"},
 		Title:   "puruClaw identity",
-		Content: getIdentity(req.Workspace, includeToolUseRule),
+		Content: getIdentity(req.Workspace, includeToolUseRule, textProtocol),
 		Stable:  true,
 		Cache:   PromptCacheEphemeral,
 	})
+
+	if textProtocol {
+		add(PromptPart{
+			ID:      "capability.tool_protocol",
+			Layer:   PromptLayerCapability,
+			Slot:    PromptSlotTooling,
+			Source:  PromptSource{ID: PromptSourceToolProtocol, Name: "tools:protocol"},
+			Title:   "tool call protocol",
+			Content: "# Tool Call Protocol\n\n" + strings.TrimSpace(req.ToolProtocol),
+			Stable:  true,
+			Cache:   PromptCacheEphemeral,
+		})
+	}
 
 	if bootstrap := def.Bootstrap(); bootstrap != "" {
 		add(PromptPart{

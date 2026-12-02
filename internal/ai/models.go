@@ -17,11 +17,12 @@ import (
 
 // ModelInfo describes a selectable configured model.
 type ModelInfo struct {
-	Name     string
-	Provider config.ModelProvider
-	Model    string
-	BaseURL  string
-	Default  bool
+	Name        string
+	Provider    config.ModelProvider
+	Model       string
+	BaseURL     string
+	Default     bool
+	ToolsMethod config.ToolsMethod
 }
 
 // ModelRegistry holds configured models and resolves per-request selection.
@@ -64,11 +65,12 @@ func NewModelRegistry(cfg *config.Config, hc *http.Client) (*ModelRegistry, erro
 		r.order = append(r.order, m.Name)
 		r.models[key] = llm
 		r.info[key] = ModelInfo{
-			Name:     m.Name,
-			Provider: m.Provider,
-			Model:    m.Model,
-			BaseURL:  m.BaseURL,
-			Default:  strings.EqualFold(m.Name, def),
+			Name:        m.Name,
+			Provider:    m.Provider,
+			Model:       m.Model,
+			BaseURL:     m.BaseURL,
+			Default:     strings.EqualFold(m.Name, def),
+			ToolsMethod: m.ToolsMethod,
 		}
 	}
 	if r.Default() == nil {
@@ -161,4 +163,29 @@ func (r *ModelRegistry) Has(name string) bool {
 	defer r.mu.RUnlock()
 	_, ok := r.models[strings.ToLower(strings.TrimSpace(name))]
 	return ok
+}
+
+// ToolsMethodFor returns the configured tools method for the named model (or
+// default when empty/unknown). The bool reports whether a named model was found.
+func (r *ModelRegistry) ToolsMethodFor(name string) (config.ToolsMethod, bool) {
+	if r == nil {
+		return config.ToolsNative, false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if strings.TrimSpace(name) != "" {
+		if info, ok := r.info[strings.ToLower(strings.TrimSpace(name))]; ok {
+			if info.ToolsMethod == "" {
+				return config.ToolsNative, true
+			}
+			return info.ToolsMethod, true
+		}
+	}
+	if info, ok := r.info[strings.ToLower(r.default_)]; ok {
+		if info.ToolsMethod == "" {
+			return config.ToolsNative, strings.TrimSpace(name) == ""
+		}
+		return info.ToolsMethod, strings.TrimSpace(name) == ""
+	}
+	return config.ToolsNative, strings.TrimSpace(name) == ""
 }

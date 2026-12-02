@@ -142,25 +142,43 @@ func (m *Model) buildConfig(opts llms.CallOptions, system *genai.Content) *genai
 	if opts.MaxTokens > 0 {
 		cfg.MaxOutputTokens = int32(opts.MaxTokens)
 	}
-	if len(opts.Tools) > 0 {
-		cfg.Tools = convertTools(opts.Tools)
+	if tools := convertCallTools(opts); len(tools) > 0 {
+		cfg.Tools = tools
 	}
 	return cfg
 }
 
-func convertTools(tools []llms.Tool) []*genai.Tool {
-	if len(tools) == 0 {
-		return nil
-	}
-	decls := make([]*genai.FunctionDeclaration, 0, len(tools))
-	for _, t := range tools {
-		if t.Function == nil {
+func convertCallTools(opts llms.CallOptions) []*genai.Tool {
+	decls := make([]*genai.FunctionDeclaration, 0, len(opts.Tools)+len(opts.Functions))
+	seen := map[string]struct{}{}
+	for _, t := range opts.Tools {
+		if t.Function == nil || t.Function.Name == "" {
 			continue
 		}
+		if _, ok := seen[t.Function.Name]; ok {
+			continue
+		}
+		seen[t.Function.Name] = struct{}{}
 		decls = append(decls, &genai.FunctionDeclaration{
 			Name:                 t.Function.Name,
 			Description:          t.Function.Description,
 			ParametersJsonSchema: t.Function.Parameters,
+		})
+	}
+	// Agent currently sends tool schemas via WithFunctions (deprecated in
+	// langchaingo v0.1.14). Accept both so Gemini gets function declarations.
+	for _, fn := range opts.Functions {
+		if fn.Name == "" {
+			continue
+		}
+		if _, ok := seen[fn.Name]; ok {
+			continue
+		}
+		seen[fn.Name] = struct{}{}
+		decls = append(decls, &genai.FunctionDeclaration{
+			Name:                 fn.Name,
+			Description:          fn.Description,
+			ParametersJsonSchema: fn.Parameters,
 		})
 	}
 	if len(decls) == 0 {

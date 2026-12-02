@@ -61,14 +61,38 @@ func NormalizeModelProvider(s string) ModelProvider {
 	}
 }
 
+// ToolsMethod selects how tool calls are exchanged with the model.
+type ToolsMethod string
+
+const (
+	ToolsNative ToolsMethod = "native"
+	ToolsPuru   ToolsMethod = "puru"
+	ToolsMorph  ToolsMethod = "morph"
+)
+
+// NormalizeToolsMethod canonicalizes tools method names. Empty defaults to native.
+func NormalizeToolsMethod(s string) ToolsMethod {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "native":
+		return ToolsNative
+	case "puru", "purutools", "puru-parser":
+		return ToolsPuru
+	case "morph", "morphxml", "morph-xml":
+		return ToolsMorph
+	default:
+		return ToolsMethod(strings.ToLower(strings.TrimSpace(s)))
+	}
+}
+
 // ModelEntry describes one selectable model. It may be configured as a string
 // shorthand ("gpt-4o-mini") or an object with per-entry overrides.
 type ModelEntry struct {
-	Name     string        `json:"name,omitempty"`
-	Provider ModelProvider `json:"provider,omitempty"`
-	Model    string        `json:"model,omitempty"`
-	BaseURL  string        `json:"base_url,omitempty"`
-	APIKey   string        `json:"api_key,omitempty"`
+	Name        string        `json:"name,omitempty"`
+	Provider    ModelProvider `json:"provider,omitempty"`
+	Model       string        `json:"model,omitempty"`
+	BaseURL     string        `json:"base_url,omitempty"`
+	APIKey      string        `json:"api_key,omitempty"`
+	ToolsMethod ToolsMethod   `json:"tools_method,omitempty"`
 }
 
 // UnmarshalJSON accepts "model-name" or an object form.
@@ -80,16 +104,18 @@ func (e *ModelEntry) UnmarshalJSON(b []byte) error {
 		e.Provider = ""
 		e.BaseURL = ""
 		e.APIKey = ""
+		e.ToolsMethod = ""
 		return nil
 	}
 	type rawEntry struct {
-		Name      string `json:"name"`
-		Alias     string `json:"alias"`
-		Provider  string `json:"provider"`
-		Model     string `json:"model"`
-		BaseURL   string `json:"base_url"`
-		APIKey    string `json:"api_key"`
-		APIKeyAlt string `json:"apikey"`
+		Name        string `json:"name"`
+		Alias       string `json:"alias"`
+		Provider    string `json:"provider"`
+		Model       string `json:"model"`
+		BaseURL     string `json:"base_url"`
+		APIKey      string `json:"api_key"`
+		APIKeyAlt   string `json:"apikey"`
+		ToolsMethod string `json:"tools_method"`
 	}
 	var r rawEntry
 	if err := json.Unmarshal(b, &r); err != nil {
@@ -117,21 +143,30 @@ func (e *ModelEntry) UnmarshalJSON(b []byte) error {
 	if e.APIKey == "" {
 		e.APIKey = strings.TrimSpace(r.APIKeyAlt)
 	}
+	if strings.TrimSpace(r.ToolsMethod) != "" {
+		e.ToolsMethod = NormalizeToolsMethod(r.ToolsMethod)
+	} else {
+		e.ToolsMethod = ""
+	}
 	return nil
 }
 
 // MarshalJSON writes a stable object form for configured entries.
 func (e ModelEntry) MarshalJSON() ([]byte, error) {
 	type out struct {
-		Name     string `json:"name"`
-		Provider string `json:"provider,omitempty"`
-		Model    string `json:"model,omitempty"`
-		BaseURL  string `json:"base_url,omitempty"`
-		APIKey   string `json:"api_key,omitempty"`
+		Name        string `json:"name"`
+		Provider    string `json:"provider,omitempty"`
+		Model       string `json:"model,omitempty"`
+		BaseURL     string `json:"base_url,omitempty"`
+		APIKey      string `json:"api_key,omitempty"`
+		ToolsMethod string `json:"tools_method,omitempty"`
 	}
 	o := out{Name: e.Name, Model: e.Model, BaseURL: e.BaseURL, APIKey: e.APIKey}
 	if e.Provider != "" {
 		o.Provider = string(e.Provider)
+	}
+	if e.ToolsMethod != "" {
+		o.ToolsMethod = string(e.ToolsMethod)
 	}
 	return json.Marshal(o)
 }
@@ -145,16 +180,18 @@ type ModelConfig struct {
 	Model       string        `json:"model,omitempty"`
 	Default     string        `json:"default,omitempty"`
 	Temperature float64       `json:"temperature"`
+	ToolsMethod ToolsMethod   `json:"tools_method,omitempty"`
 	Models      []ModelEntry  `json:"models,omitempty"`
 }
 
 // ResolvedModel is a validated, runnable model entry with inherited defaults.
 type ResolvedModel struct {
-	Name     string
-	Provider ModelProvider
-	Model    string
-	BaseURL  string
-	APIKey   string
+	Name        string
+	Provider    ModelProvider
+	Model       string
+	BaseURL     string
+	APIKey      string
+	ToolsMethod ToolsMethod
 }
 
 // DefaultProvider returns the configured top-level provider (default openai).
@@ -175,6 +212,12 @@ func (c ModelConfig) ResolvedModels() ([]ResolvedModel, error) {
 	case ProviderOpenAI, ProviderGenAI:
 	default:
 		return nil, fmt.Errorf("model.provider must be openai or genai")
+	}
+	topMethod := NormalizeToolsMethod(string(c.ToolsMethod))
+	switch topMethod {
+	case ToolsNative, ToolsPuru, ToolsMorph:
+	default:
+		return nil, fmt.Errorf("model.tools_method must be native, puru, or morph")
 	}
 
 	raw := c.Models
@@ -210,6 +253,16 @@ func (c ModelConfig) ResolvedModels() ([]ResolvedModel, error) {
 			return nil, fmt.Errorf("model.models[%d] (%s): provider must be openai or genai", i, name)
 		}
 
+		method := topMethod
+		if strings.TrimSpace(string(e.ToolsMethod)) != "" {
+			method = NormalizeToolsMethod(string(e.ToolsMethod))
+		}
+		switch method {
+		case ToolsNative, ToolsPuru, ToolsMorph:
+		default:
+			return nil, fmt.Errorf("model.models[%d] (%s): tools_method must be native, puru, or morph", i, name)
+		}
+
 		key := strings.ToLower(name)
 		if prev, ok := seen[key]; ok {
 			return nil, fmt.Errorf("model.models: duplicate name %q (also %q)", name, prev)
@@ -233,11 +286,12 @@ func (c ModelConfig) ResolvedModels() ([]ResolvedModel, error) {
 		}
 
 		out = append(out, ResolvedModel{
-			Name:     name,
-			Provider: provider,
-			Model:    model,
-			BaseURL:  baseURL,
-			APIKey:   apiKey,
+			Name:        name,
+			Provider:    provider,
+			Model:       model,
+			BaseURL:     baseURL,
+			APIKey:      apiKey,
+			ToolsMethod: method,
 		})
 	}
 	return out, nil

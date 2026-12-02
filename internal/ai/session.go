@@ -44,9 +44,10 @@ func systemMessageFormatter(content string) prompts.MessageFormatter {
 // deterministic one is minted and reused by the matching tool result so
 // strict providers (Gemini) always see function calls paired 1:1 with their
 // responses.
-func toChatHistory(msgs []*messages.Message) []llms.ChatMessage {
+func toChatHistory(msgs []*messages.Message, protocol *toolProtocol) []llms.ChatMessage {
 	out := make([]llms.ChatMessage, 0, len(msgs))
 	pending := pendingToolIDs{}
+	textMode := protocol != nil
 	for _, m := range msgs {
 		if m == nil {
 			continue
@@ -60,6 +61,7 @@ func toChatHistory(msgs []*messages.Message) []llms.ChatMessage {
 		case "assistant":
 			chat := llms.AIChatMessage{Content: m.Text()}
 			hasCalls := false
+			var textCalls []string
 			if messages.IsParts(m) {
 				for _, p := range messages.ContentParts(m) {
 					switch p.Type() {
@@ -70,14 +72,25 @@ func toChatHistory(msgs []*messages.Message) []llms.ChatMessage {
 					case "tool-call":
 						id := pending.rememberCall(p.Str("toolCallId"))
 						hasCalls = true
-						chat.ToolCalls = append(chat.ToolCalls, llms.ToolCall{
-							ID:   id,
-							Type: "function",
-							FunctionCall: &llms.FunctionCall{
-								Name:      p.Str("toolName"),
-								Arguments: argsFromJSON(p["input"]),
-							},
-						})
+						name := p.Str("toolName")
+						argsJSON := argsFromJSON(p["input"])
+						if textMode {
+							var in map[string]any
+							_ = json.Unmarshal([]byte(argsJSON), &in)
+							if in == nil {
+								in = map[string]any{}
+							}
+							textCalls = append(textCalls, protocol.FormatToolCall(name, in))
+						} else {
+							chat.ToolCalls = append(chat.ToolCalls, llms.ToolCall{
+								ID:   id,
+								Type: "function",
+								FunctionCall: &llms.FunctionCall{
+									Name:      name,
+									Arguments: argsJSON,
+								},
+							})
+						}
 					}
 				}
 			}
@@ -94,16 +107,36 @@ func toChatHistory(msgs []*messages.Message) []llms.ChatMessage {
 						if strings.TrimSpace(c.Function.Name) == "" {
 							continue // never send a name-less tool call
 						}
-						chat.ToolCalls = append(chat.ToolCalls, llms.ToolCall{
-							ID:   pending.rememberCall(c.ID),
-							Type: "function",
-							FunctionCall: &llms.FunctionCall{
-								Name:      c.Function.Name,
-								Arguments: toolArgsJSON(argValue(c.Function.Arguments)),
-							},
-						})
+						id := pending.rememberCall(c.ID)
+						argsJSON := toolArgsJSON(argValue(c.Function.Arguments))
+						if textMode {
+							var in map[string]any
+							_ = json.Unmarshal([]byte(argsJSON), &in)
+							if in == nil {
+								in = map[string]any{}
+							}
+							textCalls = append(textCalls, protocol.FormatToolCall(c.Function.Name, in))
+						} else {
+							chat.ToolCalls = append(chat.ToolCalls, llms.ToolCall{
+								ID:   id,
+								Type: "function",
+								FunctionCall: &llms.FunctionCall{
+									Name:      c.Function.Name,
+									Arguments: argsJSON,
+								},
+							})
+						}
 						hasCalls = true
 					}
+				}
+			}
+			if textMode && len(textCalls) > 0 {
+				chat.ToolCalls = nil
+				callText := strings.Join(textCalls, "\n\n")
+				if strings.TrimSpace(chat.Content) != "" {
+					chat.Content = strings.TrimSpace(chat.Content) + "\n\n" + callText
+				} else {
+					chat.Content = callText
 				}
 			}
 			if !hasCalls {
@@ -113,6 +146,7 @@ func toChatHistory(msgs []*messages.Message) []llms.ChatMessage {
 		case "tool":
 			type toolResp struct {
 				id      string
+				name    string
 				content string
 			}
 			var responses []toolResp
@@ -123,17 +157,21 @@ func toChatHistory(msgs []*messages.Message) []llms.ChatMessage {
 					}
 					responses = append(responses, toolResp{
 						id:      pending.takeResult(p.Str("toolCallId")),
+						name:    p.Str("toolName"),
 						content: toolResultText(&p),
 					})
 				}
 			} else {
 				responses = append(responses, toolResp{
 					id:      pending.takeResult(strings.Trim(string(m.Extra("toolCallId")), `"`)),
+					name:    strings.Trim(string(m.Extra("toolName")), `"`),
 					content: m.Text(),
 				})
 			}
 			for _, r := range responses {
-				if r.id != "" {
+				if textMode {
+					out = append(out, llms.HumanChatMessage{Content: protocol.FormatResult(r.id, r.name, r.content, false)})
+				} else if r.id != "" {
 					out = append(out, llms.ToolChatMessage{ID: r.id, Content: r.content})
 				}
 			}
@@ -189,11 +227,12 @@ func (p *pendingToolIDs) reset() {
 // group inherits the reasoning_content its Plan produced so thinking-mode
 // providers (deepseek-reasoner) get the reasoning echoed back, avoiding a 400
 // on the next Plan.
-func stepsToChatMessages(steps []schema.AgentStep, reasoningByStep []string) []llms.ChatMessage {
+func stepsToChatMessages(steps []schema.AgentStep, reasoningByStep []string, protocol *toolProtocol) []llms.ChatMessage {
 	if len(steps) == 0 {
 		return nil
 	}
 	out := make([]llms.ChatMessage, 0, 2*len(steps))
+	textMode := protocol != nil
 	for i := 0; i < len(steps); {
 		j := i
 		for j < len(steps) && steps[j].Action.Log == steps[i].Action.Log {
@@ -204,19 +243,28 @@ func stepsToChatMessages(steps []schema.AgentStep, reasoningByStep []string) []l
 		if reasoning := stepsReasoning(reasoningByStep, i); reasoning != "" {
 			msg.ReasoningContent = reasoning
 		}
-		for _, s := range group {
-			msg.ToolCalls = append(msg.ToolCalls, llms.ToolCall{
-				ID:   s.Action.ToolID,
-				Type: "function",
-				FunctionCall: &llms.FunctionCall{
-					Name:      s.Action.Tool,
-					Arguments: toolArgsJSON(s.Action.ToolInput),
-				},
-			})
-		}
-		out = append(out, msg)
-		for _, s := range group {
-			out = append(out, llms.ToolChatMessage{ID: s.Action.ToolID, Content: s.Observation})
+		if textMode {
+			// In text mode, Action.Log is the raw model output which already
+			// contains the tool call markup; keep it as-is to avoid duplication.
+			out = append(out, msg)
+			for _, s := range group {
+				out = append(out, llms.HumanChatMessage{Content: protocol.FormatResult(s.Action.ToolID, s.Action.Tool, s.Observation, false)})
+			}
+		} else {
+			for _, s := range group {
+				msg.ToolCalls = append(msg.ToolCalls, llms.ToolCall{
+					ID:   s.Action.ToolID,
+					Type: "function",
+					FunctionCall: &llms.FunctionCall{
+						Name:      s.Action.Tool,
+						Arguments: toolArgsJSON(s.Action.ToolInput),
+					},
+				})
+			}
+			out = append(out, msg)
+			for _, s := range group {
+				out = append(out, llms.ToolChatMessage{ID: s.Action.ToolID, Content: s.Observation})
+			}
 		}
 		i = j
 	}
