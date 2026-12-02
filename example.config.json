@@ -1,4 +1,4 @@
-﻿{
+{
   "telegram_bot_token": "your_telegram_bot_token_here",
   "model": {
     "provider": "openai",

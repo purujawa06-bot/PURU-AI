@@ -1,4 +1,4 @@
-// PURU-AI lightweight local assistant â€” Telegram bot.
+// PURU-AI lightweight local assistant — Telegram bot.
 //
 // Config: single JSON (~/.puru/config.json, /root/.puru/config.json for root).
 // See example.config.json. Fast boot: model + history + agent only.
@@ -25,7 +25,7 @@ import (
 )
 
 func main() {
-	// Cap heap at 50MB â€” lightweight profile. Env GOMEMLIMIT wins when set.
+	// Cap heap at 50MB — lightweight profile. Env GOMEMLIMIT wins when set.
 	debug.SetMemoryLimit(50 << 20)
 
 	// Reap orphaned exec grandchildren (PID 1 zombie collector, unix only).
@@ -65,7 +65,7 @@ func main() {
 			return appSvc.RunScheduledJob(runCtx, job)
 		},
 	}).Start(ctx)
-	// Health endpoint only (GET /health) â€” never blocks Telegram polling.
+	// Health endpoint only (GET /health) — never blocks Telegram polling.
 	go func() {
 		addr := health.Addr(cfg.Host, cfg.Port)
 		log.Printf("health: %s/health", addr)

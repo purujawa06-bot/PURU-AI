@@ -30,8 +30,8 @@ const maxMessageLength = 4096
 // Status texts for the shared thinking message lifecycle:
 // "thinking" -> "compacting" (during summarize) -> "thinking" (agent run).
 const (
-	thinkingText   = "ðŸ¤” ..."
-	compactingText = "ðŸ—œï¸ Compacting memory..."
+	thinkingText   = "🤔 ..."
+	compactingText = "🗜️ Compacting memory..."
 )
 
 type App struct {
@@ -67,7 +67,7 @@ func (a *App) tryAcquire(userID int64, sess *busySession) bool {
 }
 
 // releaseCancel releases only when the entry still belongs to this session
-// (same sess pointer) â€” a late-finishing goroutine must not evict a newer
+// (same sess pointer) — a late-finishing goroutine must not evict a newer
 // session started after /stop.
 func (a *App) releaseCancel(userID int64, sess *busySession) {
 	if sess == nil {
@@ -122,7 +122,7 @@ func (a *App) Handle(ctx context.Context, upd *telegram.Update) error {
 		if a.tg == nil {
 			return nil
 		}
-		return a.safeReply(ctx, msg, "â›” Sorry, you are not registered to use this bot.", true)
+		return a.safeReply(ctx, msg, "⛔ Sorry, you are not registered to use this bot.", true)
 	}
 
 	if strings.TrimSpace(msg.Text) == "" && msg.Attachment == nil {
@@ -163,11 +163,11 @@ func (a *App) Handle(ctx context.Context, upd *telegram.Update) error {
 	if !a.tryAcquire(userID, sess) {
 		cancel()
 		if strings.TrimSpace(userMessage) == "" {
-			return a.safeReply(ctx, msg, "â³ Still processing your previous message, please wait a moment...", true)
+			return a.safeReply(ctx, msg, "⏳ Still processing your previous message, please wait a moment...", true)
 		}
 		_ = saveGoal(userID, userMessage)
 		ai.EnqueueInjectedUserPrompt(userID, userMessage)
-		return a.safeReply(ctx, msg, "ðŸ“ Pesan diterima, akan disisipkan ke proses yang sedang berjalan.", true)
+		return a.safeReply(ctx, msg, "📝 Pesan diterima, akan disisipkan ke proses yang sedang berjalan.", true)
 	}
 	_ = saveGoal(userID, userMessage)
 	go func() {
@@ -269,13 +269,13 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 	switch commandName(msg.Text) {
 	case "/stop":
 		if a.stopUser(msg.From.ID) {
-			return a.safeReply(ctx, msg, "â¹ï¸ Process stopped.", true)
+			return a.safeReply(ctx, msg, "⏹️ Process stopped.", true)
 		}
 		return a.safeReply(ctx, msg, "No process is running.", true)
 	case "/token":
 		return a.safeReply(ctx, msg, tokenInfo(history.TokenCountFull(a.renderedSystemFor(msg.From.ID), a.hist.Get(msg.From.ID)), a.cfg.HistoryTokenLimit), true)
 	case "/help":
-		return a.safeReply(ctx, msg, "PURU-AI lightweight â€” just send any message.\n/clear = clear history.\n/token = memory token usage info.\n/stop = stop the running process.\n/sched = list scheduled jobs (ask me to schedule, e.g. \"every day 6am WIB check stocks\").\n/skills = list installed and active skills.\n/model = list or switch AI model.\nIn groups: call via /ai <question> (e.g. /ai explain Raft).", true)
+		return a.safeReply(ctx, msg, "PURU-AI lightweight — just send any message.\n/clear = clear history.\n/token = memory token usage info.\n/stop = stop the running process.\n/sched = list scheduled jobs (ask me to schedule, e.g. \"every day 6am WIB check stocks\").\n/skills = list installed and active skills.\n/model = list or switch AI model.\nIn groups: call via /ai <question> (e.g. /ai explain Raft).", true)
 	case "/sched":
 		return a.handleSchedCommand(ctx, msg)
 	case "/skills":
@@ -303,7 +303,7 @@ func tokenInfo(used, limit int) string {
 	if left < 0 {
 		left = 0
 	}
-	return "ðŸ“Š Token memory: " + fmtInt(used) + " / " + fmtInt(limit) +
+	return "📊 Token memory: " + fmtInt(used) + " / " + fmtInt(limit) +
 		" (" + fmtPct(pct) + ")\nSummarized, last exchange kept at 100% (" + fmtInt(left) + " left)."
 }
 
@@ -487,7 +487,7 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 		}
 		if err := a.tg.DownloadFile(ctx, msg.Attachment.FileID, dest); err != nil {
 			log.Printf("[app] download attachment user %d: %v", userID, err)
-			return a.safeReply(ctx, msg, "â›” Failed to download the uploaded file: "+err.Error(), true)
+			return a.safeReply(ctx, msg, "⛔ Failed to download the uploaded file: "+err.Error(), true)
 		}
 		if strings.TrimSpace(userMessage) != "" {
 			userMessage += "\n\n"
@@ -500,7 +500,7 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 		return err
 	}
 
-	// No pruning/capping â€” history grows until the compaction trigger.
+	// No pruning/capping — history grows until the compaction trigger.
 	// The same thinking message shows compacting progress, then flips back
 	// to the loading state when summarize finishes.
 	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID)
@@ -591,7 +591,7 @@ func (a *App) previewHook(ctx context.Context, chatID, msgID int64) func(string,
 	return func(name string, args map[string]any) {
 		mu.Lock()
 		defer mu.Unlock()
-		lines = append(lines, "ðŸ”§ "+name+" "+truncPreview(toolArgPreview(name, args)))
+		lines = append(lines, "🔧 "+name+" "+truncPreview(toolArgPreview(name, args)))
 		if len(lines) > 6 {
 			lines = lines[len(lines)-6:]
 		}
@@ -634,7 +634,7 @@ func previewStr(v any) string {
 func truncPreview(s string) string {
 	s = strings.ReplaceAll(s, "\n", " ")
 	if len(s) > 60 {
-		return s[:60] + "â€¦"
+		return s[:60] + "…"
 	}
 	return s
 }
@@ -659,7 +659,7 @@ func (a *App) safeReply(ctx context.Context, msg *telegram.Message, text string,
 
 func (a *App) safeSend(ctx context.Context, msg *telegram.Message, text string) error {
 	if len(text) > maxMessageLength {
-		_ = a.safeReply(ctx, msg, "âš ï¸ Response too long, sent as a file.", false)
+		_ = a.safeReply(ctx, msg, "⚠️ Response too long, sent as a file.", false)
 		return a.tg.SendFile(ctx, msg.Chat.ID, "response.md", []byte(text), "Full response.")
 	}
 	return a.safeReply(ctx, msg, text, true)
@@ -803,21 +803,21 @@ func FormatSkillsList(installed []workspace.SkillInfo, active []string) string {
 	}
 	lines := make([]string, 0, len(installed))
 	for _, s := range installed {
-		mark := "â—‹"
+		mark := "○"
 		if isActive[strings.ToLower(s.Name)] {
-			mark = "â—"
+			mark = "●"
 		}
 		desc := strings.TrimSpace(s.Description)
 		if len(desc) > 100 {
-			desc = desc[:100] + "â€¦"
+			desc = desc[:100] + "…"
 		}
 		if desc != "" {
-			lines = append(lines, mark+" "+s.Name+" â€” "+desc)
+			lines = append(lines, mark+" "+s.Name+" — "+desc)
 		} else {
 			lines = append(lines, mark+" "+s.Name)
 		}
 	}
-	out := "ðŸ§© Skills (" + strconv.Itoa(len(installed)) + " installed"
+	out := "🧩 Skills (" + strconv.Itoa(len(installed)) + " installed"
 	if len(active) > 0 {
 		out += ", " + strconv.Itoa(len(active)) + " active"
 	}

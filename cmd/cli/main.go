@@ -55,7 +55,7 @@ func main() {
 		return
 	}
 	if flag.NArg() == 0 {
-		fmt.Printf("CLI PURU-AI â€” chat=%d â€” /exit to quit, /reset to clear history\n", *chatID)
+		fmt.Printf("CLI PURU-AI — chat=%d — /exit to quit, /reset to clear history\n", *chatID)
 		sc := bufio.NewScanner(os.Stdin)
 		for {
 			fmt.Print("You > ")

@@ -85,7 +85,7 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 	if text == "" {
 		text = "Scheduled task finished with no output."
 	}
-	header := "â° " + label + "\n"
+	header := "⏰ " + label + "\n"
 	var sendErr error
 	if a.tg == nil {
 		log.Printf("[schedule] no telegram client, result for chat %d: %.120s", job.ChatID, text)
@@ -110,7 +110,7 @@ func FormatScheduleList(jobs []schedule.Job) string {
 	}
 	lines := make([]string, 0, len(jobs))
 	for _, j := range jobs {
-		lines = append(lines, "â€¢ "+j.Describe())
+		lines = append(lines, "• "+j.Describe())
 	}
-	return "â° Scheduled jobs:\n" + strings.Join(lines, "\n")
+	return "⏰ Scheduled jobs:\n" + strings.Join(lines, "\n")
 }

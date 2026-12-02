@@ -2,9 +2,9 @@
 //
 // Usage:
 //
-//	puru setup [--config PATH] [--force]   â€” interactive wizard, writes config.json
-//	puru gateway [--config PATH] [--health] â€” run Telegram bot (no /health unless --health)
-//	puru chat "message..." [--config PATH] [--chat ID] [--reset] â€” local debug, no Telegram
+//	puru setup [--config PATH] [--force]   — interactive wizard, writes config.json
+//	puru gateway [--config PATH] [--health] — run Telegram bot (no /health unless --health)
+//	puru chat "message..." [--config PATH] [--chat ID] [--reset] — local debug, no Telegram
 package main
 
 import (
@@ -84,7 +84,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Printf(`puru %s â€” PURU-AI CLI (no web server unless opted in)
+	fmt.Printf(`puru %s — PURU-AI CLI (no web server unless opted in)
 
 Usage:
   puru setup [--config PATH] [--force] [--full]
@@ -103,7 +103,7 @@ Usage:
     PURU_EXEC_MEMORY_MB, PURU_SKILLS_MODE, PURU_SKILLS_ALLOW,
     PURU_HEALTH_HOST, PURU_HEALTH_PORT, PURU_WEBSEARCH_AISTUDIO_ACTIVE,
     PURU_WEBSEARCH_AISTUDIO_MODEL, PURU_WEBSEARCH_AISTUDIO_KEY,
-    PURU_WEBSEARCH_EXA_ACTIVE, PURU_WEBSEARCH_EXA_KEY â€” every wizard field,
+    PURU_WEBSEARCH_EXA_ACTIVE, PURU_WEBSEARCH_EXA_KEY — every wizard field,
     so a GUI can drive the same setup. Add --force to overwrite without asking,
     --full for full setup without asking.
 
@@ -171,7 +171,7 @@ func runSetup(args []string) error {
 
 	nonInteractive := os.Getenv("PURU_NON_INTERACTIVE") != "" || !isTerminal(in)
 
-	banner("PURU-AI setup", version+" Â· config: "+path)
+	banner("PURU-AI setup", version+" · config: "+path)
 	if _, err := os.Stat(path); err == nil && !o.force {
 		warnf("config already exists: %s", path)
 		if !askBool(in, "Overwrite it?", false) {
@@ -419,8 +419,8 @@ func runSetup(args []string) error {
 			[2]string{"health", strings.TrimSpace(host) + ":" + strconv.Itoa(port)},
 			[2]string{"skills_mode", skillsMode},
 			[2]string{"skills_allow", listText(skillsAllow)},
-			[2]string{"web aistudio", boolText(webActive) + " Â· " + webModel + " Â· key " + secretText(webAPIKey)},
-			[2]string{"web exa", boolText(exaActive) + " Â· key " + secretText(exaAPIKey)},
+			[2]string{"web aistudio", boolText(webActive) + " · " + webModel + " · key " + secretText(webAPIKey)},
+			[2]string{"web exa", boolText(exaActive) + " · key " + secretText(exaAPIKey)},
 		)
 	}
 	summary("Configuration", rows)
@@ -725,7 +725,7 @@ func envOrInt64List(name string, fallback []int64) []int64 {
 	return fallback
 }
 
-// firstNonZero returns v, or fallback when v is zero or negative â€” the
+// firstNonZero returns v, or fallback when v is zero or negative — the
 // "unset" sentinel config.Load uses for the optional numeric fields.
 func firstNonZero(v, fallback int) int {
 	if v > 0 {
@@ -886,7 +886,7 @@ func runChat(args []string) error {
 		return nil
 	}
 	if len(rest) == 0 {
-		fmt.Printf("CLI PURU-AI â€” chat=%d â€” /exit to quit, /reset to clear history\n", o.chatID)
+		fmt.Printf("CLI PURU-AI — chat=%d — /exit to quit, /reset to clear history\n", o.chatID)
 		sc := bufio.NewScanner(os.Stdin)
 		for {
 			fmt.Print("You > ")

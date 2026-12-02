@@ -254,7 +254,7 @@ func TestFormatSkillsList(t *testing.T) {
 		{Name: "skill-creator", Description: "Author skills"},
 	}
 	got := FormatSkillsList(installed, []string{"find-skills"})
-	if !strings.Contains(got, "â— find-skills") || !strings.Contains(got, "â—‹ skill-creator") {
+	if !strings.Contains(got, "● find-skills") || !strings.Contains(got, "○ skill-creator") {
 		t.Fatalf("marks wrong: %q", got)
 	}
 	if !strings.Contains(got, "Active: find-skills") {
