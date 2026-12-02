@@ -14,9 +14,9 @@
 {
   "arch": "amd64",
   "go_ver": "go1.26.11",
-  "memory_mb": 0,
+  "memory_mb": 1,
   "os": "linux",
   "restricted": true,
-  "workspace": "/tmp/puru-tools-dump-3411845579"
+  "workspace": "/tmp/puru-tools-dump-3080813260"
 }
 ```
