@@ -72,6 +72,10 @@ func main() {
 		if err := runDoctor(os.Args[2:]); err != nil {
 			fatal("doctor", err)
 		}
+	case "config":
+		if err := runConfig(os.Args[2:]); err != nil {
+			fatal("config", err)
+		}
 	case "-h", "--help", "help":
 		usage()
 	case "-v", "--version", "version":
@@ -96,8 +100,9 @@ Usage:
       (telegram token, model base_url/api_key/name, workspace).
     Defaults come from the existing config.json when present, so Enter keeps
     the current setup; env vars still override them.
-    Non-interactive env: TELEGRAM_BOT_TOKEN, PURU_BASE_URL, PURU_API_KEY,
-    PURU_MODEL, PURU_WORKSPACE, PURU_ALLOWED_USERS, PURU_TEMPERATURE,
+    Non-interactive env: TELEGRAM_BOT_TOKEN, PURU_PROVIDER, PURU_BASE_URL,
+    PURU_API_KEY, PURU_MODEL, PURU_DEFAULT_MODEL, PURU_MODELS,
+    PURU_TOOLS_METHOD, PURU_WORKSPACE, PURU_ALLOWED_USERS, PURU_TEMPERATURE,
     PURU_RESTRICT_WORKSPACE, PURU_TIMEZONE, PURU_MAX_ITERATIONS,
     PURU_HISTORY_TOKEN_LIMIT, PURU_TOOLS_PREVIEW, PURU_LOOP_DELAY_SECONDS,
     PURU_EXEC_MEMORY_MB, PURU_SKILLS_MODE, PURU_SKILLS_ALLOW,
@@ -125,6 +130,15 @@ Usage:
     Print the environment report: config, workspace write/delete, HOME, TMPDIR,
     the shell the agent spawns, which tools are on PATH, DNS and HTTPS. Run it
     first when a build misbehaves. --offline skips the DNS/TLS checks.
+
+  puru config check [--config PATH]
+    Validate config.json and report unknown keys or legacy format. Exit 1 when
+    issues are found.
+
+  puru config normalize [--config PATH] [--write] [--drop-unknown]
+    Show the canonical config format. Default is dry-run (prints a redacted
+    summary). --write creates a .bak backup and rewrites config.json with
+    mode 0600. --drop-unknown removes unknown keys; default preserves them.
 
 Global flags:
   --config PATH   path to config.json (default ~/.puru/config.json)
@@ -183,7 +197,8 @@ func runSetup(args []string) error {
 	// config.json, then the built-in values. Pressing Enter therefore keeps
 	// what is already configured, and the minimal wizard carries over every
 	// field it does not ask. Every field has an env override (TELEGRAM_BOT_TOKEN,
-	// PURU_BASE_URL, PURU_API_KEY, PURU_MODEL, PURU_WORKSPACE, PURU_ALLOWED_USERS,
+	// PURU_PROVIDER, PURU_BASE_URL, PURU_API_KEY, PURU_MODEL, PURU_DEFAULT_MODEL,
+	// PURU_MODELS, PURU_TOOLS_METHOD, PURU_WORKSPACE, PURU_ALLOWED_USERS,
 	// PURU_TEMPERATURE, PURU_RESTRICT_WORKSPACE, PURU_TIMEZONE, PURU_MAX_ITERATIONS,
 	// PURU_HISTORY_TOKEN_LIMIT, PURU_HEALTH_HOST, PURU_HEALTH_PORT,
 	// PURU_TOOLS_PREVIEW, PURU_LOOP_DELAY_SECONDS, PURU_EXEC_MEMORY_MB,
@@ -342,15 +357,7 @@ func runSetup(args []string) error {
 	modelEntries := make([]any, 0, len(modelNames))
 	if !modelsFromEnvOrWizard && len(prev.Model.Models) > 0 {
 		for _, e := range prev.Model.Models {
-			b, err := json.Marshal(e)
-			if err != nil {
-				continue
-			}
-			var v any
-			if err := json.Unmarshal(b, &v); err != nil {
-				continue
-			}
-			modelEntries = append(modelEntries, v)
+			modelEntries = append(modelEntries, config.CanonicalModelEntry(e, provider, baseURL, apiKey, toolsMethod))
 		}
 	} else {
 		for _, n := range modelNames {
@@ -358,14 +365,14 @@ func runSetup(args []string) error {
 			if n == "" {
 				continue
 			}
-			modelEntries = append(modelEntries, n)
+			modelEntries = append(modelEntries, map[string]any{"name": n, "model": n})
 		}
 	}
 	if len(modelEntries) == 0 {
-		modelEntries = []any{strings.TrimSpace(defaultModel)}
+		modelEntries = []any{map[string]any{"name": strings.TrimSpace(defaultModel), "model": strings.TrimSpace(defaultModel)}}
 	}
 	if !modelEntriesContainName(modelEntries, defaultModel) {
-		modelEntries = append([]any{strings.TrimSpace(defaultModel)}, modelEntries...)
+		modelEntries = append([]any{map[string]any{"name": strings.TrimSpace(defaultModel), "model": strings.TrimSpace(defaultModel)}}, modelEntries...)
 	}
 	cfg := map[string]any{
 		"telegram_bot_token":     strings.TrimSpace(token),
@@ -374,7 +381,6 @@ func runSetup(args []string) error {
 			"provider":     string(provider),
 			"base_url":     strings.TrimSpace(baseURL),
 			"api_key":      strings.TrimSpace(apiKey),
-			"model":        strings.TrimSpace(defaultModel),
 			"default":      strings.TrimSpace(defaultModel),
 			"temperature":  temperature,
 			"tools_method": string(toolsMethod),
@@ -786,6 +792,7 @@ func runGateway(args []string) error {
 	if err != nil {
 		return err
 	}
+	logConfigWarnings(cfg)
 	hc := &http.Client{}
 
 	reg, err := ai.NewModelRegistry(cfg, hc)
@@ -878,6 +885,7 @@ func runChat(args []string) error {
 	if err != nil {
 		return err
 	}
+	logConfigWarnings(cfg)
 	hc := &http.Client{}
 	reg, err := ai.NewModelRegistry(cfg, hc)
 	if err != nil {
@@ -981,4 +989,148 @@ func userMsg(s string) []*messages.Message {
 	m := &messages.Message{Role: "user"}
 	messages.SetContentString(m, s)
 	return []*messages.Message{m}
+}
+
+// ---------- config check / normalize ----------
+
+func runConfig(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: puru config <check|normalize> [flags]")
+	}
+	switch args[0] {
+	case "check":
+		return runConfigCheck(args[1:])
+	case "normalize":
+		return runConfigNormalize(args[1:])
+	default:
+		return fmt.Errorf("unknown config command %q (want check or normalize)", args[0])
+	}
+}
+
+func runConfigCheck(args []string) error {
+	fs := flag.NewFlagSet("config check", flag.ContinueOnError)
+	configPath := fs.String("config", "", "path to config.json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected args: %s", strings.Join(fs.Args(), " "))
+	}
+	path := config.ResolvePath(*configPath)
+	if strings.TrimSpace(os.Getenv("CONFIG")) != "" {
+		raw := []byte(os.Getenv("CONFIG"))
+		report, err := config.Inspect(raw)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("config: env CONFIG (inline)\n")
+		return printConfigReport(report)
+	}
+	report, err := config.InspectFile(path)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("config: %s\n", path)
+	return printConfigReport(report)
+}
+
+func runConfigNormalize(args []string) error {
+	fs := flag.NewFlagSet("config normalize", flag.ContinueOnError)
+	configPath := fs.String("config", "", "path to config.json")
+	write := fs.Bool("write", false, "write canonical config (creates .bak)")
+	dropUnknown := fs.Bool("drop-unknown", false, "remove unknown keys")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected args: %s", strings.Join(fs.Args(), " "))
+	}
+	if strings.TrimSpace(os.Getenv("CONFIG")) != "" {
+		if *write {
+			return errors.New("config normalize --write is not supported with CONFIG env (inline JSON)")
+		}
+		raw := []byte(os.Getenv("CONFIG"))
+		report, err := config.Inspect(raw)
+		if err != nil {
+			return err
+		}
+		normalized, err := config.Normalize(raw, config.NormalizeOptions{DropUnknown: *dropUnknown})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("config: env CONFIG (inline)\n")
+		_ = printConfigReport(report)
+		printNormalizedPreview(normalized)
+		return nil
+	}
+	path := config.ResolvePath(*configPath)
+	report, normalized, changed, err := config.NormalizeFile(path, config.NormalizeOptions{DropUnknown: *dropUnknown})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("config: %s\n", path)
+	_ = printConfigReport(report)
+	if !*write {
+		if changed {
+			fmt.Println("status: changes needed (dry-run; use --write to apply)")
+		} else {
+			fmt.Println("status: already canonical")
+		}
+		printNormalizedPreview(normalized)
+		return nil
+	}
+	if !changed {
+		fmt.Println("status: already canonical (no write needed)")
+		return nil
+	}
+	bak := path + ".bak"
+	orig, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(bak, orig, 0o600); err != nil {
+		return fmt.Errorf("write backup %s: %w", bak, err)
+	}
+	if err := os.WriteFile(path, normalized, 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	fmt.Printf("backup: %s\n", bak)
+	fmt.Printf("wrote:  %s\n", path)
+	return nil
+}
+
+func printConfigReport(report config.Report) error {
+	if !report.HasIssues() {
+		fmt.Println("ok: config format looks canonical")
+		return nil
+	}
+	for _, msg := range report.Messages() {
+		fmt.Printf("- %s\n", msg)
+	}
+	return fmt.Errorf("%d config format issue(s)", len(report.Unknown)+len(report.Legacy))
+}
+
+func printNormalizedPreview(normalized []byte) {
+	var v any
+	if err := json.Unmarshal(normalized, &v); err != nil {
+		fmt.Println(string(normalized))
+		return
+	}
+	redacted := config.RedactConfigForDisplay(v)
+	b, err := json.MarshalIndent(redacted, "", "  ")
+	if err != nil {
+		fmt.Println(string(normalized))
+		return
+	}
+	fmt.Println("normalized (secrets redacted):")
+	fmt.Println(string(b))
+}
+
+func logConfigWarnings(cfg *config.Config) {
+	if cfg == nil {
+		return
+	}
+	for _, w := range cfg.Warnings {
+		log.Printf("config warning: %s", w)
+	}
 }

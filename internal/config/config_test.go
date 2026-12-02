@@ -1,8 +1,10 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -451,5 +453,165 @@ func TestToolsMethodInvalid(t *testing.T) {
 	p := writeCfg(t, `{"telegram_bot_token":"x","model":{"provider":"openai","base_url":"http://m/v1","model":"m","tools_method":"bad"}}`)
 	if _, err := Load(p); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestInspectUnknownAndLegacy(t *testing.T) {
+	raw := []byte(`{"telegram_bot_token":"x","model":{"provider":"openai","base_url":"http://m/v1","model":"gpt-4o-mini","modes":["a"],"models":["gpt-4o-mini",{"name":"gpt-4o","model":"gpt-4o","alias":"old","apikey":"k"}]},"extra":1}`)
+	report, err := Inspect(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.HasIssues() {
+		t.Fatal("expected issues")
+	}
+	joined := strings.Join(report.Messages(), "\n")
+	for _, want := range []string{"model.modes", "extra", "model.model", "model.models[0] (string shorthand)", "model.models[1].alias", "model.models[1].apikey"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %q in %s", want, joined)
+		}
+	}
+}
+
+func TestNormalizeCanonical(t *testing.T) {
+	raw := []byte(`{"telegram_bot_token":"x","model":{"provider":"openai","base_url":"http://m/v1","api_key":"k","model":"gpt-4o-mini","tools_method":"native","models":["gpt-4o-mini",{"name":"gpt-4o","model":"gpt-4o","tools_method":"puru"}]},"workspace":"./ws"}`)
+	norm, err := Normalize(raw, NormalizeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(norm, &m); err != nil {
+		t.Fatal(err)
+	}
+	model := m["model"].(map[string]any)
+	if _, ok := model["model"]; ok {
+		t.Fatal("legacy model.model should be removed")
+	}
+	if model["default"] != "gpt-4o-mini" {
+		t.Fatalf("default=%v", model["default"])
+	}
+	models := model["models"].([]any)
+	if len(models) != 2 {
+		t.Fatalf("len=%d", len(models))
+	}
+	m0 := models[0].(map[string]any)
+	if m0["name"] != "gpt-4o-mini" || m0["model"] != "gpt-4o-mini" {
+		t.Fatalf("m0=%v", m0)
+	}
+	norm2, err := Normalize(norm, NormalizeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(norm2) != string(norm) {
+		t.Fatalf("not idempotent:\n%s\n---\n%s", norm, norm2)
+	}
+}
+
+func TestNormalizePreservesUnknownByDefault(t *testing.T) {
+	raw := []byte(`{"telegram_bot_token":"x","model":{"provider":"openai","base_url":"http://m/v1","model":"m","modes":[1]},"extra":true}`)
+	norm, err := Normalize(raw, NormalizeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(norm, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["extra"] != true {
+		t.Fatalf("extra lost: %v", m)
+	}
+	model := m["model"].(map[string]any)
+	if _, ok := model["modes"]; !ok {
+		t.Fatal("model.modes lost")
+	}
+	norm2, err := Normalize(raw, NormalizeOptions{DropUnknown: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m2 map[string]any
+	if err := json.Unmarshal(norm2, &m2); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m2["extra"]; ok {
+		t.Fatal("extra should be dropped")
+	}
+	model2 := m2["model"].(map[string]any)
+	if _, ok := model2["modes"]; ok {
+		t.Fatal("model.modes should be dropped")
+	}
+}
+
+func TestLoadWarnsOnUnknownKeys(t *testing.T) {
+	p := writeCfg(t, `{"telegram_bot_token":"x","model":{"base_url":"http://m/v1","model":"puru","modes":[]},"extra":1}`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Warnings) == 0 {
+		t.Fatal("expected warnings")
+	}
+	joined := strings.Join(c.Warnings, "\n")
+	if !strings.Contains(joined, "model.modes") || !strings.Contains(joined, "extra") {
+		t.Fatalf("warnings=%v", c.Warnings)
+	}
+}
+
+func TestExampleConfigIsCanonical(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "example.config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := Inspect(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.HasIssues() {
+		t.Fatalf("example.config.json should be canonical: %v", report.Messages())
+	}
+	norm, err := Normalize(raw, NormalizeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Normalize may change formatting (map key order) vs hand-written; check semantic equality by inspecting norm.
+	report2, err := Inspect(norm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report2.HasIssues() {
+		t.Fatalf("normalized example should be canonical: %v", report2.Messages())
+	}
+	var a, b any
+	if err := json.Unmarshal(raw, &a); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(norm, &b); err != nil {
+		t.Fatal(err)
+	}
+	aj, _ := json.Marshal(a)
+	bj, _ := json.Marshal(b)
+	if string(aj) != string(bj) {
+		t.Fatalf("example.config.json not semantically canonical:\n%s", string(norm))
+	}
+}
+
+func TestNormalizeFileAndInspectFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.json")
+	raw := []byte("{\"telegram_bot_token\":\"x\",\"model\":{\"base_url\":\"http://m/v1\",\"model\":\"puru\",\"models\":[\"puru\"]}}\n")
+	if err := os.WriteFile(p, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report, norm, changed, err := NormalizeFile(p, NormalizeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.HasIssues() {
+		t.Fatal("expected legacy issues")
+	}
+	if !changed {
+		t.Fatal("expected changed")
+	}
+	if !strings.Contains(string(norm), "\"default\"") {
+		t.Fatalf("normalized missing default: %s", norm)
 	}
 }

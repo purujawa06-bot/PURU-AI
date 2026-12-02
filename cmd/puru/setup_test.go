@@ -94,7 +94,7 @@ func TestRunSetupKeepsExistingConfigValues(t *testing.T) {
 	if len(got.TelegramAllowedUsers) != 1 || got.TelegramAllowedUsers[0] != 7 {
 		t.Fatalf("allowed users not kept: %v", got.TelegramAllowedUsers)
 	}
-	if got.Model.BaseURL != "http://old.example/v1" || got.Model.Model != "old-model" || got.Model.APIKey != "old-key" {
+	if got.Model.BaseURL != "http://old.example/v1" || got.Model.Default != "old-model" || got.Model.APIKey != "old-key" {
 		t.Fatalf("model not kept: %+v", got.Model)
 	}
 	if got.Model.Temperature != 0.7 {
@@ -149,7 +149,7 @@ func TestRunSetupFreshConfigUsesBuiltInDefaults(t *testing.T) {
 	if got.TelegramBotToken != "222:new-token" {
 		t.Fatalf("unexpected token: %q", got.TelegramBotToken)
 	}
-	if got.Model.BaseURL != "https://api.openai.com/v1" || got.Model.Model != "gpt-4o-mini" {
+	if got.Model.BaseURL != "https://api.openai.com/v1" || got.Model.Default != "gpt-4o-mini" {
 		t.Fatalf("unexpected model defaults: %+v", got.Model)
 	}
 	if got.Workspace != filepath.Join(home, ".puru", "workspace") {
@@ -228,7 +228,7 @@ func TestRunSetupEnvOverridesEveryField(t *testing.T) {
 	}
 
 	if got.TelegramBotToken != "444:env-token" || got.Model.BaseURL != "http://env.example/v1" ||
-		got.Model.APIKey != "env-key" || got.Model.Model != "env-model" {
+		got.Model.APIKey != "env-key" || got.Model.Default != "env-model" {
 		t.Fatalf("env did not win over the file: %+v", got.Model)
 	}
 	if got.Workspace != filepath.Join(home, "env-workspace") {

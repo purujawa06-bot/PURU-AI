@@ -6,11 +6,14 @@
     "api_key": "sk-replace-with-openai-key",
     "default": "gpt-4o-mini",
     "temperature": 0,
+    "tools_method": "native",
     "models": [
-      "gpt-4o-mini",
+      {
+        "name": "gpt-4o-mini",
+        "model": "gpt-4o-mini"
+      },
       {
         "name": "gpt-4o",
-        "provider": "openai",
         "model": "gpt-4o",
         "tools_method": "puru"
       },
@@ -21,8 +24,7 @@
         "api_key": "replace-with-gemini-api-key",
         "tools_method": "morph"
       }
-    ],
-    "tools_method": "native"
+    ]
   },
   "telegram_allowed_users": [],
   "workspace": "./workspace",
@@ -33,6 +35,7 @@
   "port": 8080,
   "tools_preview": true,
   "loop_delay_seconds": 3,
+  "exec_memory_mb": 64,
   "skills_mode": "default",
   "skills_allow": [],
   "timezone": "Asia/Jakarta",

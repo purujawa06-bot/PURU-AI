@@ -57,8 +57,25 @@ func runDoctor(args []string) error {
 
 	cfg, err := config.Load(path)
 	check("config", err, filepath.Base(path))
+	if report, rerr := doctorInspectConfig(path); rerr == nil {
+		if report.HasIssues() {
+			fails += len(report.Unknown) + len(report.Legacy)
+			for _, msg := range report.Messages() {
+				fmt.Printf("FAIL format     %s\n", msg)
+			}
+		} else {
+			fmt.Printf("OK   format     canonical\n")
+		}
+	} else if err == nil {
+		// config loaded but inspect failed unexpectedly
+		fails++
+		fmt.Printf("FAIL format     %v\n", rerr)
+	}
 	var workspace string
 	if err == nil {
+		for _, w := range cfg.Warnings {
+			_ = w // already reported via inspect above
+		}
 		workspace = cfg.Workspace
 		fmt.Printf("     workspace: %s\n", workspace)
 		if cfg.RestrictWorkspace {
@@ -277,4 +294,11 @@ func doctorToolReport(names []string) (found []string, missing []string) {
 		missing = append(missing, name)
 	}
 	return found, missing
+}
+
+func doctorInspectConfig(path string) (config.Report, error) {
+	if inline := strings.TrimSpace(os.Getenv("CONFIG")); inline != "" {
+		return config.Inspect([]byte(inline))
+	}
+	return config.InspectFile(path)
 }

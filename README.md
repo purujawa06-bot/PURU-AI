@@ -170,7 +170,7 @@ In Telegram, use the following commands:
 
 ### Model config
 
-`model` supports multiple providers and a selectable default. Legacy single-model configs still work.
+Format kanonik (satu bentuk). `model` adalah default yang diwarisi; `models` adalah daftar model yang bisa dipilih dengan `/model`.
 
 ```json
 {
@@ -182,8 +182,8 @@ In Telegram, use the following commands:
     "temperature": 0,
     "tools_method": "native",
     "models": [
-      "gpt-4o-mini",
-      {"name": "gpt-4o", "provider": "openai", "model": "gpt-4o", "tools_method": "puru"},
+      { "name": "gpt-4o-mini", "model": "gpt-4o-mini" },
+      { "name": "gpt-4o", "model": "gpt-4o", "tools_method": "puru" },
       {
         "name": "gemini-flash",
         "provider": "genai",
@@ -196,26 +196,21 @@ In Telegram, use the following commands:
 }
 ```
 
-`tools_method` per model (default `native`): `native` = function calling API, `puru` = PuruToolsParser `<puru_call>` protocol, `morph` = MorphXML protocol. Berguna untuk model yang tidak mendukung native tool calling.
+Aturan ringkas:
+- `default` menunjuk ke `models[].name`.
+- `models[]` selalu object `{name, model, ...}`. `name` = alias `/model`, `model` = nama model asli.
+- Field level `model` adalah default; entry hanya menulis override (`provider`, `base_url`, `api_key`, `tools_method`).
+- `tools_method`: `native` (function calling API), `puru` (`<puru_call>`), `morph` (MorphXML).
 
-GenAI-only (no `base_url` required):
+Config lama (mis. `model.model`, `models` string, `alias`, `apikey`) masih dibaca untuk kompatibilitas, tapi `puru setup` dan normalisasi menulis format kanonik. Cek dan rapikan:
 
-```json
-{
-  "model": {
-    "provider": "genai",
-    "api_key": "replace-with-gemini-api-key",
-    "default": "gemini-flash",
-    "temperature": 0,
-    "models": [
-      { "name": "gemini-flash", "model": "gemini-2.5-flash" },
-      { "name": "gemini-pro", "model": "gemini-2.5-pro" }
-    ]
-  }
-}
+```bash
+puru config check --config ~/.puru/config.json
+puru config normalize --config ~/.puru/config.json          # dry-run, secret disamarkan
+puru config normalize --config ~/.puru/config.json --write  # tulis ulang + backup .bak
 ```
 
-Use `/model` to list models and `/model <name>` to switch the active model for your user.
+Kunci tak dikenal (mis. typo `modes`) dilaporkan sebagai warning saat bot start, dan dianggap error oleh `config check`/`doctor`.
 
 ---
 ### ⏰ Scheduled tasks (Picoclaw cron-like)

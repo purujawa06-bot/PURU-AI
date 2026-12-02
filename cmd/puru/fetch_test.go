@@ -119,7 +119,7 @@ func TestRunDoctorOffline(t *testing.T) {
 	workspace := filepath.Join(dir, "workspace")
 	path := filepath.Join(dir, "config.json")
 	cfg := `{"telegram_bot_token":"123:abc","workspace":` + jsonString(workspace) +
-		`,"model":{"base_url":"https://api.example.com/v1","api_key":"k","model":"m"}}`
+		`,"model":{"provider":"openai","base_url":"https://api.example.com/v1","api_key":"k","default":"m","tools_method":"native","models":[{"name":"m","model":"m"}]}}`
 	if err := os.WriteFile(path, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}

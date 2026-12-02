@@ -447,6 +447,9 @@ type Config struct {
 	// absent or inactive, the web_search tool is removed from the tool list.
 	WebSearch WebSearchConfig `json:"web_search"`
 	ConfigDir string          `json:"-"`
+	// Warnings are non-fatal config format issues detected at load time
+	// (unknown keys, legacy format). Check/doctor treat them as errors.
+	Warnings []string `json:"-"`
 }
 
 // DefaultDir returns $HOME/.puru (/root/.puru for root).
@@ -496,6 +499,9 @@ func Load(path string) (*Config, error) {
 	var c Config
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return nil, fmt.Errorf("config %s is not valid JSON: %w", source, err)
+	}
+	if report, err := Inspect(raw); err == nil {
+		c.Warnings = report.Messages()
 	}
 	if source == "env CONFIG" {
 		c.ConfigDir = DefaultDir()
