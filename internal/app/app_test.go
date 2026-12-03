@@ -107,11 +107,15 @@ func TestMaybeCompactSummarizesKeepsRecentTailInjects(t *testing.T) {
 	if saved := hist.Get(42); len(saved) == 0 || saved[len(saved)-1].Text() != "halo, bahas topik A yang panjang" {
 		t.Fatalf("history harus sisakan tail terakhir, got %+v", saved)
 	}
+	if !memory.IsCheckpoint(got[0]) {
+		t.Fatalf("history harus diawali checkpoint, got %+v", got[0])
+	}
+	if cp := memory.CheckpointSummary(got); !strings.Contains(cp, "## Objective") {
+		t.Fatalf("checkpoint summary missing, got %q", cp)
+	}
 	sys := a.renderedSystem()
-	for _, sec := range []string{"## Objective", "## Next Move", "## Relevant Files"} {
-		if !strings.Contains(sys, sec) {
-			t.Fatalf("ringkasan terbaru harus di-inject ke system prompt dengan section %q, got %q", sec, sys)
-		}
+	if strings.Contains(sys, "CONTEXT_SUMMARY:") {
+		t.Fatalf("summary tidak boleh di-inject ke system prompt: %q", sys)
 	}
 	if data, err := os.ReadFile(filepath.Join(ws, "memory", "MEMORY.md")); err == nil {
 		if strings.Contains(string(data), "topik A") {
