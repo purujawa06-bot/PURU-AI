@@ -6,7 +6,7 @@
     "api_key": "sk-replace-with-openai-key",
     "default": "gpt-4o-mini",
     "temperature": 0,
-    "tools_method": "puru",
+    "tools_method": "native",
     "models": [
       {
         "name": "gpt-4o-mini",
