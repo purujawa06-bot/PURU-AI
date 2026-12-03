@@ -2,19 +2,19 @@
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/cli	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.115s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	22.907s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.011s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.021s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.644s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.029s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.010s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.017s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.004s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.015s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.023s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/skillstate	0.003s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.027s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.028s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.015s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.080s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	26.095s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.009s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.037s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.604s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.022s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.009s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.043s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.011s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.010s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.025s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.070s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/skillstate	0.005s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.054s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.035s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.024s
