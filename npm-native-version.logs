@@ -2,13 +2,13 @@ TAP version 13
 # Subtest: resolveTag keeps an explicit prefix and adds a missing v
 ok 1 - resolveTag keeps an explicit prefix and adds a missing v
   ---
-  duration_ms: 1.271086
+  duration_ms: 1.291066
   type: 'test'
   ...
 # Subtest: tagVariants also tries the other prefix spelling
 ok 2 - tagVariants also tries the other prefix spelling
   ---
-  duration_ms: 0.475897
+  duration_ms: 0.481244
   type: 'test'
   ...
 1..2
@@ -19,4 +19,4 @@ ok 2 - tagVariants also tries the other prefix spelling
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 92.402767
+# duration_ms 100.245721
