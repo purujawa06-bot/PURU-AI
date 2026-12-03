@@ -619,7 +619,7 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 		}
 
 		// Judge only for active goals with automation enabled.
-		gc = a.goalCfg()
+		gc := a.goalCfg()
 		gState = loadGoalState(userID)
 		if !gc.GoalEnabled() || gState == nil || gState.Status != goalpkg.StatusActive {
 			break
