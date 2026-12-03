@@ -53,7 +53,7 @@ func Classify(ctx context.Context, model llms.Model, currentGoal, currentStatus,
 	return r, nil
 }
 
-func Judge(ctx context.Context, model llms.Model, objective, conversation string) (JudgeResult, error) {
+func Judge(ctx context.Context, model llms.Model, objective, runtimeFacts, conversation, finalAnswer string) (JudgeResult, error) {
 	if model == nil {
 		return JudgeResult{}, fmt.Errorf("goal judge model not configured")
 	}
@@ -61,10 +61,17 @@ func Judge(ctx context.Context, model llms.Model, objective, conversation string
 	if objective == "" {
 		return JudgeResult{}, fmt.Errorf("empty objective")
 	}
+	if strings.TrimSpace(runtimeFacts) == "" {
+		runtimeFacts = "(none)"
+	}
 	if strings.TrimSpace(conversation) == "" {
 		conversation = "(empty)"
 	}
-	prompt := fmt.Sprintf(judgePrompt, escapeObjective(objective), conversation)
+	finalAnswer = strings.TrimSpace(finalAnswer)
+	if finalAnswer == "" {
+		finalAnswer = "(empty)"
+	}
+	prompt := fmt.Sprintf(judgePrompt, escapeObjective(objective), runtimeFacts, conversation, finalAnswer)
 	resp, err := model.GenerateContent(ctx, []llms.MessageContent{
 		llms.TextParts(llms.ChatMessageTypeHuman, prompt),
 	}, llms.WithTemperature(0))
@@ -99,6 +106,8 @@ func truncate(s string, n int) string {
 }
 
 // FormatConversation builds a compact conversation transcript for the judge.
+// It includes tool calls and tool results because the judge must be able to
+// see concrete evidence when present.
 func FormatConversation(history []*messages.Message, userMessage string, assistantMessages []*messages.Message) string {
 	var b strings.Builder
 	writeMsg := func(role, text string) {
@@ -115,31 +124,23 @@ func FormatConversation(history []*messages.Message, userMessage string, assista
 		b.WriteString(text)
 		b.WriteString("\n\n")
 	}
-	for _, m := range history {
+	render := func(m *messages.Message) {
 		if m == nil {
-			continue
+			return
 		}
 		switch m.Role {
-		case "user":
-			writeMsg("user", m.Text())
-		case "assistant":
-			writeMsg("assistant", m.Text())
-		case "tool":
-			writeMsg("tool", m.Text())
+		case "user", "assistant", "tool", "system":
+			writeMsg(m.Role, messageTranscriptText(m))
 		}
+	}
+	for _, m := range history {
+		render(m)
 	}
 	if strings.TrimSpace(userMessage) != "" {
 		writeMsg("user", userMessage)
 	}
 	for _, m := range assistantMessages {
-		if m == nil {
-			continue
-		}
-		if m.Role == "assistant" {
-			writeMsg("assistant", m.Text())
-		} else if m.Role == "tool" {
-			writeMsg("tool", m.Text())
-		}
+		render(m)
 	}
 	s := strings.TrimSpace(b.String())
 	if len([]rune(s)) > 12000 {
@@ -148,4 +149,42 @@ func FormatConversation(history []*messages.Message, userMessage string, assista
 		s = "...[truncated]\n" + s
 	}
 	return s
+}
+
+func messageTranscriptText(m *messages.Message) string {
+	if m == nil {
+		return ""
+	}
+	if !messages.IsParts(m) {
+		return m.Text()
+	}
+	var parts []string
+	for _, p := range messages.ContentParts(m) {
+		switch p.Type() {
+		case "text":
+			if t := strings.TrimSpace(p.Text()); t != "" {
+				parts = append(parts, t)
+			}
+		case "tool-call":
+			if t := strings.TrimSpace(p.ToolCallText()); t != "" {
+				parts = append(parts, "[tool-call] "+t)
+			}
+		case "tool-result":
+			name := strings.TrimSpace(p.Str("toolName"))
+			out := strings.TrimSpace(p.ResultText())
+			if len([]rune(out)) > 1000 {
+				r := []rune(out)
+				out = string(r[:1000]) + " ...[truncated]"
+			}
+			if name != "" {
+				parts = append(parts, "[tool-result "+name+"] "+out)
+			} else if out != "" {
+				parts = append(parts, "[tool-result] "+out)
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return m.Text()
+	}
+	return strings.Join(parts, "\n")
 }

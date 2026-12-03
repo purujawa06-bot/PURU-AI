@@ -610,6 +610,7 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 			return ctx.Err()
 		}
 
+		historyBefore := stored
 		saved := persistResultHistory(stored, currentInput, res)
 		_ = a.hist.Set(userID, saved)
 		stored = saved
@@ -625,7 +626,7 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 			break
 		}
 
-		judge, jerr := a.judgeGoal(ctx, userID, gState, stored, currentInput, res.ResponseMessages, opts)
+		judge, jerr := a.judgeGoal(ctx, userID, gState, historyBefore, currentInput, res.ResponseMessages, res.Text, opts)
 		if jerr != nil {
 			log.Printf("[goal] judge chat=%d: %v", userID, jerr)
 			break
@@ -1033,6 +1034,7 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 			}
 			return ctx.Err()
 		}
+		historyBefore := stored
 		saved := persistResultHistory(stored, currentInput, res)
 		_ = a.hist.Set(userID, saved)
 		stored = saved
@@ -1045,7 +1047,7 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 		if gState == nil || gState.Status != goalpkg.StatusActive || !gc.GoalEnabled() {
 			break
 		}
-		judge, jerr := a.judgeGoal(ctx, userID, gState, stored, currentInput, res.ResponseMessages, opts)
+		judge, jerr := a.judgeGoal(ctx, userID, gState, historyBefore, currentInput, res.ResponseMessages, res.Text, opts)
 		if jerr != nil || strings.TrimSpace(judge.Verdict) == "" {
 			if jerr != nil {
 				log.Printf("[goal] judge chat=%d: %v", userID, jerr)

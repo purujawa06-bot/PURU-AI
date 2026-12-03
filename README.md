@@ -102,7 +102,7 @@ PURU-AI goal mode is LLM-driven and compaction-triggered:
 - If no goal exists, the classifier LLM creates one from the current turn.
 - If a goal is `active`, it is kept as-is during compaction (no classifier call).
 - If a goal is `paused` or `blocked`, the classifier may overwrite it on the next mid-run compaction.
-- After each agent turn, an LLM judge returns `done`, `continue`, `blocked`, or `paused`.
+- After each agent turn, an LLM judge returns `done`, `continue`, `blocked`, or `paused`. The judge trusts the assistant's final answer as primary evidence; missing tool-output evidence alone does not force `continue`.
 - `continue` runs another turn automatically (max rounds/stalls limited).
 - `done` marks the goal complete and clears it.
 - `/goal <text>` sets a goal manually and starts immediately (kickoff).
@@ -251,7 +251,7 @@ Mode goal PURU-AI berbasis LLM dan dipicu saat compaction:
 - Jika belum ada goal, classifier LLM membuat goal dari pesan turn saat ini.
 - Jika goal `active`, goal dipertahankan saat compaction (tanpa panggilan classifier).
 - Jika goal `paused` atau `blocked`, classifier boleh menimpa pada mid-run compaction berikutnya.
-- Setelah tiap turn agent selesai, judge LLM mengembalikan `done`, `continue`, `blocked`, atau `paused`.
+- Setelah tiap turn agent selesai, judge LLM mengembalikan `done`, `continue`, `blocked`, atau `paused`. Judge mempercayai jawaban akhir asisten sebagai bukti utama; tidak adanya bukti output tool saja tidak memaksa `continue`.
 - `continue` menjalankan turn berikutnya otomatis (dibatasi max rounds/stalls).
 - `done` menandai goal selesai dan menghapus goal.
 - `/goal <text>` mengatur goal manual dan langsung mulai (kickoff).

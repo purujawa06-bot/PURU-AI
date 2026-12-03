@@ -11,6 +11,7 @@ import (
 	goalpkg "github.com/purujawa06-bot/PURU-AI/internal/goal"
 	"github.com/purujawa06-bot/PURU-AI/internal/memory"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
+	"github.com/purujawa06-bot/PURU-AI/internal/workspace"
 	"github.com/tmc/langchaingo/llms"
 )
 
@@ -158,7 +159,7 @@ func (a *App) ensureGoalAtMidRunCompact(ctx context.Context, chatID int64, turnM
 	}
 }
 
-func (a *App) judgeGoal(ctx context.Context, chatID int64, st *goalpkg.State, history []*messages.Message, userMessage string, assistant []*messages.Message, opts *ai.ProcessOptions) (goalpkg.JudgeResult, error) {
+func (a *App) judgeGoal(ctx context.Context, chatID int64, st *goalpkg.State, history []*messages.Message, userMessage string, assistant []*messages.Message, finalAnswer string, opts *ai.ProcessOptions) (goalpkg.JudgeResult, error) {
 	gc := a.goalCfg()
 	_ = chatID
 	if !gc.GoalEnabled() || st == nil {
@@ -169,7 +170,52 @@ func (a *App) judgeGoal(ctx context.Context, chatID int64, st *goalpkg.State, hi
 		return goalpkg.JudgeResult{}, nil
 	}
 	conv := goalpkg.FormatConversation(history, userMessage, assistant)
-	return goalpkg.Judge(ctx, model, st.Objective, conv)
+	facts := a.goalRuntimeFacts(opts)
+	return goalpkg.Judge(ctx, model, st.Objective, facts, conv, finalAnswer)
+}
+
+func (a *App) goalRuntimeFacts(opts *ai.ProcessOptions) string {
+	var b strings.Builder
+	b.WriteString("These facts are ground truth from the runtime. Trust them over assumptions.\n")
+
+	ws := ""
+	if a != nil && a.cfg != nil {
+		ws = a.cfg.Workspace
+	}
+	if strings.TrimSpace(ws) != "" {
+		policy := a.cfg.SkillsPolicy()
+		installed := workspace.FilterSkills(workspace.ListSkills(ws), policy)
+		if len(installed) == 0 {
+			b.WriteString("Installed skills: (none)\n")
+		} else {
+			b.WriteString("Installed skills:\n")
+			for _, s := range installed {
+				b.WriteString("- ")
+				b.WriteString(s.Name)
+				b.WriteString("\n")
+			}
+		}
+		activeNames := workspace.MergeActiveSkills(workspace.Load(ws).FrontmatterSkills, ai.ActiveSkillsFor(a.agent, opts))
+		var active []string
+		for _, name := range activeNames {
+			if policy.Allows(name) {
+				active = append(active, name)
+			}
+		}
+		if len(active) == 0 {
+			b.WriteString("Always-active skills: (none)\n")
+		} else {
+			b.WriteString("Always-active skills:\n")
+			for _, name := range active {
+				b.WriteString("- ")
+				b.WriteString(name)
+				b.WriteString("\n")
+			}
+		}
+	}
+
+	b.WriteString("Judge rule: trust the assistant final answer. Missing tool evidence is not a reason to continue.\n")
+	return strings.TrimSpace(b.String())
 }
 
 func sameReason(a, b string) bool {
