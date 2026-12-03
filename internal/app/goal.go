@@ -3,8 +3,10 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/config"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
@@ -67,4 +69,59 @@ func ensureGoalKept(kept []*messages.Message, goal string) []*messages.Message {
 	gm := &messages.Message{Role: "user"}
 	messages.SetContentString(gm, "PINNED USER GOAL (verbatim, do not narrow):\n"+goal)
 	return append([]*messages.Message{gm}, kept...)
+}
+
+var socialGoalExact = map[string]struct{}{
+	"apa kabar": {}, "apa kabar?": {}, "gimana kabar": {}, "gmn kabar": {},
+	"halo": {}, "hai": {}, "hi": {}, "hello": {}, "hey": {}, "yo": {},
+	"p": {}, "ping": {}, "tes": {}, "test": {},
+	"makasih": {}, "terima kasih": {}, "thanks": {}, "thank you": {}, "thx": {}, "tq": {},
+	"ok": {}, "oke": {}, "okay": {}, "okey": {}, "sip": {}, "siap": {}, "baik": {}, "noted": {},
+	"lanjut": {}, "lanjutkan": {}, "continue": {}, "go on": {}, "gas": {}, "oke lanjut": {},
+	"ya": {}, "iya": {}, "yup": {}, "yoi": {}, "betul": {}, "benar": {},
+	"tidak": {}, "nggak": {}, "gak": {}, "no": {}, "nope": {},
+	"wkwk": {}, "haha": {}, "hehe": {}, "lol": {}, "wkwkwk": {},
+	"mantap": {}, "nice": {}, "good": {}, "great": {}, "keren": {},
+	"assalamualaikum": {}, "salam": {},
+}
+
+var taskCueRe = regexp.MustCompile(`(?i)\b(buat|bikin|tolong|coba|cek|periksa|perbaiki|fix|debug|kirim|kirimkan|upload|unduh|download|simpan|save|cari|carikan|temukan|find|search|jelaskan|explain|analisa|analisis|analyze|update|ubah|ganti|hapus|delete|remove|refactor|build|deploy|test|install|tulis|tuliskan|susun|ringkas|summarize|review|bandingkan|compare|migrasi|migrate|implement|tambahkan|add|buatkan)\b`)
+var pathOrURLRe = regexp.MustCompile(`(?i)(https?://|[a-z]:[\/]|/[^\s]+|[\w./-]+\.(go|js|ts|tsx|py|md|json|yaml|yml|toml|txt|sh|bat|ps1|java|kt|rs|c|cpp|h|sql|html|css|csv))`)
+
+// isTaskGoal reports whether msg should replace the pinned goal. Short
+// social/ack messages keep the existing goal so small talk doesn't drift a
+// long-running task.
+func isTaskGoal(msg string) bool {
+	msg = strings.TrimSpace(msg)
+	if msg == "" {
+		return false
+	}
+	norm := strings.ToLower(strings.Join(strings.Fields(msg), " "))
+	norm = strings.Trim(norm, "!.?,;:()[]{}\"'`")
+	if _, ok := socialGoalExact[norm]; ok {
+		return false
+	}
+	if utf8.RuneCountInString(msg) >= 15 {
+		return true
+	}
+	if taskCueRe.MatchString(msg) {
+		return true
+	}
+	if pathOrURLRe.MatchString(msg) {
+		return true
+	}
+	// Very short unknown messages are treated as social/ack.
+	return utf8.RuneCountInString(norm) > 8
+}
+
+// updateGoalIfTask stores msg as the pinned goal when it looks like a task,
+// or when no goal exists yet (first message seeds the goal).
+func updateGoalIfTask(chatID int64, msg string) {
+	msg = strings.TrimSpace(msg)
+	if msg == "" {
+		return
+	}
+	if loadGoal(chatID) == "" || isTaskGoal(msg) {
+		_ = saveGoal(chatID, msg)
+	}
 }

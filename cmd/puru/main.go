@@ -930,21 +930,43 @@ func runChat(args []string) error {
 	return nil
 }
 
+func cliTailBudget(cfg *config.Config) int {
+	if cfg == nil {
+		return history.DefaultTailTokenBudget
+	}
+	b := cfg.EffectiveHistoryTokenBudget()
+	tail := b / 5
+	if tail < 4000 {
+		tail = 4000
+	}
+	if tail > 12000 {
+		tail = 12000
+	}
+	return tail
+}
+
 func processChat(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *memory.Manager, cfg *config.Config, chatID int64, p string) string {
 	stored := hist.Get(chatID)
-	if history.TokenCountFull(renderedSystemPrompt(cfg), stored) >= cfg.HistoryTokenLimit && len(stored) > 0 {
+	if history.TokenCountFull(renderedSystemPrompt(cfg), stored) >= cfg.EffectiveHistoryTokenBudget() && len(stored) > 0 {
 		cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		rel, cerr := mem.Compact(cctx, stored)
+		prevSummary := memory.LatestSummary(cfg.Workspace)
+		transcript := memory.BuildTranscript(memory.TranscriptInput{
+			Goal:        p,
+			PrevSummary: prevSummary,
+			History:     stored,
+		})
+		rel, cerr := mem.Compact(cctx, transcript)
 		cancel()
 		if cerr != nil {
 			log.Printf("compact: %v", cerr)
 		} else if rel != "" {
-			stored = messages.KeepLastExchange(stored)
+			stored = history.KeepRecentTail(stored, cliTailBudget(cfg))
+			stored = memory.EnsureGoalInHistory(stored, p)
 			_ = hist.Set(chatID, stored)
 			fmt.Printf("(saved: %s)\n", rel)
 		}
 	}
-	opts := &ai.ProcessOptions{ChatID: chatID, Channel: "cli"}
+	opts := &ai.ProcessOptions{ChatID: chatID, Channel: "cli", TaskGoal: p}
 	if cfg.ShowToolsPreview() {
 		opts.OnTool = func(name string, args map[string]any) {
 			fmt.Printf("?? %s\n", name)
@@ -957,7 +979,8 @@ func processChat(ctx context.Context, agent *ai.Agent, hist *history.Store, mem 
 		if _, err := mem.Compact(ctx, msgs); err != nil {
 			return nil, err
 		}
-		kept := messages.KeepLastExchange(msgs)
+		kept := history.KeepRecentTail(msgs, cliTailBudget(cfg))
+		kept = memory.EnsureGoalInHistory(kept, p)
 		_ = hist.Set(chatID, kept)
 		return kept, nil
 	}

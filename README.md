@@ -182,7 +182,7 @@ Format kanonik (satu bentuk). `model` adalah default yang diwarisi; `models` ada
     "temperature": 0,
     "tools_method": "native",
     "models": [
-      { "name": "gpt-4o-mini", "model": "gpt-4o-mini" },
+      { "name": "gpt-4o-mini", "model": "gpt-4o-mini", "context_window": 128000 },
       { "name": "gpt-4o", "model": "gpt-4o", "tools_method": "puru" },
       {
         "name": "gemini-flash",
@@ -199,8 +199,9 @@ Format kanonik (satu bentuk). `model` adalah default yang diwarisi; `models` ada
 Aturan ringkas:
 - `default` menunjuk ke `models[].name`.
 - `models[]` selalu object `{name, model, ...}`. `name` = alias `/model`, `model` = nama model asli.
-- Field level `model` adalah default; entry hanya menulis override (`provider`, `base_url`, `api_key`, `tools_method`).
+- Field level `model` adalah default; entry hanya menulis override (`provider`, `base_url`, `api_key`, `tools_method`, `context_window`).
 - `tools_method`: `native` (function calling API), `puru` (`<puru_call>`), `morph` (MorphXML).
+- `context_window` (opsional): ukuran context window model dalam token. Bila diisi, budget compact otomatis dibatasi ke 75% window, jadi tidak harus bergantung pada `history_token_limit` saja.
 
 Config lama (mis. `model.model`, `models` string, `alias`, `apikey`) masih dibaca untuk kompatibilitas, tapi `puru setup` dan normalisasi menulis format kanonik. Cek dan rapikan:
 

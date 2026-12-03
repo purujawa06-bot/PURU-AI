@@ -165,11 +165,11 @@ func (a *App) Handle(ctx context.Context, upd *telegram.Update) error {
 		if strings.TrimSpace(userMessage) == "" {
 			return a.safeReply(ctx, msg, "⏳ Still processing your previous message, please wait a moment...", true)
 		}
-		_ = saveGoal(userID, userMessage)
+		updateGoalIfTask(userID, userMessage)
 		ai.EnqueueInjectedUserPrompt(userID, userMessage)
 		return a.safeReply(ctx, msg, "📝 Pesan diterima, akan disisipkan ke proses yang sedang berjalan.", true)
 	}
-	_ = saveGoal(userID, userMessage)
+	updateGoalIfTask(userID, userMessage)
 	go func() {
 		defer cancel()
 		err := a.processMessage(rctx, msg, userMessage)
@@ -259,7 +259,7 @@ func isCommandChar(c byte) bool {
 
 func isCommand(s string) bool {
 	switch commandName(s) {
-	case "/help", "/clear", "/token", "/stop", "/sched", "/skills", "/model":
+	case "/help", "/clear", "/token", "/stop", "/sched", "/skills", "/model", "/goal":
 		return true
 	}
 	return false
@@ -273,15 +273,17 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 		}
 		return a.safeReply(ctx, msg, "No process is running.", true)
 	case "/token":
-		return a.safeReply(ctx, msg, tokenInfo(history.TokenCountFull(a.renderedSystemFor(msg.From.ID), a.hist.Get(msg.From.ID)), a.cfg.HistoryTokenLimit), true)
+		return a.safeReply(ctx, msg, tokenInfo(history.TokenCountFull(a.renderedSystemFor(msg.From.ID), a.hist.Get(msg.From.ID)), a.cfg.EffectiveHistoryTokenBudgetFor(loadModelName(msg.From.ID))), true)
 	case "/help":
-		return a.safeReply(ctx, msg, "PURU-AI lightweight — just send any message.\n/clear = clear history.\n/token = memory token usage info.\n/stop = stop the running process.\n/sched = list scheduled jobs (ask me to schedule, e.g. \"every day 6am WIB check stocks\").\n/skills = list installed and active skills.\n/model = list or switch AI model.\nIn groups: call via /ai <question> (e.g. /ai explain Raft).", true)
+		return a.safeReply(ctx, msg, "PURU-AI lightweight — just send any message.\n/clear = clear history.\n/token = memory token usage info.\n/stop = stop the running process.\n/sched = list scheduled jobs (ask me to schedule, e.g. \"every day 6am WIB check stocks\").\n/skills = list installed and active skills.\n/model = list or switch AI model.\n/goal = show or set the pinned task goal (/goal <text>, /goal clear).\nIn groups: call via /ai <question> (e.g. /ai explain Raft).", true)
 	case "/sched":
 		return a.handleSchedCommand(ctx, msg)
 	case "/skills":
 		return a.handleSkillsCommand(ctx, msg)
 	case "/model":
 		return a.handleModelCommand(ctx, msg)
+	case "/goal":
+		return a.handleGoalCommand(ctx, msg)
 	default: // /clear
 		_ = a.hist.Clear(msg.From.ID)
 		_ = clearGoal(msg.From.ID)
@@ -386,7 +388,7 @@ func (a *App) compactNeeded(stored []*messages.Message) bool {
 func (a *App) compactNeededFor(chatID int64, stored []*messages.Message) bool {
 	limit := 0
 	if a.cfg != nil {
-		limit = a.cfg.HistoryTokenLimit
+		limit = a.cfg.EffectiveHistoryTokenBudgetFor(loadModelName(chatID))
 	}
 	if limit <= 0 || a.mem == nil || len(stored) == 0 {
 		return false
@@ -394,14 +396,22 @@ func (a *App) compactNeededFor(chatID int64, stored []*messages.Message) bool {
 	return history.TokenCountFull(a.renderedSystemFor(chatID), stored) >= limit
 }
 
-// runCompact summarizes history into memory/context, keeps the last
-// user+assistant exchange, and returns the kept messages. On failure
-// history is kept as-is for retry.
-func (a *App) runCompact(ctx context.Context, userID int64, stored []*messages.Message) []*messages.Message {
+// runCompact summarizes history into memory/context, keeps a recent token tail,
+// and pins the goal. On failure history is kept as-is for retry.
+func (a *App) runCompact(ctx context.Context, userID int64, stored []*messages.Message, goal string) []*messages.Message {
 	if a.mem.Model == nil && a.agent != nil {
 		a.mem.Model = a.agent.DefaultModel()
 	}
-	rel, err := a.mem.Compact(ctx, stored)
+	prevSummary := ""
+	if a.cfg != nil {
+		prevSummary = memory.LatestSummary(a.cfg.Workspace)
+	}
+	transcript := memory.BuildTranscript(memory.TranscriptInput{
+		Goal:        goal,
+		PrevSummary: prevSummary,
+		History:     stored,
+	})
+	rel, err := a.mem.Compact(ctx, transcript)
 	if err != nil {
 		log.Printf("[memory] compact failed: %v", err)
 		return stored
@@ -409,12 +419,28 @@ func (a *App) runCompact(ctx context.Context, userID int64, stored []*messages.M
 	if rel == "" {
 		return stored
 	}
-	kept := messages.KeepLastExchange(stored)
+	kept := history.KeepRecentTail(stored, a.tailBudget())
+	kept = ensureGoalKept(kept, goal)
 	if err := a.hist.Set(userID, kept); err != nil {
 		log.Printf("[memory] save note failed: %v", err)
 	}
 	log.Printf("[memory] compacted -> %s for user %d", rel, userID)
 	return kept
+}
+
+func (a *App) tailBudget() int {
+	if a.cfg != nil {
+		b := a.cfg.EffectiveHistoryTokenBudget()
+		tail := b / 5
+		if tail < 4000 {
+			tail = 4000
+		}
+		if tail > 12000 {
+			tail = 12000
+		}
+		return tail
+	}
+	return history.DefaultTailTokenBudget
 }
 
 // editThinking updates the shared status message, ignoring nil Telegram.
@@ -436,7 +462,7 @@ func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages
 	if !a.compactNeededFor(userID, stored) {
 		return stored
 	}
-	return a.runCompact(ctx, userID, stored)
+	return a.runCompact(ctx, userID, stored, loadGoal(userID))
 }
 
 // maybeCompactWithFeedback wraps runCompact with Telegram status updates on
@@ -445,12 +471,12 @@ func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages
 // compaction finishes (success or failure) so the agent run continues from
 // the loading state. When no compaction triggers, stored is returned
 // untouched without any Telegram edit.
-func (a *App) maybeCompactWithFeedback(ctx context.Context, userID int64, stored []*messages.Message, chatID, thinkingID int64) []*messages.Message {
+func (a *App) maybeCompactWithFeedback(ctx context.Context, userID int64, stored []*messages.Message, chatID, thinkingID int64, goal string) []*messages.Message {
 	if !a.compactNeededFor(userID, stored) {
 		return stored
 	}
 	a.editThinking(ctx, chatID, thinkingID, compactingText)
-	kept := a.runCompact(ctx, userID, stored)
+	kept := a.runCompact(ctx, userID, stored, goal)
 	a.editThinking(ctx, chatID, thinkingID, thinkingText)
 	return kept
 }
@@ -505,12 +531,12 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 		return err
 	}
 
+	goal := loadGoal(userID)
 	// No pruning/capping — history grows until the compaction trigger.
 	// The same thinking message shows compacting progress, then flips back
 	// to the loading state when summarize finishes.
-	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID)
+	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, goal)
 
-	goal := loadGoal(userID)
 	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", TaskGoal: goal, Model: loadModelName(userID)}
 	if msg.From != nil {
 		opts.User = &ai.TelegramUser{
@@ -535,7 +561,10 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 		if _, err := a.mem.Compact(ctx, msgs); err != nil {
 			return nil, err
 		}
-		kept := messages.KeepLastExchange(msgs)
+		// msgs is the compaction transcript built by the agent; keep a recent
+		// tail from it. Synthetic goal/prev-summary markers at the start are
+		// dropped by the tail selector; ensureGoalKept re-adds the goal.
+		kept := history.KeepRecentTail(msgs, a.tailBudget())
 		kept = ensureGoalKept(kept, goal)
 		_ = a.hist.Set(userID, kept)
 		return kept, nil
@@ -680,6 +709,26 @@ func (a *App) withMarkdownFallback(fn func(parseMode string) error) error {
 		}
 		return err
 	}
+}
+
+// handleGoalCommand implements /goal: show, set, or clear the pinned task goal.
+func (a *App) handleGoalCommand(ctx context.Context, msg *telegram.Message) error {
+	arg := commandArg(msg.Text)
+	if arg == "" {
+		goal := loadGoal(msg.From.ID)
+		if strings.TrimSpace(goal) == "" {
+			return a.safeReply(ctx, msg, "No pinned goal. Use /goal <text> to set one.", true)
+		}
+		return a.safeReply(ctx, msg, "🎯 Pinned goal:\n"+goal, true)
+	}
+	if strings.EqualFold(arg, "clear") || strings.EqualFold(arg, "reset") {
+		_ = clearGoal(msg.From.ID)
+		return a.safeReply(ctx, msg, "Goal cleared.", true)
+	}
+	if err := saveGoal(msg.From.ID, arg); err != nil {
+		return a.safeReply(ctx, msg, "Failed to save goal: "+err.Error(), true)
+	}
+	return a.safeReply(ctx, msg, "🎯 Goal set.", true)
 }
 
 // handleSchedCommand implements /sched: list jobs, remove one, or show help.
@@ -862,7 +911,7 @@ func (a *App) flushPendingInjectedPrompts(owner ai.ExecOwner) {
 		userID = owner.ChatKey
 	}
 	joined := strings.Join(prompts, "\n\n")
-	_ = saveGoal(owner.ChatKey, joined)
+	updateGoalIfTask(owner.ChatKey, joined)
 	msg := &telegram.Message{
 		MessageID: 0,
 		From:      &telegram.User{ID: userID},

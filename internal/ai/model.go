@@ -5,6 +5,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/tmc/langchaingo/llms"
@@ -42,7 +43,33 @@ func sleepOrDone(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// do runs fn with retries, logging each failed attempt.
+// IsContextOverflowError reports provider errors indicating the prompt/context
+// exceeded model limits. These should trigger compaction, not blind retries.
+func IsContextOverflowError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	for _, p := range []string{
+		"context length", "context window", "too many tokens", "maximum context",
+		"token limit", "prompt is too long", "input is too long",
+		"request too large", "content too large", "exceeds the model",
+		"reduce the length", "max_tokens", "context_length_exceeded",
+		"request entity too large",
+	} {
+		if strings.Contains(s, p) {
+			return true
+		}
+	}
+	// HTTP 413
+	if strings.Contains(s, "status code: 413") || strings.Contains(s, " 413") {
+		return true
+	}
+	return false
+}
+
+// do runs fn with retries, logging each failed attempt. Context-overflow
+// errors are returned immediately so the agent can compact and retry.
 func (r *retryModel) do(ctx context.Context, what string, fn func() error) error {
 	var err error
 	for attempt := 1; attempt <= maxAPIAttempts; attempt++ {
@@ -51,6 +78,9 @@ func (r *retryModel) do(ctx context.Context, what string, fn func() error) error
 		}
 		if err = fn(); err == nil {
 			return nil
+		}
+		if IsContextOverflowError(err) {
+			return err
 		}
 		if attempt == maxAPIAttempts {
 			break

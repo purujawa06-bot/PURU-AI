@@ -702,7 +702,11 @@ func (a *Agent) runOnce(ctx context.Context, system string, history []*messages.
 	}
 	tokenLimit := 0
 	if a.Config != nil {
-		tokenLimit = a.Config.HistoryTokenLimit
+		modelName := ""
+		if opts != nil {
+			modelName = opts.Model
+		}
+		tokenLimit = a.Config.EffectiveHistoryTokenBudgetFor(modelName)
 	}
 	ra := newRequestAgent(llm, system, history, toolMap, protocol, a.temperature(), a.loopDelay(), chatKey, tokenLimit)
 
@@ -753,66 +757,21 @@ func (a *Agent) runOnce(ctx context.Context, system string, history []*messages.
 	return res, nil
 }
 
-const pinnedGoalPrefix = "PINNED USER GOAL (verbatim, do not narrow):\n"
+const pinnedGoalPrefix = memory.PinnedGoalPrefix
 
 func ensureGoalInHistory(history []*messages.Message, goal string) []*messages.Message {
-	goal = strings.TrimSpace(goal)
-	if goal == "" {
-		return history
-	}
-	for _, m := range history {
-		if m != nil && m.Role == "user" && strings.Contains(m.Text(), "PINNED USER GOAL") && strings.Contains(m.Text(), goal) {
-			return history
-		}
-	}
-	gm := &messages.Message{Role: "user"}
-	messages.SetContentString(gm, "PINNED USER GOAL (verbatim, do not narrow):\n"+goal)
-	return append([]*messages.Message{gm}, history...)
+	return memory.EnsureGoalInHistory(history, goal)
 }
 
 func compactMessagesForSummary(history []*messages.Message, userMessage, goal, prevSummary string, injected []string, resp []*messages.Message) []*messages.Message {
-	out := make([]*messages.Message, 0, len(history)+4+len(injected)+len(resp))
-	goal = strings.TrimSpace(goal)
-	if goal == "" {
-		goal = strings.TrimSpace(userMessage)
-	}
-	if goal != "" {
-		gm := &messages.Message{Role: "user"}
-		messages.SetContentString(gm, "PINNED USER GOAL (verbatim, do not narrow):\n"+goal)
-		out = append(out, gm)
-	}
-	if prev := strings.TrimSpace(prevSummary); prev != "" {
-		const maxPrev = 3000
-		if len([]rune(prev)) > maxPrev {
-			r := []rune(prev)
-			prev = string(r[:maxPrev]) + "\n...[truncated]"
-		}
-		sm := &messages.Message{Role: "user"}
-		messages.SetContentString(sm, "PREVIOUS SUMMARY (merge, keep completed facts):\n"+prev)
-		out = append(out, sm)
-	}
-	out = append(out, history...)
-	um := &messages.Message{Role: "user"}
-	messages.SetContentString(um, userMessage)
-	out = append(out, um)
-	for _, inj := range injected {
-		im := &messages.Message{Role: "user"}
-		messages.SetContentString(im, inj)
-		out = append(out, im)
-	}
-	for _, m := range resp {
-		if m == nil || m.Role != "assistant" {
-			continue
-		}
-		text := strings.TrimSpace(m.Text())
-		if text == "" {
-			continue
-		}
-		am := &messages.Message{Role: "assistant"}
-		messages.SetContentString(am, text)
-		out = append(out, am)
-	}
-	return out
+	return memory.BuildTranscript(memory.TranscriptInput{
+		Goal:        goal,
+		PrevSummary: prevSummary,
+		History:     history,
+		UserMessage: userMessage,
+		Injected:    injected,
+		Response:    resp,
+	})
 }
 
 // ProcessMessage runs one request: NO history trimming here — the caller
@@ -864,6 +823,8 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 	}
 
 	const maxMidRunCompactions = 6
+	noProgressCompactions := 0
+	overflowRetries := 0
 	for attempt := 0; attempt <= maxMidRunCompactions; attempt++ {
 		memoryContent := ""
 		summary := ""
@@ -904,6 +865,35 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 
 		run, rerr := a.runOnce(ctx, systemPrompt, currentHistory, currentInput, opts, toolMap, protocol)
 		if rerr != nil {
+			if IsContextOverflowError(rerr) && opts != nil && opts.Compact != nil && overflowRetries < 2 && attempt < maxMidRunCompactions {
+				overflowRetries++
+				log.Printf("[ai] context overflow, forcing compaction retry=%d: %v", overflowRetries, rerr)
+				if opts.OnCompacting != nil {
+					opts.OnCompacting(true)
+				}
+				prevSummary := summary
+				compactMsgs := compactMessagesForSummary(currentHistory, originalInput, taskGoal, prevSummary, accumulatedInjected, accumulatedResp)
+				compacted, cerr := opts.Compact(ctx, compactMsgs)
+				if opts.OnCompacting != nil {
+					opts.OnCompacting(false)
+				}
+				if cerr != nil {
+					log.Printf("[ai] overflow compaction failed: %v", cerr)
+					return makeResult("Context too long and compaction failed. Please /clear or shorten the request.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
+				}
+				currentHistory = ensureGoalInHistory(compacted, taskGoal)
+				if overflowRetries >= 2 {
+					// Aggressive: keep only goal + last user message.
+					currentHistory = ensureGoalInHistory(messages.KeepLastExchange(currentHistory), taskGoal)
+				}
+				currentInput = midRunCompactionHint
+				if taskGoal != "" {
+					currentInput = midRunCompactionHint + "\n\nPINNED USER GOAL:\n" + taskGoal
+				}
+				accumulatedResp = nil
+				accumulatedInjected = nil
+				continue
+			}
 			log.Printf("[ai] run failed: %v", rerr)
 			return errResult()
 		}
@@ -928,7 +918,8 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			}
 			prevSummary := summary
 			compactMsgs := compactMessagesForSummary(currentHistory, originalInput, taskGoal, prevSummary, accumulatedInjected, accumulatedResp)
-			log.Printf("[ai] mid-run compact #%d chat=%d msgs=%d goal_len=%d prev_summary=%d", attempt+1, chatKey, len(compactMsgs), len([]rune(taskGoal)), len([]rune(prevSummary)))
+			beforeTokens := tokens.CountConversation(compactMsgs)
+			log.Printf("[ai] mid-run compact #%d chat=%d msgs=%d tokens=%d goal_len=%d prev_summary=%d", attempt+1, chatKey, len(compactMsgs), beforeTokens, len([]rune(taskGoal)), len([]rune(prevSummary)))
 			compacted, cerr := opts.Compact(ctx, compactMsgs)
 			if opts.OnCompacting != nil {
 				opts.OnCompacting(false)
@@ -938,6 +929,17 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 				return makeResult("Token limit reached during execution and compaction failed.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
 			}
 			currentHistory = ensureGoalInHistory(compacted, taskGoal)
+			afterTokens := tokens.CountConversation(currentHistory)
+			if beforeTokens > 0 && afterTokens*100 >= beforeTokens*80 {
+				noProgressCompactions++
+				log.Printf("[ai] mid-run compact #%d no progress: before=%d after=%d", attempt+1, beforeTokens, afterTokens)
+			} else {
+				noProgressCompactions = 0
+			}
+			if noProgressCompactions >= 2 {
+				log.Printf("[ai] mid-run compaction stopped: insufficient progress")
+				return makeResult("Token limit reached during execution and compaction could not reduce context enough. Please start a new /clear chat or shorten the request.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
+			}
 			currentInput = midRunCompactionHint
 			if taskGoal != "" {
 				currentInput = midRunCompactionHint + "\n\nPINNED USER GOAL:\n" + taskGoal

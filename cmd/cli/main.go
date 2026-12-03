@@ -83,14 +83,23 @@ func main() {
 
 func process(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *memory.Manager, cfg *config.Config, chatID int64, prompt string) string {
 	stored := hist.Get(chatID)
-	if history.TokenCountFull(renderedSystemPrompt(cfg), stored) >= cfg.HistoryTokenLimit && len(stored) > 0 {
+	if history.TokenCountFull(renderedSystemPrompt(cfg), stored) >= cfg.EffectiveHistoryTokenBudget() && len(stored) > 0 {
 		cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		rel, cerr := mem.Compact(cctx, stored)
+		transcript := memory.BuildTranscript(memory.TranscriptInput{Goal: prompt, PrevSummary: memory.LatestSummary(cfg.Workspace), History: stored})
+		rel, cerr := mem.Compact(cctx, transcript)
 		cancel()
 		if cerr != nil {
 			log.Printf("compact: %v", cerr)
 		} else if rel != "" {
-			stored = messages.KeepLastExchange(stored)
+			tail := cfg.EffectiveHistoryTokenBudget() / 5
+			if tail < 4000 {
+				tail = 4000
+			}
+			if tail > 12000 {
+				tail = 12000
+			}
+			stored = history.KeepRecentTail(stored, tail)
+			stored = memory.EnsureGoalInHistory(stored, prompt)
 			_ = hist.Set(chatID, stored)
 			fmt.Printf("(saved: %s)\n", rel)
 		}
@@ -108,7 +117,15 @@ func process(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *mem
 		if _, err := mem.Compact(ctx, msgs); err != nil {
 			return nil, err
 		}
-		kept := messages.KeepLastExchange(msgs)
+		tail := cfg.EffectiveHistoryTokenBudget() / 5
+		if tail < 4000 {
+			tail = 4000
+		}
+		if tail > 12000 {
+			tail = 12000
+		}
+		kept := history.KeepRecentTail(msgs, tail)
+		kept = memory.EnsureGoalInHistory(kept, prompt)
 		_ = hist.Set(chatID, kept)
 		return kept, nil
 	}

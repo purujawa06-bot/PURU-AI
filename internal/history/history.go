@@ -96,3 +96,73 @@ func TokenCount(msgs []*messages.Message) int {
 func TokenCountFull(system string, msgs []*messages.Message) int {
 	return tokens.CountRequest(system, msgs, "")
 }
+
+// DefaultTailTokenBudget is the default recent-tail budget kept after
+// compaction when no context-window-derived budget is available.
+const DefaultTailTokenBudget = 6000
+
+// KeepRecentTail keeps the newest messages that fit within budget tokens,
+// cutting only at user-message boundaries so assistant tool-call/tool-result
+// sequences are never split. At least one full user turn is kept when history
+// is non-empty. Returns messages in chronological order. When budget <= 0,
+// DefaultTailTokenBudget is used.
+func KeepRecentTail(msgs []*messages.Message, budget int) []*messages.Message {
+	if budget <= 0 {
+		budget = DefaultTailTokenBudget
+	}
+	// Find user-message boundaries (turn starts).
+	var starts []int
+	for i, m := range msgs {
+		if m != nil && messages.IsUser(m) {
+			starts = append(starts, i)
+		}
+	}
+	if len(starts) == 0 {
+		return nil
+	}
+
+	// Walk turns from newest to oldest, accumulating tokens.
+	keptStart := starts[len(starts)-1]
+	total := 0
+	for t := len(starts) - 1; t >= 0; t-- {
+		s := starts[t]
+		e := len(msgs)
+		if t+1 < len(starts) {
+			e = starts[t+1]
+		}
+		turnTokens := 0
+		for _, m := range msgs[s:e] {
+			if m != nil {
+				turnTokens += tokens.CountMessage(m)
+			}
+		}
+		if s == starts[len(starts)-1] {
+			// Always keep the newest turn.
+			total = turnTokens
+			keptStart = s
+			continue
+		}
+		if total+turnTokens > budget {
+			break
+		}
+		total += turnTokens
+		keptStart = s
+	}
+
+	out := make([]*messages.Message, 0, len(msgs)-keptStart)
+	for _, m := range msgs[keptStart:] {
+		if m != nil {
+			out = append(out, m)
+		}
+	}
+	out = messages.EnsureStartsWithUser(out)
+	if len(out) == 0 {
+		// Fallback: keep last user message.
+		for i := len(msgs) - 1; i >= 0; i-- {
+			if msgs[i] != nil && messages.IsUser(msgs[i]) {
+				return []*messages.Message{msgs[i]}
+			}
+		}
+	}
+	return out
+}

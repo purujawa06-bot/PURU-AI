@@ -38,3 +38,25 @@ func TestTokenCountGrows(t *testing.T) {
 		t.Fatalf("token count must grow with history")
 	}
 }
+
+func TestKeepRecentTailCutsAtUserBoundary(t *testing.T) {
+	msgs := []*messages.Message{
+		mkMsg("user", "u1"), mkMsg("assistant", "a1"),
+		mkMsg("user", "u2"), mkMsg("assistant", "a2"),
+		mkMsg("user", "u3"), mkMsg("assistant", "a3"),
+	}
+	got := KeepRecentTail(msgs, 1) // tiny budget, should keep at least newest turn
+	if len(got) < 2 {
+		t.Fatalf("expected at least one turn, got %d", len(got))
+	}
+	if got[len(got)-1].Text() != "a3" {
+		t.Fatalf("last message should be a3, got %q", got[len(got)-1].Text())
+	}
+	if !messages.IsUser(got[0]) {
+		t.Fatalf("tail should start with user, got %q", got[0].Role)
+	}
+	all := KeepRecentTail(msgs, 100000)
+	if len(all) != len(msgs) {
+		t.Fatalf("large budget should keep all, got %d", len(all))
+	}
+}

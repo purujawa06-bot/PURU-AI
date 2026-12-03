@@ -78,12 +78,12 @@ func (errSummarizer) Call(ctx context.Context, prompt string, options ...llms.Ca
 	return "", errors.New("boom")
 }
 
-func TestMaybeCompactSummarizesKeepsLastInjects(t *testing.T) {
+func TestMaybeCompactSummarizesKeepsRecentTailInjects(t *testing.T) {
 	ws := t.TempDir()
 	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 1} // paksa trigger
 	hist := history.New(t.TempDir())
 	mem := memory.New(ws)
-	mem.Model = &stubSummarizer{summary: "# goal\n- bahas topik A\n\n# complete\n- (none)\n\n# next-move\n- lanjut topik A\n\n# relevant-file\n- (none)"}
+	mem.Model = &stubSummarizer{summary: "## Objective\n- bahas topik A\n\n## Requirements\n- (none)\n\n## Decisions\n- (none)\n\n## Work State\n### Completed\n- (none)\n### Active\n- (none)\n### Blocked\n- (none)\n\n## Next Move\n1. lanjut topik A\n\n## Relevant Files\n- (none)\n\n## Important Context\n- (none)"}
 	a := New(cfg, nil, hist, &ai.Agent{Client: mem.Model, Config: cfg}, mem)
 
 	assistant := &messages.Message{Role: "assistant"}
@@ -94,22 +94,18 @@ func TestMaybeCompactSummarizesKeepsLastInjects(t *testing.T) {
 		userTextMsg("halo, bahas topik A yang panjang"),
 	}
 	got := a.maybeCompact(context.Background(), 42, stored)
-	// Compact keeps last exchange (ends with user -> only last user kept
-	// so history still starts with user); summary flows to system prompt.
-	if len(got) != 1 || got[0].Text() != "halo, bahas topik A yang panjang" {
-		t.Fatalf("harus sisakan user terakhir, got %+v", got)
+	if len(got) == 0 || got[len(got)-1].Text() != "halo, bahas topik A yang panjang" {
+		t.Fatalf("harus sisakan tail terakhir, got %+v", got)
 	}
-	if saved := hist.Get(42); len(saved) != 1 || saved[0].Text() != "halo, bahas topik A yang panjang" {
-		t.Fatalf("history harus sisakan user terakhir, got %+v", saved)
+	if saved := hist.Get(42); len(saved) == 0 || saved[len(saved)-1].Text() != "halo, bahas topik A yang panjang" {
+		t.Fatalf("history harus sisakan tail terakhir, got %+v", saved)
 	}
 	sys := a.renderedSystem()
-	for _, sec := range []string{"# goal", "# complete", "# next-move", "# relevant-file"} {
+	for _, sec := range []string{"## Objective", "## Next Move", "## Relevant Files"} {
 		if !strings.Contains(sys, sec) {
 			t.Fatalf("ringkasan terbaru harus di-inject ke system prompt dengan section %q, got %q", sec, sys)
 		}
 	}
-	// Self-heal may recreate MEMORY.md from defaults via renderedSystem,
-	// but compact must never write the summary into it.
 	if data, err := os.ReadFile(filepath.Join(ws, "memory", "MEMORY.md")); err == nil {
 		if strings.Contains(string(data), "topik A") {
 			t.Errorf("MEMORY.md tidak boleh disentuh compact")

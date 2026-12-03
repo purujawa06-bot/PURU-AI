@@ -128,14 +128,15 @@ var knownModelKeys = map[string]bool{
 }
 
 var knownModelEntryKeys = map[string]bool{
-	"name":         true,
-	"alias":        true, // legacy
-	"provider":     true,
-	"model":        true,
-	"base_url":     true,
-	"api_key":      true,
-	"apikey":       true, // legacy
-	"tools_method": true,
+	"name":           true,
+	"alias":          true, // legacy
+	"provider":       true,
+	"model":          true,
+	"base_url":       true,
+	"api_key":        true,
+	"apikey":         true, // legacy
+	"tools_method":   true,
+	"context_window": true,
 }
 
 var knownWebSearchKeys = map[string]bool{
@@ -167,6 +168,52 @@ func inspectRoot(root map[string]json.RawMessage, r *Report) {
 	}
 	if raw, ok := root["web_search"]; ok {
 		inspectWebSearch(raw, r)
+	}
+	inspectHistoryBudget(root, r)
+}
+
+func inspectHistoryBudget(root map[string]json.RawMessage, r *Report) {
+	limit := 0
+	if raw, ok := root["history_token_limit"]; ok {
+		_ = json.Unmarshal(raw, &limit)
+	}
+	if limit > 0 && limit < 8000 {
+		r.Legacy = append(r.Legacy, "history_token_limit (<8000: compaction will be very frequent)")
+	}
+	// Check against model context_window.
+	modelRaw, ok := root["model"]
+	if !ok {
+		return
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(modelRaw, &m); err != nil {
+		return
+	}
+	modelsRaw, ok := m["models"]
+	if !ok {
+		return
+	}
+	var arr []json.RawMessage
+	if err := json.Unmarshal(modelsRaw, &arr); err != nil {
+		return
+	}
+	for i, entryRaw := range arr {
+		var me map[string]json.RawMessage
+		if err := json.Unmarshal(entryRaw, &me); err != nil {
+			continue
+		}
+		cwRaw, ok := me["context_window"]
+		if !ok {
+			continue
+		}
+		var cw int
+		if err := json.Unmarshal(cwRaw, &cw); err != nil || cw <= 0 {
+			continue
+		}
+		windowBudget := (cw * 75) / 100
+		if limit > 0 && limit > windowBudget {
+			r.Legacy = append(r.Legacy, fmt.Sprintf("model.models[%d].context_window (%d): history_token_limit %d exceeds 75%% of window", i, cw, limit))
+		}
 	}
 }
 
@@ -214,6 +261,12 @@ func inspectModels(raw json.RawMessage, r *Report) {
 		}
 		if _, ok := m["apikey"]; ok {
 			r.Legacy = append(r.Legacy, fmt.Sprintf("model.models[%d].apikey", i))
+		}
+		if cwRaw, ok := m["context_window"]; ok {
+			var cw int
+			if err := json.Unmarshal(cwRaw, &cw); err == nil && cw < 0 {
+				r.Legacy = append(r.Legacy, fmt.Sprintf("model.models[%d].context_window (negative)", i))
+			}
 		}
 	}
 }
@@ -474,6 +527,9 @@ func canonicalModelConfig(mc ModelConfig) ModelConfig {
 		if strings.TrimSpace(string(e.ToolsMethod)) != "" && method != topMethod {
 			ne.ToolsMethod = method
 		}
+		if e.ContextWindow > 0 {
+			ne.ContextWindow = e.ContextWindow
+		}
 		outEntries = append(outEntries, ne)
 	}
 
@@ -604,6 +660,9 @@ func CanonicalModelEntry(e ModelEntry, topProvider ModelProvider, topBaseURL, to
 	method := NormalizeToolsMethod(string(e.ToolsMethod))
 	if strings.TrimSpace(string(e.ToolsMethod)) != "" && method != topMethod {
 		out["tools_method"] = string(method)
+	}
+	if e.ContextWindow > 0 {
+		out["context_window"] = e.ContextWindow
 	}
 	return out
 }

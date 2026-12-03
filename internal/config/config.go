@@ -87,12 +87,13 @@ func NormalizeToolsMethod(s string) ToolsMethod {
 // ModelEntry describes one selectable model. It may be configured as a string
 // shorthand ("gpt-4o-mini") or an object with per-entry overrides.
 type ModelEntry struct {
-	Name        string        `json:"name,omitempty"`
-	Provider    ModelProvider `json:"provider,omitempty"`
-	Model       string        `json:"model,omitempty"`
-	BaseURL     string        `json:"base_url,omitempty"`
-	APIKey      string        `json:"api_key,omitempty"`
-	ToolsMethod ToolsMethod   `json:"tools_method,omitempty"`
+	Name          string        `json:"name,omitempty"`
+	Provider      ModelProvider `json:"provider,omitempty"`
+	Model         string        `json:"model,omitempty"`
+	BaseURL       string        `json:"base_url,omitempty"`
+	APIKey        string        `json:"api_key,omitempty"`
+	ToolsMethod   ToolsMethod   `json:"tools_method,omitempty"`
+	ContextWindow int           `json:"context_window,omitempty"`
 }
 
 // UnmarshalJSON accepts "model-name" or an object form.
@@ -108,14 +109,15 @@ func (e *ModelEntry) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	type rawEntry struct {
-		Name        string `json:"name"`
-		Alias       string `json:"alias"`
-		Provider    string `json:"provider"`
-		Model       string `json:"model"`
-		BaseURL     string `json:"base_url"`
-		APIKey      string `json:"api_key"`
-		APIKeyAlt   string `json:"apikey"`
-		ToolsMethod string `json:"tools_method"`
+		Name          string `json:"name"`
+		Alias         string `json:"alias"`
+		Provider      string `json:"provider"`
+		Model         string `json:"model"`
+		BaseURL       string `json:"base_url"`
+		APIKey        string `json:"api_key"`
+		APIKeyAlt     string `json:"apikey"`
+		ToolsMethod   string `json:"tools_method"`
+		ContextWindow int    `json:"context_window"`
 	}
 	var r rawEntry
 	if err := json.Unmarshal(b, &r); err != nil {
@@ -148,20 +150,24 @@ func (e *ModelEntry) UnmarshalJSON(b []byte) error {
 	} else {
 		e.ToolsMethod = ""
 	}
+	if r.ContextWindow > 0 {
+		e.ContextWindow = r.ContextWindow
+	}
 	return nil
 }
 
 // MarshalJSON writes a stable object form for configured entries.
 func (e ModelEntry) MarshalJSON() ([]byte, error) {
 	type out struct {
-		Name        string `json:"name"`
-		Provider    string `json:"provider,omitempty"`
-		Model       string `json:"model,omitempty"`
-		BaseURL     string `json:"base_url,omitempty"`
-		APIKey      string `json:"api_key,omitempty"`
-		ToolsMethod string `json:"tools_method,omitempty"`
+		Name          string `json:"name"`
+		Provider      string `json:"provider,omitempty"`
+		Model         string `json:"model,omitempty"`
+		BaseURL       string `json:"base_url,omitempty"`
+		APIKey        string `json:"api_key,omitempty"`
+		ToolsMethod   string `json:"tools_method,omitempty"`
+		ContextWindow int    `json:"context_window,omitempty"`
 	}
-	o := out{Name: e.Name, Model: e.Model, BaseURL: e.BaseURL, APIKey: e.APIKey}
+	o := out{Name: e.Name, Model: e.Model, BaseURL: e.BaseURL, APIKey: e.APIKey, ContextWindow: e.ContextWindow}
 	if e.Provider != "" {
 		o.Provider = string(e.Provider)
 	}
@@ -186,12 +192,13 @@ type ModelConfig struct {
 
 // ResolvedModel is a validated, runnable model entry with inherited defaults.
 type ResolvedModel struct {
-	Name        string
-	Provider    ModelProvider
-	Model       string
-	BaseURL     string
-	APIKey      string
-	ToolsMethod ToolsMethod
+	Name          string
+	Provider      ModelProvider
+	Model         string
+	BaseURL       string
+	APIKey        string
+	ToolsMethod   ToolsMethod
+	ContextWindow int
 }
 
 // DefaultProvider returns the configured top-level provider (default openai).
@@ -286,12 +293,13 @@ func (c ModelConfig) ResolvedModels() ([]ResolvedModel, error) {
 		}
 
 		out = append(out, ResolvedModel{
-			Name:        name,
-			Provider:    provider,
-			Model:       model,
-			BaseURL:     baseURL,
-			APIKey:      apiKey,
-			ToolsMethod: method,
+			Name:          name,
+			Provider:      provider,
+			Model:         model,
+			BaseURL:       baseURL,
+			APIKey:        apiKey,
+			ToolsMethod:   method,
+			ContextWindow: e.ContextWindow,
 		})
 	}
 	return out, nil
@@ -598,6 +606,48 @@ func (c *Config) IsUserAllowed(id int64) bool {
 
 // ShowToolsPreview reports whether live tool-call preview is enabled
 // (default true when unset).
+// EffectiveHistoryTokenBudget returns the token budget used for compaction
+// triggers. It honors history_token_limit and, when the selected model declares
+// context_window, caps to 75% of that window.
+func (c *Config) EffectiveHistoryTokenBudget() int {
+	return c.EffectiveHistoryTokenBudgetFor("")
+}
+
+// EffectiveHistoryTokenBudgetFor returns the compaction budget for a model name.
+// Empty model uses the configured default.
+func (c *Config) EffectiveHistoryTokenBudgetFor(model string) int {
+	limit := c.HistoryTokenLimit
+	if limit <= 0 {
+		limit = DefaultHistoryTokLimit
+	}
+	models, err := c.Model.ResolvedModels()
+	if err != nil || len(models) == 0 {
+		return limit
+	}
+	name := strings.TrimSpace(model)
+	if name == "" {
+		name, _ = c.Model.DefaultModelName()
+	}
+	var cw int
+	for _, m := range models {
+		if name == "" || strings.EqualFold(m.Name, name) || strings.EqualFold(m.Model, name) {
+			cw = m.ContextWindow
+			break
+		}
+	}
+	if cw <= 0 {
+		return limit
+	}
+	windowBudget := (cw * 75) / 100
+	if windowBudget <= 0 {
+		return limit
+	}
+	if limit <= 0 || windowBudget < limit {
+		return windowBudget
+	}
+	return limit
+}
+
 func (c *Config) ShowToolsPreview() bool {
 	if c == nil || c.ToolsPreview == nil {
 		return DefaultToolsPreview

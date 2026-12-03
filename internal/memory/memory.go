@@ -34,23 +34,35 @@ import (
 // MaxSummaries keeps only this many newest files in memory/context/.
 const MaxSummaries = 20
 
-// summarizePrompt asks the model for a compact markdown summary of a
-// conversation transcript. English: summaries are injected into the
-// English system prompt.
-const summarizePrompt = `Summarize the conversation below into concise markdown. ` +
-	`Use ONLY these sections, in this exact order:\n` +
-	`# goal\n` +
-	`# complete\n` +
-	`# next-move\n` +
-	`# relevant-file\n\n` +
-	`Rules:\n` +
-	`- If a message contains "PINNED USER GOAL (verbatim, do not narrow):", copy that goal into # goal VERBATIM (do not narrow it to the latest sub-step).\n` +
-	`- If a message contains "PREVIOUS SUMMARY (merge, keep completed facts):", merge it: keep completed facts in # complete and preserve still-relevant next steps/files unless superseded.\n` +
-	`- # goal: the original user goal/context.\n` +
-	`- # complete: what is already done (cumulative).\n` +
-	`- # next-move: immediate next step(s) to finish the original goal.\n` +
-	`- # relevant-file: relevant files/paths; if none, write "- (none)".\n` +
-	`- Do not add any other sections or preamble.\n\n`
+// summarizePrompt asks the model for a compact structured checkpoint. The
+// summary is injected into the system prompt on the next request.
+const summarizePrompt = `You MUST summarize the conversation transcript into a structured checkpoint for another agent to resume the work.
+
+Use ONLY these Markdown sections in this exact order:
+## Objective
+## Requirements
+## Decisions
+## Work State
+### Completed
+### Active
+### Blocked
+## Next Move
+## Relevant Files
+## Important Context
+
+Rules:
+- If a message contains "PINNED USER GOAL (verbatim, do not narrow):", copy that goal into ## Objective VERBATIM (do not narrow it to the latest sub-step).
+- If a message contains "PREVIOUS SUMMARY (merge, keep completed facts):", merge it. Newer history wins. Keep completed facts in Work State/Completed, keep still-relevant requirements/decisions, and drop resolved blockers or answered questions.
+- If the previous summary uses older headings (# goal, # complete, # next-move, # relevant-file), rewrite it into this new format while preserving facts.
+- Keep bullets short and factual. Preserve exact file paths, symbols, commands, error strings, URLs, and identifiers.
+- Carry forward only user requests/questions that remain unanswered or need action; preserve exact wording when carried forward.
+- In ## Relevant Files, list at most 15 paths, most important first, as "- ` + "`path`" + `: reason". If none, write "- (none)".
+- In ## Next Move, give an ordered list. If none, write "1. (none)".
+- In sections with no content, write "- (none)" (or "1. (none)" for Next Move).
+- Do not continue the task, do not call tools, and do not mention the compaction process.
+- Return only the structured summary.
+
+`
 
 type Manager struct {
 	Workspace string
@@ -99,18 +111,40 @@ func (m *Manager) Compact(ctx context.Context, msgs []*messages.Message) (string
 	return rel, nil
 }
 
-// summarize calls the model once (non-streaming) over the transcript.
-func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message) (string, error) {
-	resp, err := m.Model.GenerateContent(ctx,
-		[]llms.MessageContent{{
-			Role:  llms.ChatMessageTypeHuman,
-			Parts: []llms.ContentPart{llms.TextContent{Text: summarizePrompt + historyText(msgs)}},
-		}})
-	if err != nil {
-		return "", err
+const summaryNudge = "Your previous response did not use the required summary format. Return ONLY the structured summary with these exact headings: ## Objective, ## Requirements, ## Decisions, ## Work State (### Completed, ### Active, ### Blocked), ## Next Move, ## Relevant Files, ## Important Context. Do not include preamble or commentary."
+
+func summaryHasRequiredHeadings(s string) bool {
+	s = strings.ToLower(s)
+	// New format
+	newReq := []string{"## objective", "## requirements", "## decisions", "## work state", "## next move", "## relevant files", "## important context"}
+	newOK := true
+	for _, h := range newReq {
+		if !strings.Contains(s, h) {
+			newOK = false
+			break
+		}
 	}
+	if newOK {
+		for _, h := range []string{"### completed", "### active", "### blocked"} {
+			if !strings.Contains(s, h) {
+				return false
+			}
+		}
+		return true
+	}
+	// Legacy format (accepted for backward compatibility)
+	oldReq := []string{"# goal", "# complete", "# next-move", "# relevant-file"}
+	for _, h := range oldReq {
+		if !strings.Contains(s, h) {
+			return false
+		}
+	}
+	return true
+}
+
+func summaryText(resp *llms.ContentResponse) string {
 	if resp == nil || len(resp.Choices) == 0 {
-		return "", errEmptySummary
+		return ""
 	}
 	out := strings.TrimSpace(resp.Choices[0].Content)
 	if out == "" {
@@ -126,10 +160,48 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message) (stri
 			out = strings.TrimSpace(v)
 		}
 	}
+	return strings.TrimSpace(out)
+}
+
+// summarize calls the model (non-streaming) over the transcript. If the model
+// ignores the required format, it gets one nudge before failing closed.
+func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message) (string, error) {
+	transcript := summarizePrompt + historyText(msgs)
+	req := []llms.MessageContent{{
+		Role:  llms.ChatMessageTypeHuman,
+		Parts: []llms.ContentPart{llms.TextContent{Text: transcript}},
+	}}
+	resp, err := m.Model.GenerateContent(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	out := summaryText(resp)
 	if out == "" {
 		return "", errEmptySummary
 	}
-	return out + "\n", nil
+	if summaryHasRequiredHeadings(out) {
+		return out + "\n", nil
+	}
+
+	// One nudge, then fail closed (caller keeps history as-is).
+	nudgeReq := []llms.MessageContent{
+		{Role: llms.ChatMessageTypeHuman, Parts: []llms.ContentPart{llms.TextContent{Text: transcript}}},
+		{Role: llms.ChatMessageTypeAI, Parts: []llms.ContentPart{llms.TextContent{Text: out}}},
+		{Role: llms.ChatMessageTypeHuman, Parts: []llms.ContentPart{llms.TextContent{Text: summaryNudge}}},
+	}
+	resp2, err := m.Model.GenerateContent(ctx, nudgeReq)
+	if err != nil {
+		return "", err
+	}
+	out2 := summaryText(resp2)
+	if out2 == "" {
+		return "", errEmptySummary
+	}
+	if !summaryHasRequiredHeadings(out2) {
+		log.Printf("[memory] summary format invalid after nudge")
+		return "", errInvalidSummary
+	}
+	return out2 + "\n", nil
 }
 
 // historyText flattens messages to "role: text" lines, including tool-call

@@ -96,7 +96,7 @@ func TestCompactFailsClosedWithoutModel(t *testing.T) {
 func TestCompactEmptyHistory(t *testing.T) {
 	ws := t.TempDir()
 	m := New(ws)
-	m.Model = &stubModel{summary: "x"}
+	m.Model = &stubModel{summary: "# goal\n- x\n# complete\n- (none)\n# next-move\n- (none)\n# relevant-file\n- (none)"}
 	if rel, err := m.Compact(context.Background(), nil); err != nil || rel != "" {
 		t.Fatalf("rel=%q err=%v", rel, err)
 	}
@@ -105,7 +105,7 @@ func TestCompactEmptyHistory(t *testing.T) {
 func TestCompactPrunesTo20(t *testing.T) {
 	ws := t.TempDir()
 	m := New(ws)
-	m.Model = &stubModel{summary: "baru"}
+	m.Model = &stubModel{summary: "# goal\n- baru\n# complete\n- (none)\n# next-move\n- (none)\n# relevant-file\n- (none)"}
 	dir := m.ContextDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestCompactPrunesTo20(t *testing.T) {
 func TestContextFilenameIsDateTimeOnly(t *testing.T) {
 	ws := t.TempDir()
 	m := New(ws)
-	m.Model = &stubModel{summary: "x"}
+	m.Model = &stubModel{summary: "# goal\n- x\n# complete\n- (none)\n# next-move\n- (none)\n# relevant-file\n- (none)"}
 	rel, err := m.Compact(context.Background(), []*messages.Message{textMsg("user", "halo")})
 	if err != nil {
 		t.Fatal(err)
@@ -174,5 +174,34 @@ func TestCompactFallsBackToReasoningContent(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "# goal") {
 		t.Fatalf("expected summary content, got %q", string(b))
+	}
+}
+
+func TestBuildTranscriptPinsGoalAndPrevSummary(t *testing.T) {
+	msgs := BuildTranscript(TranscriptInput{
+		Goal:        "buat laporan",
+		PrevSummary: "## Objective\n- lama\n\n## Requirements\n- (none)\n\n## Decisions\n- (none)\n\n## Work State\n### Completed\n- (none)\n### Active\n- (none)\n### Blocked\n- (none)\n\n## Next Move\n1. (none)\n\n## Relevant Files\n- (none)\n\n## Important Context\n- (none)",
+		History:     nil,
+		UserMessage: "lanjut",
+		Injected:    []string{"catatan"},
+		Response:    nil,
+	})
+	if len(msgs) < 4 {
+		t.Fatalf("unexpected len=%d", len(msgs))
+	}
+	if !strings.Contains(msgs[0].Text(), "PINNED USER GOAL") || !strings.Contains(msgs[0].Text(), "buat laporan") {
+		t.Fatalf("goal missing: %q", msgs[0].Text())
+	}
+	if !strings.Contains(msgs[1].Text(), "PREVIOUS SUMMARY") {
+		t.Fatalf("prev summary missing: %q", msgs[1].Text())
+	}
+}
+
+func TestSummaryHasRequiredHeadingsAcceptsLegacy(t *testing.T) {
+	if !summaryHasRequiredHeadings("# goal\nx\n# complete\nx\n# next-move\nx\n# relevant-file\nx") {
+		t.Fatalf("legacy format should be accepted")
+	}
+	if summaryHasRequiredHeadings("random text") {
+		t.Fatalf("random text should not be accepted")
 	}
 }

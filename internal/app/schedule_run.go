@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/ai"
+	"github.com/purujawa06-bot/PURU-AI/internal/history"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/purujawa06-bot/PURU-AI/internal/schedule"
 )
@@ -58,7 +59,7 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 		if _, err := a.mem.Compact(ctx, msgs); err != nil {
 			return nil, err
 		}
-		kept := messages.KeepLastExchange(msgs)
+		kept := history.KeepRecentTail(msgs, a.tailBudget())
 		kept = ensureGoalKept(kept, goal)
 		_ = a.hist.Set(job.ChatID, kept)
 		return kept, nil
