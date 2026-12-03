@@ -20,7 +20,6 @@ go: downloading go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0
 go: downloading golang.org/x/net v0.56.0
 go: downloading github.com/dlclark/regexp2 v1.10.0
 go: downloading github.com/google/uuid v1.6.0
-go: downloading golang.org/x/sys v0.46.0
 go: downloading github.com/Masterminds/goutils v1.1.1
 go: downloading github.com/Masterminds/semver/v3 v3.5.0
 go: downloading github.com/huandu/xstrings v1.3.3
@@ -29,6 +28,7 @@ go: downloading github.com/mitchellh/copystructure v1.0.0
 go: downloading github.com/shopspring/decimal v1.2.0
 go: downloading github.com/spf13/cast v1.3.1
 go: downloading golang.org/x/crypto v0.53.0
+go: downloading golang.org/x/sys v0.46.0
 go: downloading github.com/goph/emperror v0.17.2
 go: downloading github.com/grbit/go-json v0.11.0
 go: downloading github.com/dlclark/regexp2/v2 v2.5.2
