@@ -143,7 +143,12 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 		action := argStr(args, "action")
 		switch action {
 		case "list":
-			return NewToolResult(listSessions()), nil
+			v := listSessions()
+			if s, ok := v.(string); ok {
+				return NewToolResult(s), nil
+			}
+			b, _ := json.Marshal(v)
+			return NewToolResult(string(b)), nil
 		case "poll":
 			sid := argStr(args, "sessionId")
 			if sid == "" {
@@ -433,22 +438,22 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 				ID:      argStr(args, "job_id"),
 				Name:    argStr(args, "name"),
 				Prompt:  argStr(args, "message"),
-				Command: argStr(args, "command"),
 				ChatID:  chatID,
 				Enabled: true,
 			}
+			cmd := argStr(args, "command")
 			if at := argInt(args, "at_seconds"); at > 0 {
-				j.Type = schedule.Once
-				j.RunOnceAt = now.Add(time.Duration(at) * time.Second).Format(time.RFC3339)
+				j.Type = schedule.TypeOnce
+				j.At = now.Add(time.Duration(at) * time.Second)
 			} else if ev := argInt(args, "every_seconds"); ev > 0 {
-				j.Type = schedule.Every
+				j.Type = schedule.TypeEvery
 				j.EverySeconds = ev
 			} else if ce := argStr(args, "cron_expr"); ce != "" {
-				j.Type = schedule.Cron
+				j.Type = schedule.TypeCron
 				j.CronExpr = ce
 			}
-			if j.Prompt == "" && j.Command != "" {
-				j.Prompt = "Run: " + j.Command
+			if j.Prompt == "" && cmd != "" {
+				j.Prompt = "Run: " + cmd
 			}
 			var err error
 			if action == "add" {
