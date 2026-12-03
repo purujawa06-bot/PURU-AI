@@ -8,7 +8,7 @@
 {
   "content": "hi\nthere\n",
   "overwrite": true,
-  "path": "/tmp/puru-tools-dump-836785198/written.txt"
+  "path": "/tmp/puru-tools-dump-1473587241/written.txt"
 }
 ```
 
@@ -16,7 +16,7 @@
 
 ```
 {
-  "for_llm": "File written: /tmp/puru-tools-dump-836785198/written.txt",
+  "for_llm": "File written: /tmp/puru-tools-dump-1473587241/written.txt",
   "silent": true,
   "is_error": false,
   "async": false

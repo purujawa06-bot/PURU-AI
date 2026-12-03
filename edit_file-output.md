@@ -8,7 +8,7 @@
 {
   "new_string": "Puru",
   "old_string": "world",
-  "path": "/tmp/puru-tools-dump-836785198/editme.txt"
+  "path": "/tmp/puru-tools-dump-1473587241/editme.txt"
 }
 ```
 
