@@ -39,7 +39,7 @@ func TestGetRendersMemory(t *testing.T) {
 	}
 	// puruClaw identity (picoclaw personality, renamed): no leftover
 	// picoclaw/Pico references allowed.
-	for _, name := range []string{"PuruClaw", "You are a personal assistant running inside PuruClaw."} {
+	for _, name := range []string{"PuruClaw", "You are PuruClaw🦞, a helpful AI assistant."} {
 		if !strings.Contains(out, name) {
 			t.Fatalf("identity %q missing in prompt", name)
 		}
@@ -51,11 +51,9 @@ func TestGetRendersMemory(t *testing.T) {
 	}
 	for _, section := range []string{
 		"Always use tools",
-		"## Execution Bias",
+		"## Important Rules",
 		"## Tool Call Style",
-		"## Care",
-		"## Context Summaries",
-		"## Memory Updates",
+		"## Memory",
 		"# Skills",
 		"The following skills extend your capabilities.",
 		"To use a skill, read its SKILL.md file using the read_file tool.",
@@ -228,7 +226,7 @@ func TestBuildOrdersLayersLikePicoclaw(t *testing.T) {
 		t.Fatalf("build error: %v", err)
 	}
 	order := []string{
-		"You are a personal assistant running inside PuruClaw.",
+		"You are PuruClaw🦞, a helpful AI assistant.",
 		"## " + workspace.FileAgents,
 		"# Skills",
 		"\n# Memory\n",
@@ -284,7 +282,7 @@ func TestBuildSuppressFlags(t *testing.T) {
 	if !strings.Contains(out, "follow the subturn profile") {
 		t.Fatalf("overlay must survive suppressed system prompt")
 	}
-	if strings.Contains(out, "You are a personal assistant running inside PuruClaw.") {
+	if strings.Contains(out, "You are PuruClaw🦞, a helpful AI assistant.") {
 		t.Fatalf("kernel identity must be suppressed")
 	}
 	out, err = Build(Request{SuppressDefaultSystemPrompt: true, ToolUseFallback: true})
