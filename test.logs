@@ -2,58 +2,21 @@
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/cli	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.067s
-2026/12/03 23:47:45 [ai] mid-run compact #1 chat=7 msgs=3 tokens=10025 goal_len=4 prev_summary=0
-2026/12/03 23:47:45 [ai] mid-run compact #2 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
-2026/12/03 23:47:45 [ai] mid-run compact #3 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
-2026/12/03 23:47:45 [ai] mid-run compact #4 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
-2026/12/03 23:47:45 [ai] mid-run compact #5 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
-2026/12/03 23:47:45 [ai] mid-run compact #6 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
-2026/12/03 23:47:45 [ai] mid-run compaction unavailable or exhausted (attempt=6)
-2026/12/03 23:47:45 [ai] mid-run compact #1 chat=42 msgs=3 tokens=10053 goal_len=43 prev_summary=0
-2026/12/03 23:47:46 [ai] mid-run compact #2 chat=42 msgs=5 tokens=3139 goal_len=43 prev_summary=114
-2026/12/03 23:47:46 [ai] mid-run compact #2 no progress: before=3139 after=3035
-2026/12/03 23:47:47 [ai] mid-run compact #3 chat=42 msgs=5 tokens=3139 goal_len=43 prev_summary=114
-2026/12/03 23:47:47 [ai] mid-run compact #4 chat=42 msgs=5 tokens=154 goal_len=43 prev_summary=114
-2026/12/03 23:47:47 [ai] mid-run compact #5 chat=42 msgs=5 tokens=154 goal_len=43 prev_summary=114
-2026/12/03 23:47:47 [ai] mid-run compact #6 chat=42 msgs=5 tokens=154 goal_len=43 prev_summary=114
-2026/12/03 23:47:47 [ai] mid-run compaction unavailable or exhausted (attempt=6)
-2026/12/03 23:47:47 [exec] background completion session=sess_a chat=42 exit=0 success=true timed_out=false mem=false
-2026/12/03 23:47:47 [exec] background completion session=sess_1796341667772632052 chat=7 exit=0 success=true timed_out=false mem=false
-2026/12/03 23:47:49 [ai] API error (Call 1/5): API returned unexpected status code: 503 — retrying in 2s
-2026/12/03 23:47:51 [ai] API error (Call 2/5): API returned unexpected status code: 503 — retrying in 2s
-2026/12/03 23:47:53 [ai] API error (Call 1/5): API returned unexpected status code: 503 — retrying in 2s
-2026/12/03 23:47:55 [ai] API error (Call 2/5): API returned unexpected status code: 503 — retrying in 2s
-2026/12/03 23:47:57 [ai] API error (Call 3/5): API returned unexpected status code: 503 — retrying in 2s
-2026/12/03 23:47:59 [ai] API error (Call 4/5): API returned unexpected status code: 503 — retrying in 2s
---- FAIL: TestWebSearchRejectsEmptyQuery (0.00s)
-    web_test.go:62: web_search query kosong harus success=false: &{query is required  false true false <nil> [] [] false}
---- FAIL: TestWebFetchRejectsNonHTTP (0.00s)
-    web_test.go:84: web_fetch file:// should be success=false: &{url must be http/https (rejected file)  false true false <nil> [] [] false}
---- FAIL: TestWebSearchDisabledByDefault (0.00s)
-    web_test.go:160: web_search default harus mati (tidak ada di tool list)
---- FAIL: TestWebSearchSchemaHasNoLang (0.00s)
-    web_test.go:457: query kosong harus tetap success=false walau lang diisi: &{query is required  false true false <nil> [] [] false}
---- FAIL: TestFetchDirectPagination (0.00s)
-    web_test.go:533: penanda paginasi salah: "lor\nlorem ipsum dolor\nlorem ipsum dolor\nlorem ipsum dolor\nlorem ipsum dolor\nlorem ipsum dolor\nlorem ipsum dolor\nlorem ipsum dolor ... [truncated]%!(EXTRA int=250, int=1, string=text, int=101, int=100)"
---- FAIL: TestWebFetchSchemaUsesSectionStartLineLength (0.00s)
-    web_test.go:567: web_fetch url/section/start_line/length missing: map[maxChars:map[description:Maximum characters to extract minimum:100 type:integer] url:map[description:URL to fetch type:string]]
-FAIL
-FAIL	github.com/purujawa06-bot/PURU-AI/internal/ai	23.201s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.010s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.021s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.588s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.016s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.009s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.030s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.047s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	23.367s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.006s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.011s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.557s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.010s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.011s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.010s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.035s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.011s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.004s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.016s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/skillstate	0.005s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.043s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.032s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.019s
-FAIL
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.014s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.003s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.008s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.035s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/skillstate	0.002s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.035s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.033s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.009s
