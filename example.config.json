@@ -15,8 +15,7 @@
       },
       {
         "name": "gpt-4o",
-        "model": "gpt-4o",
-        "tools_method": "puru"
+        "model": "gpt-4o"
       },
       {
         "name": "gemini-flash",
@@ -47,8 +46,7 @@
   "goal": {
     "enabled": true,
     "max_rounds": 10,
-    "max_stalls": 3,
-    "model": ""
+    "max_stalls": 3
   },
   "web_search": {
     "aistudio": {
