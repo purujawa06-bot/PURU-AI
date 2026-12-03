@@ -117,8 +117,8 @@ var english = Messages{
 	},
 	ResponseTooLongNotice: "⚠️ The response is too long and was sent as a file.",
 	ResponseTooLongFile:   "Full response.",
-	Thinking:              "⏳ <i>Working…</i>",
-	Compacting:            "🗜️ <i>Compacting memory…</i>",
+	Thinking:              "⏳ Working…",
+	Compacting:            "🗜️ Compacting memory…",
 	MenuCommand:           "menu",
 	HelpCommand:           "help",
 	Help: strings.Join([]string{
@@ -230,8 +230,8 @@ var indonesian = Messages{
 	},
 	ResponseTooLongNotice: "⚠️ Respons terlalu panjang dan dikirim sebagai file.",
 	ResponseTooLongFile:   "Respons lengkap.",
-	Thinking:              "⏳ <i>Sedang bekerja…</i>",
-	Compacting:            "🗜️ <i>Meringkas memori…</i>",
+	Thinking:              "⏳ Sedang bekerja…",
+	Compacting:            "🗜️ Meringkas memori…",
 	MenuCommand:           "menu",
 	HelpCommand:           "help",
 	Help: strings.Join([]string{
