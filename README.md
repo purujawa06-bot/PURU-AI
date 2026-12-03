@@ -16,7 +16,7 @@
 
 - **Fast & lightweight** — Single Go binary, small footprint.
 - **Local tools** — File operations, shell execution, web fetch/search, scheduled jobs.
-- **Context management** — Long-term memory in `memory/MEMORY.md`, automatic compaction summaries in `memory/context/`.
+- **Context management** — Long-term memory in `memory/MEMORY.md`, automatic compaction summaries in `memory/context/`; summaries are injected as conversation checkpoint messages (not system prompt).
 - **LLM goal loop** — Detects user goals with an LLM classifier, judges completion after each turn, and continues until done/paused/blocked.
 - **Bilingual UI** — Bot command/menu messages in English (`lang: "en"`) or Indonesian (`lang: "id"`).
 - **Skills** — `skills/*/SKILL.md` catalog with runtime activation.
@@ -165,7 +165,7 @@ go build ./...
 
 - **Cepat & ringan** — Satu binary Go, footprint kecil.
 - **Tool lokal** — Operasi file, eksekusi shell, web fetch/search, jadwal.
-- **Manajemen konteks** — Memori jangka panjang di `memory/MEMORY.md`, ringkasan compaction otomatis di `memory/context/`.
+- **Manajemen konteks** — Memori jangka panjang di `memory/MEMORY.md`, ringkasan compaction otomatis di `memory/context/`; ringkasan disuntikkan sebagai pesan checkpoint percakapan (bukan system prompt).
 - **Goal loop berbasis LLM** — Mendeteksi goal user lewat classifier LLM, menilai selesai/tidak setelah tiap turn, dan melanjutkan otomatis sampai selesai/paused/blocked.
 - **UI bilingual** — Pesan command/menu bot bisa English (`lang: "en"`) atau Indonesia (`lang: "id"`).
 - **Skills** — Katalog `skills/*/SKILL.md` dengan aktivasi runtime.

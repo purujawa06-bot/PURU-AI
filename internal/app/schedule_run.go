@@ -54,13 +54,22 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 		opts.User = &ai.TelegramUser{ID: job.UserID}
 	}
 	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+		if a.mem == nil {
+			return msgs, nil
+		}
 		if a.mem.Model == nil && a.agent != nil {
 			a.mem.Model = a.agent.DefaultModel()
 		}
-		if _, err := a.mem.Compact(ctx, msgs); err != nil {
+		_, summary, err := a.mem.CompactWithSummary(ctx, msgs)
+		if err != nil {
 			return nil, err
 		}
-		kept := history.KeepRecentTail(msgs, a.tailBudgetFor(opts.Model))
+		if strings.TrimSpace(summary) == "" {
+			return msgs, nil
+		}
+		base := memory.WithoutCheckpoint(msgs)
+		kept := history.KeepRecentTail(base, a.tailBudgetFor(opts.Model))
+		kept = memory.PrependCheckpoint(kept, summary)
 		kept = ensureGoalKept(kept, activeGoalObjective(job.ChatID))
 		_ = a.hist.Set(job.ChatID, kept)
 		return kept, nil

@@ -353,8 +353,9 @@ func fmtPct(p float64) string {
 }
 
 // renderedSystem renders the same system prompt the agent sends on every
-// request (template + memory/MEMORY.md + latest memory/context/*.md summary)
-// so token counting matches reality.
+// request (template + memory/MEMORY.md) so token counting matches reality.
+// Compaction summaries live in history as checkpoint user messages, not in
+// the system prompt.
 func (a *App) renderedSystem() string {
 	return a.renderedSystemFor(0)
 }
@@ -364,13 +365,11 @@ func (a *App) renderedSystem() string {
 // includes the injected skill bodies.
 func (a *App) renderedSystemFor(chatID int64) string {
 	mem := ""
-	summary := ""
 	workspace := ""
 	if a.cfg != nil {
 		if b, err := os.ReadFile(a.cfg.MemoryPath()); err == nil {
 			mem = string(b)
 		}
-		summary = memory.LatestSummary(a.cfg.Workspace)
 		workspace = a.cfg.Workspace
 	}
 	var opts *ai.ProcessOptions
@@ -384,7 +383,6 @@ func (a *App) renderedSystemFor(chatID int64) string {
 	s, err := prompt.Build(prompt.Request{
 		Workspace:    workspace,
 		Memory:       mem,
-		Summary:      summary,
 		ActiveSkills: ai.ActiveSkillsFor(a.agent, opts),
 		ToolProtocol: toolProto,
 		Policy:       a.cfg.SkillsPolicy(),
@@ -415,13 +413,17 @@ func (a *App) compactNeededFor(chatID int64, stored []*messages.Message) bool {
 }
 
 // runCompact summarizes history into memory/context, keeps a recent token tail,
-// and pins the goal. On failure history is kept as-is for retry.
+// prepends a checkpoint user message, and pins the goal. On failure history is
+// kept as-is for retry.
 func (a *App) runCompact(ctx context.Context, userID int64, stored []*messages.Message, goal string) []*messages.Message {
+	if a.mem == nil {
+		return stored
+	}
 	if a.mem.Model == nil && a.agent != nil {
 		a.mem.Model = a.agent.DefaultModel()
 	}
-	prevSummary := ""
-	if a.cfg != nil {
+	prevSummary := memory.CheckpointSummary(stored)
+	if prevSummary == "" && a.cfg != nil {
 		prevSummary = memory.LatestSummary(a.cfg.Workspace)
 	}
 	transcript := memory.BuildTranscript(memory.TranscriptInput{
@@ -429,15 +431,17 @@ func (a *App) runCompact(ctx context.Context, userID int64, stored []*messages.M
 		PrevSummary: prevSummary,
 		History:     stored,
 	})
-	rel, err := a.mem.Compact(ctx, transcript)
+	rel, summary, err := a.mem.CompactWithSummary(ctx, transcript)
 	if err != nil {
 		log.Printf("[memory] compact failed: %v", err)
 		return stored
 	}
-	if rel == "" {
+	if strings.TrimSpace(summary) == "" {
 		return stored
 	}
-	kept := history.KeepRecentTail(stored, a.tailBudgetFor(loadModelName(userID)))
+	base := memory.WithoutCheckpoint(stored)
+	kept := history.KeepRecentTail(base, a.tailBudgetFor(loadModelName(userID)))
+	kept = memory.PrependCheckpoint(kept, summary)
 	kept = ensureGoalKept(kept, goal)
 	if err := a.hist.Set(userID, kept); err != nil {
 		log.Printf("[memory] save note failed: %v", err)
@@ -465,8 +469,7 @@ func (a *App) editThinking(ctx context.Context, chatID, msgID int64, text string
 
 // maybeCompact checks the token trigger BEFORE the new prompt: when hit,
 // the model summarizes full history into memory/context/YYYY-MM-DD_HH-MM-SS.md,
-// history keeps only the last user+assistant exchange, and the new summary
-// flows into the system prompt on the next request (see memory.LatestSummary).
+// keeps a recent token tail, and prepends a checkpoint user message to history.
 // On summarize failure history is kept as-is and the next message retries.
 func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages.Message) []*messages.Message {
 	if !a.compactNeededFor(userID, stored) {
@@ -723,13 +726,22 @@ func persistResultHistory(stored []*messages.Message, userMessage string, res *a
 
 func (a *App) makeCompactFunc(userID int64, goalFn func() string) func(context.Context, []*messages.Message) ([]*messages.Message, error) {
 	return func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+		if a.mem == nil {
+			return msgs, nil
+		}
 		if a.mem.Model == nil && a.agent != nil {
 			a.mem.Model = a.agent.DefaultModel()
 		}
-		if _, err := a.mem.Compact(ctx, msgs); err != nil {
+		_, summary, err := a.mem.CompactWithSummary(ctx, msgs)
+		if err != nil {
 			return nil, err
 		}
-		kept := history.KeepRecentTail(msgs, a.tailBudgetFor(loadModelName(userID)))
+		if strings.TrimSpace(summary) == "" {
+			return msgs, nil
+		}
+		base := memory.WithoutCheckpoint(msgs)
+		kept := history.KeepRecentTail(base, a.tailBudgetFor(loadModelName(userID)))
+		kept = memory.PrependCheckpoint(kept, summary)
 		kept = ensureGoalKept(kept, goalFn())
 		_ = a.hist.Set(userID, kept)
 		return kept, nil

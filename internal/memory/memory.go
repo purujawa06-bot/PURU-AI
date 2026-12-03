@@ -81,13 +81,13 @@ func (m *Manager) ContextDir() string {
 	return filepath.Join(m.Workspace, "memory", "context")
 }
 
-// Compact summarizes msgs with the model into
+// CompactWithSummary summarizes msgs with the model into
 // memory/context/YYYY-MM-DD_HH-MM-SS.md (date+time only), prunes old files to
-// MaxSummaries newest, and returns the workspace-relative path (e.g.
-// "memory/context/2026-09-21_14-05-30.md"). memory/MEMORY.md is never touched.
-// Returns "" when there is nothing to dump; returns an error (history kept)
-// when no model is set or summarization fails.
-func (m *Manager) Compact(ctx context.Context, msgs []*messages.Message) (string, error) {
+// MaxSummaries newest, and returns the workspace-relative path and summary text.
+// memory/MEMORY.md is never touched. Returns ("","",nil) when there is nothing
+// to summarize; returns an error (history kept) when no model is set or
+// summarization fails.
+func (m *Manager) CompactWithSummary(ctx context.Context, msgs []*messages.Message) (string, string, error) {
 	var live []*messages.Message
 	for _, msg := range msgs {
 		if msg != nil {
@@ -95,21 +95,28 @@ func (m *Manager) Compact(ctx context.Context, msgs []*messages.Message) (string
 		}
 	}
 	if len(live) == 0 {
-		return "", nil
+		return "", "", nil
 	}
 	if m.Model == nil {
-		return "", errNoModel
+		return "", "", errNoModel
 	}
 	summary, err := m.summarize(ctx, live)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	rel, err := m.saveSummary(summary, len(live))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	m.prune()
-	return rel, nil
+	return rel, strings.TrimSpace(summary), nil
+}
+
+// Compact summarizes msgs and returns the saved summary path. For callers that
+// also need the summary text, use CompactWithSummary.
+func (m *Manager) Compact(ctx context.Context, msgs []*messages.Message) (string, error) {
+	rel, _, err := m.CompactWithSummary(ctx, msgs)
+	return rel, err
 }
 
 const summaryNudge = "Your previous response did not use the required summary format. Return ONLY the structured summary with these exact headings: ## Objective, ## Requirements, ## Decisions, ## Work State (### Completed, ### Active, ### Blocked), ## Next Move, ## Relevant Files, ## Important Context. Do not include preamble or commentary."

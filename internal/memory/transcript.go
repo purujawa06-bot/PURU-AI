@@ -26,18 +26,28 @@ type TranscriptInput struct {
 // BuildTranscript builds a deterministic compaction transcript. It pins the
 // goal, includes the previous summary for merge, then appends history, the
 // current user message, injected prompts, and assistant response text.
+// BuildTranscript builds a deterministic compaction transcript. It pins the
+// goal, includes the previous summary for merge, then appends history, the
+// current user message, injected prompts, and assistant response text.
+// Checkpoint messages in history are stripped; their summary is used as
+// PreviousSummary fallback so compaction can merge incrementally.
 func BuildTranscript(in TranscriptInput) []*messages.Message {
 	goal := strings.TrimSpace(in.Goal)
 	if goal == "" {
 		goal = strings.TrimSpace(in.UserMessage)
 	}
-	out := make([]*messages.Message, 0, len(in.History)+4+len(in.Injected)+len(in.Response))
+	history := WithoutCheckpoint(in.History)
+	prevSummary := strings.TrimSpace(in.PrevSummary)
+	if prevSummary == "" {
+		prevSummary = CheckpointSummary(in.History)
+	}
+	out := make([]*messages.Message, 0, len(history)+4+len(in.Injected)+len(in.Response))
 	if goal != "" {
 		m := &messages.Message{Role: "user"}
 		messages.SetContentString(m, PinnedGoalPrefix+goal)
 		out = append(out, m)
 	}
-	if prev := strings.TrimSpace(in.PrevSummary); prev != "" {
+	if prev := strings.TrimSpace(prevSummary); prev != "" {
 		const maxPrev = 6000
 		if r := []rune(prev); len(r) > maxPrev {
 			prev = string(r[:maxPrev]) + "\n...[truncated]"
@@ -46,7 +56,7 @@ func BuildTranscript(in TranscriptInput) []*messages.Message {
 		messages.SetContentString(m, PreviousSummaryPrefix+prev)
 		out = append(out, m)
 	}
-	out = append(out, in.History...)
+	out = append(out, history...)
 	{
 		m := &messages.Message{Role: "user"}
 		messages.SetContentString(m, in.UserMessage)

@@ -793,8 +793,8 @@ func compactMessagesForSummary(history []*messages.Message, userMessage, goal, p
 
 // ProcessMessage runs one request: NO history trimming here — the caller
 // (app layer) summarizes history with the model into a memory/context/*.md
-// file when the token limit is hit, keeps the last user+assistant exchange,
-// and the newest summary is injected into the system prompt (see memory.LatestSummary).
+// file when the token limit is hit, keeps a recent tail, and prepends a
+// conversation checkpoint user message to history (OpenCode-style).
 // Mid-run, if the loop exceeds the token limit, ProcessMessage can compact and
 // restart the executor to continue the same task.
 func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history []*messages.Message, opts *ProcessOptions) *ProcessResult {
@@ -814,6 +814,9 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 	defer EndActiveAgentRun(chatKey)
 
 	currentHistory := append([]*messages.Message(nil), history...)
+	if a.Config != nil && strings.TrimSpace(a.Config.Workspace) != "" {
+		currentHistory = memory.EnsureCheckpoint(currentHistory, memory.LatestSummary(a.Config.Workspace))
+	}
 	originalInput := userMessage
 	currentInput := userMessage
 	accumulatedResp := []*messages.Message{}
@@ -844,12 +847,10 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 	overflowRetries := 0
 	for attempt := 0; attempt <= maxMidRunCompactions; attempt++ {
 		memoryContent := ""
-		summary := ""
 		if a.Config != nil {
 			if b, err := os.ReadFile(a.Config.MemoryPath()); err == nil {
 				memoryContent = string(b)
 			}
-			summary = memory.LatestSummary(a.Config.Workspace)
 		}
 		taskGoal := strings.TrimSpace(originalInput)
 		if opts != nil && strings.TrimSpace(opts.TaskGoal) != "" {
@@ -866,7 +867,6 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 		systemPrompt, err := prompt.Build(prompt.Request{
 			Workspace:         workspacePath,
 			Memory:            memoryContent,
-			Summary:           summary,
 			Channel:           processChannel(opts),
 			ChatID:            processChatID(opts),
 			SenderID:          processSenderID(opts),
@@ -889,7 +889,10 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 				if opts.OnCompacting != nil {
 					opts.OnCompacting(true)
 				}
-				prevSummary := summary
+				prevSummary := memory.CheckpointSummary(currentHistory)
+				if prevSummary == "" && a.Config != nil {
+					prevSummary = memory.LatestSummary(a.Config.Workspace)
+				}
 				compactMsgs := compactMessagesForSummary(currentHistory, originalInput, taskGoal, prevSummary, accumulatedInjected, accumulatedResp)
 				compacted, cerr := opts.Compact(ctx, compactMsgs)
 				if opts.OnCompacting != nil {
@@ -901,8 +904,13 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 				}
 				currentHistory = ensureGoalInHistory(compacted, taskGoal)
 				if overflowRetries >= 2 {
-					// Aggressive: keep only goal + last user message.
-					currentHistory = ensureGoalInHistory(messages.KeepLastExchange(currentHistory), taskGoal)
+					// Aggressive: keep only goal + checkpoint/last exchange.
+					base := memory.WithoutCheckpoint(currentHistory)
+					kept := messages.KeepLastExchange(base)
+					if cp := memory.CheckpointSummary(currentHistory); cp != "" {
+						kept = memory.PrependCheckpoint(kept, cp)
+					}
+					currentHistory = ensureGoalInHistory(kept, taskGoal)
 				}
 				currentInput = midRunCompactionHint
 				if taskGoal != "" {
@@ -935,7 +943,10 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			if opts.OnCompacting != nil {
 				opts.OnCompacting(true)
 			}
-			prevSummary := summary
+			prevSummary := memory.CheckpointSummary(currentHistory)
+			if prevSummary == "" && a.Config != nil {
+				prevSummary = memory.LatestSummary(a.Config.Workspace)
+			}
 			compactMsgs := compactMessagesForSummary(currentHistory, originalInput, taskGoal, prevSummary, accumulatedInjected, accumulatedResp)
 			beforeTokens := tokens.CountConversation(compactMsgs)
 			log.Printf("[ai] mid-run compact #%d chat=%d msgs=%d tokens=%d goal_len=%d prev_summary=%d", attempt+1, chatKey, len(compactMsgs), beforeTokens, len([]rune(taskGoal)), len([]rune(prevSummary)))
