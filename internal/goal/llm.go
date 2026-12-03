@@ -9,7 +9,7 @@ import (
 	"github.com/tmc/langchaingo/llms"
 )
 
-func Classify(ctx context.Context, model llms.Model, currentGoal, userMessage string) (ClassifyResult, error) {
+func Classify(ctx context.Context, model llms.Model, currentGoal, currentStatus, userMessage string) (ClassifyResult, error) {
 	if model == nil {
 		return ClassifyResult{}, fmt.Errorf("goal classifier model not configured")
 	}
@@ -18,10 +18,15 @@ func Classify(ctx context.Context, model llms.Model, currentGoal, userMessage st
 		return ClassifyResult{}, fmt.Errorf("empty user message")
 	}
 	current := strings.TrimSpace(currentGoal)
+	status := strings.TrimSpace(currentStatus)
 	if current == "" {
 		current = "(none)"
+		status = "none"
 	}
-	prompt := fmt.Sprintf(classifierPrompt, escapeObjective(current), escapeObjective(msg))
+	if status == "" {
+		status = "none"
+	}
+	prompt := fmt.Sprintf(classifierPrompt, status, escapeObjective(current), escapeObjective(msg))
 	resp, err := model.GenerateContent(ctx, []llms.MessageContent{
 		llms.TextParts(llms.ChatMessageTypeHuman, prompt),
 	}, llms.WithTemperature(0))
@@ -37,7 +42,7 @@ func Classify(ctx context.Context, model llms.Model, currentGoal, userMessage st
 		r.Action = "new"
 	}
 	if r.Action != "clear" && strings.TrimSpace(r.Objective) == "" {
-		if current != "(none)" {
+		if current != "(none)" && (status == StatusActive || status == "paused" || status == StatusBlocked) {
 			r.Objective = currentGoal
 			r.Action = "keep"
 		} else {

@@ -44,7 +44,7 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 		label = job.ID
 	}
 	prompt := fmt.Sprintf("[Scheduled task %s]\n%s", label, strings.TrimSpace(job.Prompt))
-	goal := loadGoal(job.ChatID)
+	goal := activeGoalObjective(job.ChatID)
 	modelKey := job.ChatID
 	if job.UserID != 0 {
 		modelKey = job.UserID
@@ -61,7 +61,7 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 			return nil, err
 		}
 		kept := history.KeepRecentTail(msgs, a.tailBudgetFor(opts.Model))
-		kept = ensureGoalKept(kept, goal)
+		kept = ensureGoalKept(kept, activeGoalObjective(job.ChatID))
 		_ = a.hist.Set(job.ChatID, kept)
 		return kept, nil
 	}

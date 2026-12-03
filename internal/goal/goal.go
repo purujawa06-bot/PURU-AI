@@ -17,6 +17,7 @@ import (
 const (
 	StatusActive   = "active"
 	StatusPaused   = "paused"
+	StatusBlocked  = "blocked"
 	StatusComplete = "complete"
 
 	MaxObjectiveChars = 4000

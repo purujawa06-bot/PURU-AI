@@ -120,6 +120,9 @@ type ProcessOptions struct {
 	Compact func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error)
 	// OnCompacting is called when mid-run compaction starts/ends.
 	OnCompacting func(start bool)
+	// OnMidRunCompact is called before mid-run compaction (overflow or token-limit).
+	// It may create/update a goal and returns the objective to pin in the compacted context.
+	OnMidRunCompact func(ctx context.Context) string
 }
 
 type ProcessResult struct {
@@ -768,6 +771,15 @@ func ensureGoalInHistory(history []*messages.Message, goal string) []*messages.M
 	return memory.EnsureGoalInHistory(history, goal)
 }
 
+func (a *Agent) midRunGoal(ctx context.Context, opts *ProcessOptions, taskGoal string) string {
+	if opts != nil && opts.OnMidRunCompact != nil {
+		if g := strings.TrimSpace(opts.OnMidRunCompact(ctx)); g != "" {
+			return g
+		}
+	}
+	return strings.TrimSpace(taskGoal)
+}
+
 func compactMessagesForSummary(history []*messages.Message, userMessage, goal, prevSummary string, injected []string, resp []*messages.Message) []*messages.Message {
 	return memory.BuildTranscript(memory.TranscriptInput{
 		Goal:        goal,
@@ -873,6 +885,7 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			if IsContextOverflowError(rerr) && opts != nil && opts.Compact != nil && overflowRetries < 2 && attempt < maxMidRunCompactions {
 				overflowRetries++
 				log.Printf("[ai] context overflow, forcing compaction retry=%d: %v", overflowRetries, rerr)
+				taskGoal = a.midRunGoal(ctx, opts, taskGoal)
 				if opts.OnCompacting != nil {
 					opts.OnCompacting(true)
 				}
@@ -918,6 +931,7 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 				log.Printf("[ai] mid-run compaction unavailable or exhausted (attempt=%d)", attempt)
 				return makeResult("Token limit reached during execution and compaction could not continue.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
 			}
+			taskGoal = a.midRunGoal(ctx, opts, taskGoal)
 			if opts.OnCompacting != nil {
 				opts.OnCompacting(true)
 			}

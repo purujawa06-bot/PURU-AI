@@ -472,7 +472,7 @@ func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages
 	if !a.compactNeededFor(userID, stored) {
 		return stored
 	}
-	return a.runCompact(ctx, userID, stored, loadGoal(userID))
+	return a.runCompact(ctx, userID, stored, activeGoalObjective(userID))
 }
 
 // maybeCompactWithFeedback wraps runCompact with Telegram status updates on
@@ -559,35 +559,30 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 		}
 	}
 
-	currentGoal := loadGoalState(userID)
-	gc := a.goalCfg()
-	if gc.GoalEnabled() {
-		classified, cerr := a.classifyAndUpdateGoal(ctx, userID, userMessage, opts)
-		if cerr != nil {
-			log.Printf("[goal] classify failed chat=%d: %v", userID, cerr)
-		}
-		currentGoal = classified
-	}
-
-	currentObjective := ""
-	if currentGoal != nil {
-		currentObjective = strings.TrimSpace(currentGoal.Objective)
-	}
+	currentObjective := activeGoalObjective(userID)
 	opts.TaskGoal = currentObjective
 	opts.Compact = a.makeCompactFunc(userID, func() string {
-		g := loadGoalState(userID)
-		if g == nil {
-			return ""
-		}
-		return g.Objective
+		return activeGoalObjective(userID)
 	})
+	goalEnsured := false
+	opts.OnMidRunCompact = func(ctx context.Context) string {
+		if goalEnsured {
+			return activeGoalObjective(userID)
+		}
+		goalEnsured = true
+		obj := a.ensureGoalAtMidRunCompact(ctx, userID, userMessage, opts)
+		if strings.TrimSpace(obj) != "" {
+			opts.TaskGoal = obj
+		}
+		return obj
+	}
 
 	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, currentObjective)
 
 	currentInput := userMessage
 	roundsBefore := 0
-	if currentGoal != nil {
-		roundsBefore = currentGoal.Rounds
+	if st := loadGoalState(userID); st != nil && st.Status == goalpkg.StatusActive {
+		roundsBefore = st.Rounds
 	}
 
 	for round := 0; ; round++ {
@@ -660,10 +655,10 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 			gState.Reason = judge.Reason
 			gState.UpdatedAt = time.Now().UnixMilli()
 			_ = goalpkg.Save(userID, gState)
-			_ = a.safeReplyHTML(ctx, msg, a.msg().GoalBlocked(judge.Reason), false)
+			_ = a.safeReplyHTML(ctx, msg, a.msg().GoalPaused, false)
 			goto done
 		case "blocked":
-			gState.Status = goalpkg.StatusPaused
+			gState.Status = goalpkg.StatusBlocked
 			gState.Reason = judge.Reason
 			gState.UpdatedAt = time.Now().UnixMilli()
 			_ = goalpkg.Save(userID, gState)
@@ -917,7 +912,7 @@ func (a *App) handleGoalCommand(ctx context.Context, msg *telegram.Message) erro
 		return a.safeReplyHTML(ctx, msg, m.GoalPaused, true)
 	case "resume", "continue":
 		st := loadGoalState(msg.From.ID)
-		if st == nil || st.Status != goalpkg.StatusPaused {
+		if st == nil || (st.Status != goalpkg.StatusPaused && st.Status != goalpkg.StatusBlocked) {
 			return a.safeReplyHTML(ctx, msg, m.GoalNoPaused, true)
 		}
 		st.Status = goalpkg.StatusActive
@@ -1011,13 +1006,12 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 		}
 	}
 	opts.Compact = a.makeCompactFunc(userID, func() string {
-		g := loadGoalState(userID)
-		if g == nil {
-			return ""
-		}
-		return g.Objective
+		return activeGoalObjective(userID)
 	})
-	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, st.Objective)
+	opts.OnMidRunCompact = func(ctx context.Context) string {
+		return activeGoalObjective(userID)
+	}
+	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, activeGoalObjective(userID))
 
 	currentInput := goalpkg.RenderKickoff(st.Objective)
 	for {
@@ -1076,8 +1070,18 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 				_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
 			}
 			return nil
-		case "blocked", "paused":
+		case "paused":
 			gState.Status = goalpkg.StatusPaused
+			gState.Reason = judge.Reason
+			gState.UpdatedAt = time.Now().UnixMilli()
+			_ = goalpkg.Save(userID, gState)
+			_ = a.safeReplyHTML(ctx, msg, a.msg().GoalPaused, false)
+			if a.tg != nil {
+				_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
+			}
+			return nil
+		case "blocked":
+			gState.Status = goalpkg.StatusBlocked
 			gState.Reason = judge.Reason
 			gState.UpdatedAt = time.Now().UnixMilli()
 			_ = goalpkg.Save(userID, gState)

@@ -1,12 +1,30 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/tmc/langchaingo/llms"
+
+	"github.com/purujawa06-bot/PURU-AI/internal/ai"
+	"github.com/purujawa06-bot/PURU-AI/internal/config"
 	"github.com/purujawa06-bot/PURU-AI/internal/goal"
 )
+
+type fakeClassifyModel struct {
+	resp  string
+	calls int
+}
+
+func (m *fakeClassifyModel) Call(context.Context, string, ...llms.CallOption) (string, error) {
+	return m.resp, nil
+}
+func (m *fakeClassifyModel) GenerateContent(context.Context, []llms.MessageContent, ...llms.CallOption) (*llms.ContentResponse, error) {
+	m.calls++
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: m.resp}}}, nil
+}
 
 func TestGoalStoreRoundTrip(t *testing.T) {
 	dir := t.TempDir()
@@ -56,5 +74,105 @@ func TestGoalLegacyTxtMigration(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(goalDir, "7.json")); err != nil {
 		t.Fatalf("json should exist: %v", err)
+	}
+}
+
+func testAppWithFakeModel(t *testing.T, resp string) (*App, *fakeClassifyModel) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	ws := t.TempDir()
+	cfg := &config.Config{Workspace: ws, MaxIterations: 5, Lang: "en"}
+	fm := &fakeClassifyModel{resp: resp}
+	agent := &ai.Agent{Client: fm, Config: cfg}
+	return New(cfg, nil, nil, agent, nil), fm
+}
+
+func TestEnsureGoalAtMidRunCompact_CreatesWhenNone(t *testing.T) {
+	a, fm := testAppWithFakeModel(t, `{"action":"new","objective":"Fix bug","reason":"task"}`)
+	got := a.ensureGoalAtMidRunCompact(context.Background(), 1, "tolong fix bug", &ai.ProcessOptions{ChatID: 1})
+	if got != "Fix bug" {
+		t.Fatalf("got %q", got)
+	}
+	if fm.calls != 1 {
+		t.Fatalf("calls=%d", fm.calls)
+	}
+	st := loadGoalState(1)
+	if st == nil || st.Status != goal.StatusActive || st.Objective != "Fix bug" {
+		t.Fatalf("state=%+v", st)
+	}
+}
+
+func TestEnsureGoalAtMidRunCompact_ActiveNoLLM(t *testing.T) {
+	a, fm := testAppWithFakeModel(t, `{"action":"new","objective":"X","reason":"x"}`)
+	st := goal.NewState("Keep this", config.DefaultGoalMaxRounds)
+	if err := goal.Save(2, st); err != nil {
+		t.Fatal(err)
+	}
+	got := a.ensureGoalAtMidRunCompact(context.Background(), 2, "pesan baru", &ai.ProcessOptions{ChatID: 2})
+	if got != "Keep this" {
+		t.Fatalf("got %q", got)
+	}
+	if fm.calls != 0 {
+		t.Fatalf("expected no LLM call, got %d", fm.calls)
+	}
+}
+
+func TestEnsureGoalAtMidRunCompact_PausedOverwritten(t *testing.T) {
+	a, fm := testAppWithFakeModel(t, `{"action":"new","objective":"New goal","reason":"new task"}`)
+	st := goal.NewState("Old goal", config.DefaultGoalMaxRounds)
+	st.Status = goal.StatusPaused
+	st.Rounds = 4
+	st.Stalls = 2
+	if err := goal.Save(3, st); err != nil {
+		t.Fatal(err)
+	}
+	got := a.ensureGoalAtMidRunCompact(context.Background(), 3, "kerjakan hal baru", &ai.ProcessOptions{ChatID: 3})
+	if got != "New goal" {
+		t.Fatalf("got %q", got)
+	}
+	if fm.calls != 1 {
+		t.Fatalf("calls=%d", fm.calls)
+	}
+	ns := loadGoalState(3)
+	if ns == nil || ns.Status != goal.StatusActive || ns.Objective != "New goal" || ns.Rounds != 0 || ns.Stalls != 0 {
+		t.Fatalf("state=%+v", ns)
+	}
+}
+
+func TestEnsureGoalAtMidRunCompact_BlockedOverwritten(t *testing.T) {
+	a, fm := testAppWithFakeModel(t, `{"action":"new","objective":"New goal","reason":"new task"}`)
+	st := goal.NewState("Old goal", config.DefaultGoalMaxRounds)
+	st.Status = goal.StatusBlocked
+	if err := goal.Save(4, st); err != nil {
+		t.Fatal(err)
+	}
+	got := a.ensureGoalAtMidRunCompact(context.Background(), 4, "kerjakan hal baru", &ai.ProcessOptions{ChatID: 4})
+	if got != "New goal" {
+		t.Fatalf("got %q", got)
+	}
+	if fm.calls != 1 {
+		t.Fatalf("calls=%d", fm.calls)
+	}
+	ns := loadGoalState(4)
+	if ns == nil || ns.Status != goal.StatusActive {
+		t.Fatalf("state=%+v", ns)
+	}
+}
+
+func TestEnsureGoalAtMidRunCompact_Disabled(t *testing.T) {
+	a, fm := testAppWithFakeModel(t, `{"action":"new","objective":"X","reason":"x"}`)
+	enabled := false
+	a.cfg.Goal = &config.GoalConfig{Enabled: &enabled}
+	got := a.ensureGoalAtMidRunCompact(context.Background(), 5, "do something", &ai.ProcessOptions{ChatID: 5})
+	if got != "" {
+		t.Fatalf("got %q", got)
+	}
+	if fm.calls != 0 {
+		t.Fatalf("calls=%d", fm.calls)
+	}
+	if st := loadGoalState(5); st != nil {
+		t.Fatalf("state=%+v", st)
 	}
 }

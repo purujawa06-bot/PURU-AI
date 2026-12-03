@@ -75,67 +75,86 @@ func (a *App) goalModel(opts *ai.ProcessOptions) llms.Model {
 	return a.agent.DefaultModel()
 }
 
-func (a *App) classifyAndUpdateGoal(ctx context.Context, chatID int64, userMessage string, opts *ai.ProcessOptions) (*goalpkg.State, error) {
+func activeGoalObjective(chatID int64) string {
+	st := loadGoalState(chatID)
+	if st == nil || st.Status != goalpkg.StatusActive {
+		return ""
+	}
+	return strings.TrimSpace(st.Objective)
+}
+
+// ensureGoalAtMidRunCompact creates or replaces a goal only when mid-run compaction is needed.
+// Active goals are kept (no LLM call). Paused/blocked goals may be replaced by the classifier.
+func (a *App) ensureGoalAtMidRunCompact(ctx context.Context, chatID int64, turnMessage string, opts *ai.ProcessOptions) string {
 	gc := a.goalCfg()
 	if !gc.GoalEnabled() {
-		return loadGoalState(chatID), nil
-	}
-	msg := strings.TrimSpace(userMessage)
-	if msg == "" {
-		return loadGoalState(chatID), nil
+		return ""
 	}
 	current := loadGoalState(chatID)
+	if current != nil && current.Status == goalpkg.StatusActive {
+		return strings.TrimSpace(current.Objective)
+	}
+	msg := strings.TrimSpace(turnMessage)
+	if msg == "" {
+		if current != nil && (current.Status == goalpkg.StatusPaused || current.Status == goalpkg.StatusBlocked) {
+			return ""
+		}
+		return ""
+	}
 	model := a.goalModel(opts)
 	if model == nil {
-		// No model available: keep existing goal, do not guess.
-		return current, nil
+		return ""
 	}
 	currentObj := ""
-	if current != nil {
+	currentStatus := "none"
+	if current != nil && (current.Status == goalpkg.StatusPaused || current.Status == goalpkg.StatusBlocked) {
 		currentObj = current.Objective
+		currentStatus = current.Status
 	}
-	res, err := goalpkg.Classify(ctx, model, currentObj, msg)
+	res, err := goalpkg.Classify(ctx, model, currentObj, currentStatus, msg)
 	if err != nil {
-		log.Printf("[goal] classify chat=%d: %v", chatID, err)
-		return current, nil
+		log.Printf("[goal] mid-run classify chat=%d: %v", chatID, err)
+		return ""
 	}
 	now := time.Now().UnixMilli()
 	switch res.Action {
 	case "clear":
-		if err := goalpkg.Clear(chatID); err != nil {
-			log.Printf("[goal] clear chat=%d: %v", chatID, err)
+		if current != nil && (current.Status == goalpkg.StatusPaused || current.Status == goalpkg.StatusBlocked) {
+			_ = goalpkg.Clear(chatID)
 		}
-		return nil, nil
+		return ""
 	case "keep":
-		if current == nil {
-			// Classifier shouldn't return keep with no goal, but be safe.
-			st := goalpkg.NewState(res.Objective, gc.MaxRounds)
-			st.UpdatedAt = now
-			_ = goalpkg.Save(chatID, st)
-			return st, nil
-		}
-		if strings.TrimSpace(res.Objective) != "" {
-			current.Objective = res.Objective
-		}
-		if current.Status != goalpkg.StatusActive {
+		if current != nil && (current.Status == goalpkg.StatusPaused || current.Status == goalpkg.StatusBlocked) {
+			if strings.TrimSpace(res.Objective) != "" {
+				current.Objective = res.Objective
+			}
 			current.Status = goalpkg.StatusActive
 			current.Rounds = 0
 			current.Stalls = 0
 			current.Reason = ""
+			current.MaxRounds = gc.MaxRounds
+			current.UpdatedAt = now
+			_ = goalpkg.Save(chatID, current)
+			return strings.TrimSpace(current.Objective)
 		}
-		current.MaxRounds = gc.MaxRounds
-		current.UpdatedAt = now
-		_ = goalpkg.Save(chatID, current)
-		return current, nil
-	default: // new
+		// No current goal to keep; create new.
 		obj := strings.TrimSpace(res.Objective)
 		if obj == "" {
-			obj = strings.TrimSpace(msg)
+			obj = msg
 		}
 		st := goalpkg.NewState(obj, gc.MaxRounds)
 		st.UpdatedAt = now
 		_ = goalpkg.Save(chatID, st)
-		return st, nil
+		return st.Objective
+	default: // new
+		obj := strings.TrimSpace(res.Objective)
+		if obj == "" {
+			obj = msg
+		}
+		st := goalpkg.NewState(obj, gc.MaxRounds)
+		st.UpdatedAt = now
+		_ = goalpkg.Save(chatID, st)
+		return st.Objective
 	}
 }
 

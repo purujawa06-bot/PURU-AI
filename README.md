@@ -96,15 +96,16 @@ In groups, use `/ai <question>`.
 
 ### Goal Behavior
 
-PURU-AI goal mode is LLM-driven:
+PURU-AI goal mode is LLM-driven and compaction-triggered:
 
-- Every new user message is classified by an LLM (no keyword heuristic).
-- The classifier returns `new`, `keep`, or `clear` with an objective.
-- Small talk is also represented as a goal, e.g. `"apa kabar"` -> `"Menjawab pesan singkat user: apa kabar"`.
+- A goal is created/updated **only when mid-run compaction is needed** (token overflow/limit), to reduce API cost.
+- If no goal exists, the classifier LLM creates one from the current turn.
+- If a goal is `active`, it is kept as-is during compaction (no classifier call).
+- If a goal is `paused` or `blocked`, the classifier may overwrite it on the next mid-run compaction.
 - After each agent turn, an LLM judge returns `done`, `continue`, `blocked`, or `paused`.
 - `continue` runs another turn automatically (max rounds/stalls limited).
 - `done` marks the goal complete and clears it.
-- `/goal <text>` sets a goal and starts immediately (kickoff).
+- `/goal <text>` sets a goal manually and starts immediately (kickoff).
 - `/goal pause`, `/goal resume`, `/goal clear` are supported.
 
 ### Configuration
@@ -244,15 +245,16 @@ Di grup, gunakan `/ai <pertanyaan>`.
 
 ### Perilaku Goal
 
-Mode goal PURU-AI berbasis LLM:
+Mode goal PURU-AI berbasis LLM dan dipicu saat compaction:
 
-- Setiap pesan user baru diklasifikasikan oleh LLM (tanpa heuristik kata kunci).
-- Classifier mengembalikan `new`, `keep`, atau `clear` beserta objective.
-- Obrolan singkat juga jadi goal, misalnya `"apa kabar"` -> `"Menjawab pesan singkat user: apa kabar"`.
+- Goal dibuat/diperbarui **hanya saat mid-run compaction dibutuhkan** (overflow/batas token), untuk hemat API.
+- Jika belum ada goal, classifier LLM membuat goal dari pesan turn saat ini.
+- Jika goal `active`, goal dipertahankan saat compaction (tanpa panggilan classifier).
+- Jika goal `paused` atau `blocked`, classifier boleh menimpa pada mid-run compaction berikutnya.
 - Setelah tiap turn agent selesai, judge LLM mengembalikan `done`, `continue`, `blocked`, atau `paused`.
 - `continue` menjalankan turn berikutnya otomatis (dibatasi max rounds/stalls).
 - `done` menandai goal selesai dan menghapus goal.
-- `/goal <text>` mengatur goal dan langsung mulai (kickoff).
+- `/goal <text>` mengatur goal manual dan langsung mulai (kickoff).
 - `/goal pause`, `/goal resume`, `/goal clear` didukung.
 
 ### Konfigurasi
