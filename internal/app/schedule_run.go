@@ -9,6 +9,7 @@ import (
 
 	"github.com/purujawa06-bot/PURU-AI/internal/ai"
 	"github.com/purujawa06-bot/PURU-AI/internal/history"
+	"github.com/purujawa06-bot/PURU-AI/internal/i18n"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/purujawa06-bot/PURU-AI/internal/schedule"
 )
@@ -82,20 +83,21 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 	}
 	_ = a.hist.Set(job.ChatID, saved)
 
+	mm := a.msg()
 	text := strings.TrimSpace(res.Text)
 	if text == "" {
-		text = "Scheduled task finished with no output."
+		text = mm.ScheduleEmptyOutput
 	}
-	header := "⏰ " + label + "\n"
+	header := "⏰ <b>" + htmlEscape(label) + "</b>\n"
 	var sendErr error
 	if a.tg == nil {
 		log.Printf("[schedule] no telegram client, result for chat %d: %.120s", job.ChatID, text)
 	} else {
-		full := header + text
+		full := header + htmlEscape(text)
 		if len(full) > maxMessageLength {
-			_ = a.tg.SendFile(ctx, job.ChatID, "schedule.md", []byte(full), "Scheduled task output.")
+			_ = a.tg.SendFile(ctx, job.ChatID, "schedule.md", []byte(header+text), mm.ScheduleFileCaption)
 		} else {
-			_, sendErr = a.tg.SendMessage(ctx, job.ChatID, full, nil)
+			_, sendErr = a.tg.SendMessage(ctx, job.ChatID, full, map[string]any{"parse_mode": "HTML"})
 		}
 	}
 	owner := ai.ExecOwner{ChatKey: job.ChatID, DeliveryChatID: job.ChatID, UserID: job.UserID, Channel: "schedule"}
@@ -105,13 +107,13 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 }
 
 // FormatScheduleList renders jobs for /sched output.
-func FormatScheduleList(jobs []schedule.Job) string {
+func FormatScheduleList(mm i18n.Messages, jobs []schedule.Job) string {
 	if len(jobs) == 0 {
-		return "No scheduled jobs. Ask me to schedule something, e.g. \"every day at 6am WIB check stock prices\"."
+		return mm.SchedNone
 	}
 	lines := make([]string, 0, len(jobs))
 	for _, j := range jobs {
-		lines = append(lines, "• "+j.Describe())
+		lines = append(lines, "• "+htmlEscape(j.Describe()))
 	}
-	return "⏰ Scheduled jobs:\n" + strings.Join(lines, "\n")
+	return mm.SchedListTitle + "\n" + strings.Join(lines, "\n")
 }

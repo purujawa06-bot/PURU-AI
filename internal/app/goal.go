@@ -1,127 +1,176 @@
 package app
 
 import (
-	"os"
-	"path/filepath"
-	"regexp"
-	"strconv"
+	"context"
+	"log"
 	"strings"
-	"unicode/utf8"
+	"time"
 
+	"github.com/purujawa06-bot/PURU-AI/internal/ai"
 	"github.com/purujawa06-bot/PURU-AI/internal/config"
+	goalpkg "github.com/purujawa06-bot/PURU-AI/internal/goal"
+	"github.com/purujawa06-bot/PURU-AI/internal/memory"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
+	"github.com/tmc/langchaingo/llms"
 )
 
-const maxGoalChars = 4000
-
-func goalPath(chatID int64) string {
-	return filepath.Join(config.DefaultDir(), "goal", strconv.FormatInt(chatID, 10)+".txt")
-}
-
-func saveGoal(chatID int64, goal string) error {
-	path := goalPath(chatID)
-	goal = strings.TrimSpace(goal)
-	if goal == "" {
-		return clearGoal(chatID)
-	}
-	if r := []rune(goal); len(r) > maxGoalChars {
-		goal = string(r[:maxGoalChars])
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(goal), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
-func loadGoal(chatID int64) string {
-	b, err := os.ReadFile(goalPath(chatID))
+func loadGoalState(chatID int64) *goalpkg.State {
+	s, err := goalpkg.Load(chatID)
 	if err != nil {
-		return ""
-	}
-	s := strings.TrimSpace(string(b))
-	if r := []rune(s); len(r) > maxGoalChars {
-		s = string(r[:maxGoalChars])
+		log.Printf("[goal] load chat=%d: %v", chatID, err)
+		return nil
 	}
 	return s
 }
 
-func clearGoal(chatID int64) error {
-	if err := os.Remove(goalPath(chatID)); err != nil && !os.IsNotExist(err) {
-		return err
+func loadGoal(chatID int64) string {
+	s := loadGoalState(chatID)
+	if s == nil {
+		return ""
 	}
-	return nil
+	return strings.TrimSpace(s.Objective)
 }
 
-func ensureGoalKept(kept []*messages.Message, goal string) []*messages.Message {
-	goal = strings.TrimSpace(goal)
-	if goal == "" {
-		return kept
+func saveGoal(chatID int64, objective string) error {
+	objective = strings.TrimSpace(objective)
+	if objective == "" {
+		return goalpkg.Clear(chatID)
 	}
-	for _, m := range kept {
-		if m != nil && m.Role == "user" && strings.Contains(m.Text(), "PINNED USER GOAL") && strings.Contains(m.Text(), goal) {
-			return kept
+	s := goalpkg.NewState(objective, config.DefaultGoalMaxRounds)
+	return goalpkg.Save(chatID, s)
+}
+
+func clearGoal(chatID int64) error {
+	return goalpkg.Clear(chatID)
+}
+
+func ensureGoalKept(kept []*messages.Message, objective string) []*messages.Message {
+	return memory.EnsureGoalInHistory(kept, objective)
+}
+
+func (a *App) goalCfg() config.GoalConfig {
+	if a == nil || a.cfg == nil {
+		return config.GoalConfig{Enabled: boolPtr(true), MaxRounds: config.DefaultGoalMaxRounds, MaxStalls: config.DefaultGoalMaxStalls}
+	}
+	return a.cfg.EffectiveGoalConfig()
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+func (a *App) goalModel(opts *ai.ProcessOptions) llms.Model {
+	if a == nil || a.agent == nil {
+		return nil
+	}
+	gc := a.goalCfg()
+	if m := strings.TrimSpace(gc.Model); m != "" {
+		if a.agent.Models != nil {
+			if resolved, _, _ := a.agent.Models.Resolve(m); resolved != nil {
+				return resolved
+			}
 		}
 	}
-	gm := &messages.Message{Role: "user"}
-	messages.SetContentString(gm, "PINNED USER GOAL (verbatim, do not narrow):\n"+goal)
-	return append([]*messages.Message{gm}, kept...)
+	if opts != nil && strings.TrimSpace(opts.Model) != "" {
+		return a.agent.ModelFor(opts)
+	}
+	return a.agent.DefaultModel()
 }
 
-var socialGoalExact = map[string]struct{}{
-	"apa kabar": {}, "apa kabar?": {}, "gimana kabar": {}, "gmn kabar": {},
-	"halo": {}, "hai": {}, "hi": {}, "hello": {}, "hey": {}, "yo": {},
-	"p": {}, "ping": {}, "tes": {}, "test": {},
-	"makasih": {}, "terima kasih": {}, "thanks": {}, "thank you": {}, "thx": {}, "tq": {},
-	"ok": {}, "oke": {}, "okay": {}, "okey": {}, "sip": {}, "siap": {}, "baik": {}, "noted": {},
-	"lanjut": {}, "lanjutkan": {}, "continue": {}, "go on": {}, "gas": {}, "oke lanjut": {},
-	"ya": {}, "iya": {}, "yup": {}, "yoi": {}, "betul": {}, "benar": {},
-	"tidak": {}, "nggak": {}, "gak": {}, "no": {}, "nope": {},
-	"wkwk": {}, "haha": {}, "hehe": {}, "lol": {}, "wkwkwk": {},
-	"mantap": {}, "nice": {}, "good": {}, "great": {}, "keren": {},
-	"assalamualaikum": {}, "salam": {},
-}
-
-var taskCueRe = regexp.MustCompile(`(?i)\b(buat|bikin|tolong|coba|cek|periksa|perbaiki|fix|debug|kirim|kirimkan|upload|unduh|download|simpan|save|cari|carikan|temukan|find|search|jelaskan|explain|analisa|analisis|analyze|update|ubah|ganti|hapus|delete|remove|refactor|build|deploy|test|install|tulis|tuliskan|susun|ringkas|summarize|review|bandingkan|compare|migrasi|migrate|implement|tambahkan|add|buatkan)\b`)
-var pathOrURLRe = regexp.MustCompile(`(?i)(https?://|[a-z]:[\/]|/[^\s]+|[\w./-]+\.(go|js|ts|tsx|py|md|json|yaml|yml|toml|txt|sh|bat|ps1|java|kt|rs|c|cpp|h|sql|html|css|csv))`)
-
-// isTaskGoal reports whether msg should replace the pinned goal. Short
-// social/ack messages keep the existing goal so small talk doesn't drift a
-// long-running task.
-func isTaskGoal(msg string) bool {
-	msg = strings.TrimSpace(msg)
+func (a *App) classifyAndUpdateGoal(ctx context.Context, chatID int64, userMessage string, opts *ai.ProcessOptions) (*goalpkg.State, error) {
+	gc := a.goalCfg()
+	if !gc.GoalEnabled() {
+		return loadGoalState(chatID), nil
+	}
+	msg := strings.TrimSpace(userMessage)
 	if msg == "" {
-		return false
+		return loadGoalState(chatID), nil
 	}
-	norm := strings.ToLower(strings.Join(strings.Fields(msg), " "))
-	norm = strings.Trim(norm, "!.?,;:()[]{}\"'`")
-	if _, ok := socialGoalExact[norm]; ok {
-		return false
+	current := loadGoalState(chatID)
+	model := a.goalModel(opts)
+	if model == nil {
+		// No model available: keep existing goal, do not guess.
+		return current, nil
 	}
-	if utf8.RuneCountInString(msg) >= 15 {
-		return true
+	currentObj := ""
+	if current != nil {
+		currentObj = current.Objective
 	}
-	if taskCueRe.MatchString(msg) {
-		return true
+	res, err := goalpkg.Classify(ctx, model, currentObj, msg)
+	if err != nil {
+		log.Printf("[goal] classify chat=%d: %v", chatID, err)
+		return current, nil
 	}
-	if pathOrURLRe.MatchString(msg) {
-		return true
+	now := time.Now().UnixMilli()
+	switch res.Action {
+	case "clear":
+		if err := goalpkg.Clear(chatID); err != nil {
+			log.Printf("[goal] clear chat=%d: %v", chatID, err)
+		}
+		return nil, nil
+	case "keep":
+		if current == nil {
+			// Classifier shouldn't return keep with no goal, but be safe.
+			st := goalpkg.NewState(res.Objective, gc.MaxRounds)
+			st.UpdatedAt = now
+			_ = goalpkg.Save(chatID, st)
+			return st, nil
+		}
+		if strings.TrimSpace(res.Objective) != "" {
+			current.Objective = res.Objective
+		}
+		if current.Status != goalpkg.StatusActive {
+			current.Status = goalpkg.StatusActive
+			current.Rounds = 0
+			current.Stalls = 0
+			current.Reason = ""
+		}
+		current.MaxRounds = gc.MaxRounds
+		current.UpdatedAt = now
+		_ = goalpkg.Save(chatID, current)
+		return current, nil
+	default: // new
+		obj := strings.TrimSpace(res.Objective)
+		if obj == "" {
+			obj = strings.TrimSpace(msg)
+		}
+		st := goalpkg.NewState(obj, gc.MaxRounds)
+		st.UpdatedAt = now
+		_ = goalpkg.Save(chatID, st)
+		return st, nil
 	}
-	// Very short unknown messages are treated as social/ack.
-	return utf8.RuneCountInString(norm) > 8
 }
 
-// updateGoalIfTask stores msg as the pinned goal when it looks like a task,
-// or when no goal exists yet (first message seeds the goal).
-func updateGoalIfTask(chatID int64, msg string) {
-	msg = strings.TrimSpace(msg)
-	if msg == "" {
-		return
+func (a *App) judgeGoal(ctx context.Context, chatID int64, st *goalpkg.State, history []*messages.Message, userMessage string, assistant []*messages.Message, opts *ai.ProcessOptions) (goalpkg.JudgeResult, error) {
+	gc := a.goalCfg()
+	_ = chatID
+	if !gc.GoalEnabled() || st == nil {
+		return goalpkg.JudgeResult{Verdict: "done", Reason: "goal disabled"}, nil
 	}
-	if loadGoal(chatID) == "" || isTaskGoal(msg) {
-		_ = saveGoal(chatID, msg)
+	model := a.goalModel(opts)
+	if model == nil {
+		return goalpkg.JudgeResult{}, nil
 	}
+	conv := goalpkg.FormatConversation(history, userMessage, assistant)
+	return goalpkg.Judge(ctx, model, st.Objective, conv)
+}
+
+func sameReason(a, b string) bool {
+	normalize := func(s string) string {
+		return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")
+	}
+	aa, bb := normalize(a), normalize(b)
+	return aa != "" && aa == bb
+}
+
+func hasToolCall(msgs []*messages.Message) bool {
+	for _, m := range msgs {
+		if m == nil || m.Role != "assistant" {
+			continue
+		}
+		for _, p := range messages.ContentParts(m) {
+			if p.Type() == "tool-call" {
+				return true
+			}
+		}
+	}
+	return false
 }

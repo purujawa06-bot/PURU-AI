@@ -13,6 +13,7 @@ import (
 	"github.com/purujawa06-bot/PURU-AI/internal/ai"
 	"github.com/purujawa06-bot/PURU-AI/internal/config"
 	"github.com/purujawa06-bot/PURU-AI/internal/history"
+	"github.com/purujawa06-bot/PURU-AI/internal/i18n"
 	"github.com/purujawa06-bot/PURU-AI/internal/memory"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/purujawa06-bot/PURU-AI/internal/telegram"
@@ -20,30 +21,30 @@ import (
 )
 
 func TestIsCommandMenu(t *testing.T) {
-	for _, c := range []string{"/help", "/help@bot", "/clear", "/token", "/stop", "/stop@bot", "/sched", "/sched remove abc", "/skills", "/model", "/model@bot", "/model gemini-flash"} {
+	for _, c := range []string{"/help", "/menu", "/help@bot", "/clear", "/token", "/stop", "/stop@bot", "/sched", "/sched remove abc", "/skills", "/model", "/model@bot", "/model gemini-flash", "/goal"} {
 		if !isCommand(c) {
-			t.Errorf("%q harus dikenali sebagai command", c)
+			t.Errorf("%q should be recognized as command", c)
 		}
 	}
-	for _, c := range []string{"/start", "/menu", "/reset", "halo"} {
+	for _, c := range []string{"/start", "/reset", "halo"} {
 		if isCommand(c) {
-			t.Errorf("%q tidak boleh jadi command lagi", c)
+			t.Errorf("%q should not be recognized as command", c)
 		}
 	}
 }
 
 func TestTokenInfoPercent(t *testing.T) {
-	got := tokenInfo(15000, 30000, 40000, true, 75, 10, 4000)
+	got := tokenInfo(i18n.M(i18n.EN), 15000, 30000, 40000, true, 75, 10, 4000)
 	if !strings.Contains(got, "15,000 / 30,000") || !strings.Contains(got, "50.0%") {
 		t.Fatalf("got %q", got)
 	}
-	if !strings.Contains(got, "40,000 (asumsi)") {
+	if !strings.Contains(got, "40,000") || !strings.Contains(strings.ToLower(got), "assumed") {
 		t.Fatalf("missing window: %q", got)
 	}
-	if !strings.Contains(got, "Ringkas di 30,000 (75%)") || !strings.Contains(got, "simpan 4,000 terbaru (10%)") {
+	if !strings.Contains(got, "30,000") || !strings.Contains(got, "75%") || !strings.Contains(got, "4,000") || !strings.Contains(got, "10%") {
 		t.Fatalf("missing policy: %q", got)
 	}
-	got = tokenInfo(0, 30000, 40000, true, 75, 10, 4000)
+	got = tokenInfo(i18n.M(i18n.EN), 0, 30000, 40000, true, 75, 10, 4000)
 	if !strings.Contains(got, "0 / 30,000") || !strings.Contains(got, "0.0%") {
 		t.Fatalf("got %q", got)
 	}
@@ -255,14 +256,14 @@ func TestFormatSkillsList(t *testing.T) {
 		{Name: "find-skills", Description: "Discover skills"},
 		{Name: "skill-creator", Description: "Author skills"},
 	}
-	got := FormatSkillsList(installed, []string{"find-skills"})
-	if !strings.Contains(got, "● find-skills") || !strings.Contains(got, "○ skill-creator") {
+	got := FormatSkillsList(i18n.M(i18n.EN), installed, []string{"find-skills"})
+	if !strings.Contains(got, "●") || !strings.Contains(got, "find-skills") || !strings.Contains(got, "○") || !strings.Contains(got, "skill-creator") {
 		t.Fatalf("marks wrong: %q", got)
 	}
-	if !strings.Contains(got, "Active: find-skills") {
+	if !strings.Contains(got, "Active") || !strings.Contains(got, "find-skills") {
 		t.Fatalf("active missing: %q", got)
 	}
-	if got := FormatSkillsList(nil, nil); !strings.Contains(got, "No skills installed") {
+	if got := FormatSkillsList(i18n.M(i18n.EN), nil, nil); !strings.Contains(got, "No skills installed") {
 		t.Fatalf("empty must hint install: %q", got)
 	}
 }

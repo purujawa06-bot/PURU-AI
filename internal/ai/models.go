@@ -169,23 +169,23 @@ func (r *ModelRegistry) Has(name string) bool {
 // default when empty/unknown). The bool reports whether a named model was found.
 func (r *ModelRegistry) ToolsMethodFor(name string) (config.ToolsMethod, bool) {
 	if r == nil {
-		return config.ToolsNative, false
+		return config.ToolsPuru, false
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if strings.TrimSpace(name) != "" {
 		if info, ok := r.info[strings.ToLower(strings.TrimSpace(name))]; ok {
 			if info.ToolsMethod == "" {
-				return config.ToolsNative, true
+				return config.ToolsPuru, true
 			}
 			return info.ToolsMethod, true
 		}
 	}
 	if info, ok := r.info[strings.ToLower(r.default_)]; ok {
 		if info.ToolsMethod == "" {
-			return config.ToolsNative, strings.TrimSpace(name) == ""
+			return config.ToolsPuru, strings.TrimSpace(name) == ""
 		}
 		return info.ToolsMethod, strings.TrimSpace(name) == ""
 	}
-	return config.ToolsNative, strings.TrimSpace(name) == ""
+	return config.ToolsPuru, strings.TrimSpace(name) == ""
 }

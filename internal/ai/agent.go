@@ -636,6 +636,11 @@ func (a *Agent) DefaultModel() llms.Model {
 	return a.modelFor(nil)
 }
 
+// ModelFor returns the resolved model for the given options.
+func (a *Agent) ModelFor(opts *ProcessOptions) llms.Model {
+	return a.modelFor(opts)
+}
+
 func (a *Agent) modelFor(opts *ProcessOptions) llms.Model {
 	if a == nil {
 		return nil
@@ -655,7 +660,7 @@ func (a *Agent) modelFor(opts *ProcessOptions) llms.Model {
 
 func (a *Agent) toolsMethodFor(opts *ProcessOptions) config.ToolsMethod {
 	if a == nil || a.Models == nil {
-		return config.ToolsNative
+		return config.ToolsPuru
 	}
 	name := ""
 	if opts != nil {

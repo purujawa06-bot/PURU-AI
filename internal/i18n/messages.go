@@ -1,0 +1,335 @@
+// Package i18n provides UI/command message catalogs for PURU-AI.
+package i18n
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Lang is a supported UI language.
+type Lang string
+
+const (
+	EN Lang = "en"
+	ID Lang = "id"
+)
+
+// Normalize canonicalizes a language code. Empty/unknown defaults to English.
+func Normalize(s string) Lang {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "id", "indonesia", "id-id", "in":
+		return ID
+	default:
+		return EN
+	}
+}
+
+// Messages contains UI strings for one language.
+type Messages struct {
+	Lang Lang
+
+	Unauthorized          string
+	GroupAIHint           string
+	Busy                  string
+	Queued                string
+	StopStopped           string
+	StopNone              string
+	HistoryCleared        string
+	DownloadFailed        func(err string) string
+	ResponseTooLongNotice string
+	ResponseTooLongFile   string
+	Thinking              string
+	Compacting            string
+
+	Help        string
+	MenuCommand string
+	HelpCommand string
+
+	TokenTitle     string
+	TokenUsage     func(used, limit, pct, left string) string
+	TokenWindow    func(window string, assumed bool) string
+	TokenPolicy    func(compactAt, compactAtPct, keep, keepPct string) string
+	TokenRemaining func(left string) string
+	TokenAssumed   string
+
+	GoalNone         string
+	GoalShow         func(objective, status, reason string, rounds, maxRounds int) string
+	GoalSet          string
+	GoalCleared      string
+	GoalPaused       string
+	GoalResumed      string
+	GoalComplete     string
+	GoalLimit        func(maxRounds int) string
+	GoalStalled      func(reason string) string
+	GoalBlocked      func(reason string) string
+	GoalPausedByUser string
+	GoalNoActive     string
+	GoalNoPaused     string
+	GoalNoGoal       string
+	GoalUsage        string
+	GoalSaveFailed   func(err string) string
+	GoalDisabled     string
+
+	ModelNotConfigured string
+	ModelListTitle     string
+	ModelListHint      string
+	ModelReset         func(name string) string
+	ModelUnknown       func(name string) string
+	ModelSet           func(name string) string
+	ModelSaveFailed    func(err string) string
+
+	SchedUnavailable func(err string) string
+	SchedRemoved     func(id string) string
+	SchedRemoveFail  func(err string) string
+	SchedListFail    func(err string) string
+	SchedNone        string
+	SchedListTitle   string
+
+	SkillsUnavailable func(err string) string
+	SkillsNone        string
+	SkillsTitle       func(installed, active int) string
+	SkillsActive      func(names string) string
+	SkillsNoActive    string
+
+	ScheduleEmptyOutput string
+	ScheduleFileCaption string
+}
+
+// M returns the message catalog for lang.
+func M(lang Lang) Messages {
+	if lang == ID {
+		return indonesian
+	}
+	return english
+}
+
+var english = Messages{
+	Lang:           EN,
+	Unauthorized:   "⛔ <b>Access denied.</b>\nYou are not registered to use this bot.",
+	GroupAIHint:    "Use <code>/ai &lt;question&gt;</code> to ask me in this group.",
+	Busy:           "⏳ I’m still processing your previous message. Please wait a moment.",
+	Queued:         "📝 Message received. I’ll include it in the current task.",
+	StopStopped:    "⏹️ <b>Stopped.</b>\nThe running task has been cancelled.",
+	StopNone:       "No task is currently running.",
+	HistoryCleared: "✅ <b>History cleared.</b>",
+	DownloadFailed: func(err string) string {
+		return "⛔ <b>Failed to download the uploaded file.</b>\n<code>" + htmlEscape(err) + "</code>"
+	},
+	ResponseTooLongNotice: "⚠️ The response is too long and was sent as a file.",
+	ResponseTooLongFile:   "Full response.",
+	Thinking:              "⏳ <i>Working…</i>",
+	Compacting:            "🗜️ <i>Compacting memory…</i>",
+	MenuCommand:           "menu",
+	HelpCommand:           "help",
+	Help: strings.Join([]string{
+		"<b>PURU-AI</b>",
+		"Send any message to start a conversation.",
+		"",
+		"<b>Commands</b>",
+		"<code>/menu</code> — Show this menu",
+		"<code>/clear</code> — Clear history and goal",
+		"<code>/token</code> — Show token usage",
+		"<code>/stop</code> — Stop the running task",
+		"<code>/model</code> — List or switch AI model",
+		"<code>/goal</code> — Show, set, pause, resume, or clear goal",
+		"<code>/sched</code> — List scheduled jobs",
+		"<code>/skills</code> — List installed skills",
+		"",
+		"<b>Groups</b>",
+		"Use <code>/ai &lt;question&gt;</code> to ask a question.",
+	}, "\n"),
+	TokenTitle: "📊 <b>Token Usage</b>",
+	TokenUsage: func(used, limit, pct, left string) string {
+		return "<b>Memory:</b> <code>" + used + " / " + limit + "</code> (" + pct + ")"
+	},
+	TokenWindow: func(window string, assumed bool) string {
+		s := "<b>Context window:</b> <code>" + window + "</code>"
+		if assumed {
+			s += " <i>(assumed)</i>"
+		}
+		return s
+	},
+	TokenPolicy: func(compactAt, compactAtPct, keep, keepPct string) string {
+		return "<b>Compaction:</b> at <code>" + compactAt + "</code> (" + compactAtPct + "%), keep <code>" + keep + "</code> (" + keepPct + "%)"
+	},
+	TokenRemaining: func(left string) string { return "<b>Remaining before compaction:</b> <code>" + left + "</code>" },
+	TokenAssumed:   "assumed",
+
+	GoalNone: "No goal is currently set. Use <code>/goal &lt;text&gt;</code> to set one.",
+	GoalShow: func(objective, status, reason string, rounds, maxRounds int) string {
+		b := strings.Builder{}
+		b.WriteString("🎯 <b>Goal</b>\n")
+		b.WriteString("<b>Status:</b> <code>" + htmlEscape(status) + "</code>\n")
+		b.WriteString("<b>Rounds:</b> <code>" + fmt.Sprintf("%d/%d", rounds, maxRounds) + "</code>\n")
+		if strings.TrimSpace(reason) != "" {
+			b.WriteString("<b>Last reason:</b> " + htmlEscape(reason) + "\n")
+		}
+		b.WriteString("\n<b>Objective</b>\n" + htmlEscape(objective))
+		return b.String()
+	},
+	GoalSet:      "🎯 <b>Goal set.</b> Starting now.",
+	GoalCleared:  "✅ <b>Goal cleared.</b>",
+	GoalPaused:   "⏸️ <b>Goal paused.</b>",
+	GoalResumed:  "▶️ <b>Goal resumed.</b>",
+	GoalComplete: "✅ <b>Goal achieved.</b>",
+	GoalLimit: func(maxRounds int) string {
+		return "⏸️ <b>Goal paused.</b>\nReached the limit of " + fmt.Sprintf("%d", maxRounds) + " rounds."
+	},
+	GoalStalled: func(reason string) string {
+		return "⏸️ <b>Goal paused.</b>\nNot making progress: " + htmlEscape(reason)
+	},
+	GoalBlocked:      func(reason string) string { return "⚠️ <b>Goal blocked.</b>\n" + htmlEscape(reason) },
+	GoalPausedByUser: "Paused by the user.",
+	GoalNoActive:     "No active goal to pause.",
+	GoalNoPaused:     "No paused goal to resume.",
+	GoalNoGoal:       "No goal is set.",
+	GoalUsage:        "Usage: <code>/goal &lt;objective&gt;</code> | <code>pause</code> | <code>resume</code> | <code>clear</code>",
+	GoalSaveFailed: func(err string) string {
+		return "⛔ <b>Failed to save goal.</b>\n<code>" + htmlEscape(err) + "</code>"
+	},
+	GoalDisabled: "Goal automation is disabled in config (<code>goal.enabled=false</code>).",
+
+	ModelNotConfigured: "Model registry is not configured.",
+	ModelListTitle:     "<b>Models</b>",
+	ModelListHint:      "Use <code>/model &lt;name&gt;</code> to switch. Use <code>/model default</code> to reset.",
+	ModelReset:         func(name string) string { return "✅ Model reset to default: <code>" + htmlEscape(name) + "</code>" },
+	ModelUnknown:       func(name string) string { return "Unknown model: <code>" + htmlEscape(name) + "</code>" },
+	ModelSet:           func(name string) string { return "✅ Model set to <code>" + htmlEscape(name) + "</code>" },
+	ModelSaveFailed:    func(err string) string { return "⛔ Failed to save model: <code>" + htmlEscape(err) + "</code>" },
+
+	SchedUnavailable: func(err string) string { return "Schedule unavailable: <code>" + htmlEscape(err) + "</code>" },
+	SchedRemoved:     func(id string) string { return "✅ Removed job <code>" + htmlEscape(id) + "</code>." },
+	SchedRemoveFail:  func(err string) string { return "Cannot remove job: <code>" + htmlEscape(err) + "</code>" },
+	SchedListFail:    func(err string) string { return "Cannot list jobs: <code>" + htmlEscape(err) + "</code>" },
+	SchedNone:        "No scheduled jobs.\nAsk me to schedule something, e.g. <i>\"every day at 06:00 check stock prices\"</i>.",
+	SchedListTitle:   "⏰ <b>Scheduled Jobs</b>",
+
+	SkillsUnavailable: func(err string) string { return "Skills unavailable: <code>" + htmlEscape(err) + "</code>" },
+	SkillsNone:        "No skills installed. Ask me to find one, e.g. <i>\"find a skill for PDF\"</i>.",
+	SkillsTitle: func(installed, active int) string {
+		return fmt.Sprintf("🧩 <b>Skills</b> (%d installed, %d active)", installed, active)
+	},
+	SkillsActive:   func(names string) string { return "<b>Active:</b> " + htmlEscape(names) },
+	SkillsNoActive: "No active skills. Use <code>use_skill</code> or list skills in <code>AGENTS.md</code> frontmatter.",
+
+	ScheduleEmptyOutput: "Scheduled task finished with no output.",
+	ScheduleFileCaption: "Scheduled task output.",
+}
+
+var indonesian = Messages{
+	Lang:           ID,
+	Unauthorized:   "⛔ <b>Akses ditolak.</b>\nAnda tidak terdaftar untuk menggunakan bot ini.",
+	GroupAIHint:    "Gunakan <code>/ai &lt;pertanyaan&gt;</code> untuk bertanya di grup ini.",
+	Busy:           "⏳ Saya masih memproses pesan sebelumnya. Mohon tunggu sebentar.",
+	Queued:         "📝 Pesan diterima. Saya akan memasukkannya ke tugas yang sedang berjalan.",
+	StopStopped:    "⏹️ <b>Dihentikan.</b>\nTugas yang sedang berjalan telah dibatalkan.",
+	StopNone:       "Tidak ada tugas yang sedang berjalan.",
+	HistoryCleared: "✅ <b>Riwayat dibersihkan.</b>",
+	DownloadFailed: func(err string) string {
+		return "⛔ <b>Gagal mengunduh file.</b>\n<code>" + htmlEscape(err) + "</code>"
+	},
+	ResponseTooLongNotice: "⚠️ Respons terlalu panjang dan dikirim sebagai file.",
+	ResponseTooLongFile:   "Respons lengkap.",
+	Thinking:              "⏳ <i>Sedang bekerja…</i>",
+	Compacting:            "🗜️ <i>Meringkas memori…</i>",
+	MenuCommand:           "menu",
+	HelpCommand:           "help",
+	Help: strings.Join([]string{
+		"<b>PURU-AI</b>",
+		"Kirim pesan apa saja untuk mulai percakapan.",
+		"",
+		"<b>Perintah</b>",
+		"<code>/menu</code> — Tampilkan menu ini",
+		"<code>/clear</code> — Bersihkan riwayat dan goal",
+		"<code>/token</code> — Lihat penggunaan token",
+		"<code>/stop</code> — Hentikan tugas yang berjalan",
+		"<code>/model</code> — Lihat atau ganti model AI",
+		"<code>/goal</code> — Lihat, atur, jeda, lanjutkan, atau hapus goal",
+		"<code>/sched</code> — Daftar jadwal",
+		"<code>/skills</code> — Daftar skill terpasang",
+		"",
+		"<b>Grup</b>",
+		"Gunakan <code>/ai &lt;pertanyaan&gt;</code> untuk bertanya.",
+	}, "\n"),
+	TokenTitle: "📊 <b>Penggunaan Token</b>",
+	TokenUsage: func(used, limit, pct, left string) string {
+		return "<b>Memori:</b> <code>" + used + " / " + limit + "</code> (" + pct + ")"
+	},
+	TokenWindow: func(window string, assumed bool) string {
+		s := "<b>Jendela konteks:</b> <code>" + window + "</code>"
+		if assumed {
+			s += " <i>(asumsi)</i>"
+		}
+		return s
+	},
+	TokenPolicy: func(compactAt, compactAtPct, keep, keepPct string) string {
+		return "<b>Ringkas:</b> pada <code>" + compactAt + "</code> (" + compactAtPct + "%), simpan <code>" + keep + "</code> (" + keepPct + "%)"
+	},
+	TokenRemaining: func(left string) string { return "<b>Sisa sebelum ringkas:</b> <code>" + left + "</code>" },
+	TokenAssumed:   "asumsi",
+
+	GoalNone: "Belum ada goal. Gunakan <code>/goal &lt;teks&gt;</code> untuk mengatur.",
+	GoalShow: func(objective, status, reason string, rounds, maxRounds int) string {
+		b := strings.Builder{}
+		b.WriteString("🎯 <b>Goal</b>\n")
+		b.WriteString("<b>Status:</b> <code>" + htmlEscape(status) + "</code>\n")
+		b.WriteString("<b>Putaran:</b> <code>" + fmt.Sprintf("%d/%d", rounds, maxRounds) + "</code>\n")
+		if strings.TrimSpace(reason) != "" {
+			b.WriteString("<b>Alasan terakhir:</b> " + htmlEscape(reason) + "\n")
+		}
+		b.WriteString("\n<b>Objective</b>\n" + htmlEscape(objective))
+		return b.String()
+	},
+	GoalSet:      "🎯 <b>Goal diatur.</b> Mulai sekarang.",
+	GoalCleared:  "✅ <b>Goal dihapus.</b>",
+	GoalPaused:   "⏸️ <b>Goal dijeda.</b>",
+	GoalResumed:  "▶️ <b>Goal dilanjutkan.</b>",
+	GoalComplete: "✅ <b>Goal tercapai.</b>",
+	GoalLimit: func(maxRounds int) string {
+		return "⏸️ <b>Goal dijeda.</b>\nMencapai batas " + fmt.Sprintf("%d", maxRounds) + " putaran."
+	},
+	GoalStalled: func(reason string) string {
+		return "⏸️ <b>Goal dijeda.</b>\nTidak ada kemajuan: " + htmlEscape(reason)
+	},
+	GoalBlocked:      func(reason string) string { return "⚠️ <b>Goal terblokir.</b>\n" + htmlEscape(reason) },
+	GoalPausedByUser: "Dijeda oleh pengguna.",
+	GoalNoActive:     "Tidak ada goal aktif untuk dijeda.",
+	GoalNoPaused:     "Tidak ada goal yang dijeda untuk dilanjutkan.",
+	GoalNoGoal:       "Belum ada goal.",
+	GoalUsage:        "Penggunaan: <code>/goal &lt;objective&gt;</code> | <code>pause</code> | <code>resume</code> | <code>clear</code>",
+	GoalSaveFailed: func(err string) string {
+		return "⛔ <b>Gagal menyimpan goal.</b>\n<code>" + htmlEscape(err) + "</code>"
+	},
+	GoalDisabled: "Otomasi goal dinonaktifkan di config (<code>goal.enabled=false</code>).",
+
+	ModelNotConfigured: "Registri model belum dikonfigurasi.",
+	ModelListTitle:     "<b>Model</b>",
+	ModelListHint:      "Gunakan <code>/model &lt;nama&gt;</code> untuk mengganti. Gunakan <code>/model default</code> untuk reset.",
+	ModelReset:         func(name string) string { return "✅ Model direset ke default: <code>" + htmlEscape(name) + "</code>" },
+	ModelUnknown:       func(name string) string { return "Model tidak dikenal: <code>" + htmlEscape(name) + "</code>" },
+	ModelSet:           func(name string) string { return "✅ Model diatur ke <code>" + htmlEscape(name) + "</code>" },
+	ModelSaveFailed:    func(err string) string { return "⛔ Gagal menyimpan model: <code>" + htmlEscape(err) + "</code>" },
+
+	SchedUnavailable: func(err string) string { return "Jadwal tidak tersedia: <code>" + htmlEscape(err) + "</code>" },
+	SchedRemoved:     func(id string) string { return "✅ Job <code>" + htmlEscape(id) + "</code> dihapus." },
+	SchedRemoveFail:  func(err string) string { return "Tidak dapat menghapus job: <code>" + htmlEscape(err) + "</code>" },
+	SchedListFail:    func(err string) string { return "Tidak dapat menampilkan jadwal: <code>" + htmlEscape(err) + "</code>" },
+	SchedNone:        "Belum ada jadwal.\nMinta saya menjadwalkan sesuatu, misalnya <i>\"setiap hari jam 06:00 cek harga saham\"</i>.",
+	SchedListTitle:   "⏰ <b>Jadwal</b>",
+
+	SkillsUnavailable: func(err string) string { return "Skill tidak tersedia: <code>" + htmlEscape(err) + "</code>" },
+	SkillsNone:        "Belum ada skill terpasang. Minta saya mencari, misalnya <i>\"cari skill untuk PDF\"</i>.",
+	SkillsTitle: func(installed, active int) string {
+		return fmt.Sprintf("🧩 <b>Skill</b> (%d terpasang, %d aktif)", installed, active)
+	},
+	SkillsActive:   func(names string) string { return "<b>Aktif:</b> " + htmlEscape(names) },
+	SkillsNoActive: "Tidak ada skill aktif. Gunakan <code>use_skill</code> atau daftarkan di frontmatter <code>AGENTS.md</code>.",
+
+	ScheduleEmptyOutput: "Tugas terjadwal selesai tanpa output.",
+	ScheduleFileCaption: "Output tugas terjadwal.",
+}
+
+func htmlEscape(s string) string {
+	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+	return r.Replace(s)
+}

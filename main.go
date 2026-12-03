@@ -83,7 +83,7 @@ func main() {
 		log.Printf("deleteWebhook: %v", err)
 	}
 
-	if err := tg.SetCommands(ctx); err != nil {
+	if err := tg.SetCommands(ctx, cfg.Language()); err != nil {
 		log.Printf("setMyCommands: %v", err)
 	}
 

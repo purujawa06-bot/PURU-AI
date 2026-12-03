@@ -110,11 +110,11 @@ func TestEditMessage(t *testing.T) {
 func TestSetCommands(t *testing.T) {
 	api, done := fakeBot(t, "/setMyCommands", `{"ok":true,"result":true}`, 200)
 	defer done()
-	if err := api.SetCommands(context.Background()); err != nil {
+	if err := api.SetCommands(context.Background(), "en"); err != nil {
 		t.Fatal(err)
 	}
-	cmds := botCommands()
-	want := []string{"help", "clear", "token", "stop", "sched", "skills", "model"}
+	cmds := botCommands("en")
+	want := []string{"menu", "clear", "token", "stop", "model", "goal", "sched", "skills"}
 	if len(cmds) != len(want) {
 		t.Fatalf("menu must have %d commands, got %+v", len(want), cmds)
 	}

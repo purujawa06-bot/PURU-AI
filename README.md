@@ -1,259 +1,311 @@
-# 🤖 PURU-AI
+# PURU-AI
 
 [![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat&logo=go&logoColor=white)](https://golang.org/)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Docker Image](https://img.shields.io/badge/Docker-GHCR-blue?logo=docker&logoColor=white)](https://github.com/purujawa06-bot/PURU-AI/pkgs/container/puru-ai)
 
-**PURU-AI** is a lightweight, high-performance AI assistant for Telegram, engineered in Go. It seamlessly bridges OpenAI-compatible intelligence with a robust local execution engine, providing a powerful, self-hosted workspace operator.
+**PURU-AI** is a lightweight, high-performance AI assistant for Telegram, engineered in Go. It bridges OpenAI-compatible and Gemini models with a local execution engine and workspace memory.
+
+[English](#english) | [Bahasa Indonesia](#bahasa-indonesia)
 
 ---
 
-## ✨ Key Highlights
+## English
 
-- ⚡ **Minimalist & Fast** — Single Go binary with a tiny footprint. No heavy runtimes.
-- 🛠️ **Local Tool Intelligence** — Native file operations, shell execution, and web navigation.
-- 🧠 **Smart Context Management** — Long-term memory via `memory/MEMORY.md` and automated history summarization into `memory/context/`.
-- 🧩 **Skills** — Picoclaw-style `skills/*/SKILL.md` catalog (metadata only in the prompt; the agent reads bodies via `read_file`). Builtins `find-skills` + `skill-creator` are seeded on first run; list more skills in `AGENTS.md` frontmatter (`skills: [...]`) to inject them as Active Skills.
-- 🔄 **Async Process Control** — Manage long-running background tasks with real-time polling and termination.
-- 🔒 **Security First** — Granular workspace restrictions and memory-capped execution.
-- 🐳 **Cloud Ready** — Pre-configured for Docker and GitHub Container Registry (GHCR).
+### Highlights
 
----
+- **Fast & lightweight** — Single Go binary, small footprint.
+- **Local tools** — File operations, shell execution, web fetch/search, scheduled jobs.
+- **Context management** — Long-term memory in `memory/MEMORY.md`, automatic compaction summaries in `memory/context/`.
+- **LLM goal loop** — Detects user goals with an LLM classifier, judges completion after each turn, and continues until done/paused/blocked.
+- **Bilingual UI** — Bot command/menu messages in English (`lang: "en"`) or Indonesian (`lang: "id"`).
+- **Skills** — `skills/*/SKILL.md` catalog with runtime activation.
+- **Security controls** — Workspace restriction, allowed Telegram users, exec memory cap.
 
-## 🏗️ Architecture
+### Architecture
 
 ```mermaid
 graph TD
     User[Telegram User] <--> Engine(PURU-AI Engine)
     Engine <--> LLM{AI Model API}
+    Engine <--> Goal[Goal Classifier/Judge]
     Engine <--> Workspace[Local Workspace]
     Workspace --- Files[File System]
     Workspace --- Shell[Shell Exec]
-    Workspace --- Skills[skills/SKILL.md catalog + Active Skills]
+    Workspace --- Skills[skills/SKILL.md]
     Engine --- State[memory/MEMORY.md + memory/context + History]
 ```
 
-### Workspace layout (picoclaw-style)
+### Install
 
-```text
-<workspace>/
-  AGENTS.md                  # agent identity (AGENT.md accepted as legacy alias)
-  SOUL.md                    # personality and values
-  USER.md                    # user profile
-  memory/MEMORY.md           # long-term memory, written by the agent
-  memory/context/*.md        # conversation summaries, system-managed (newest 20)
-  skills/find-skills/SKILL.md  # builtin: discover + install new skills via skills.sh directory
-  skills/skill-creator/SKILL.md # builtin: author new skills
-  skills/<skill>/SKILL.md    # installed skills
-```
-
-Activate skills per request with `AGENTS.md` frontmatter (bodies injected as Active Skills):
-
-```yaml
----
-skills: [find-skills]
----
-```
-
-Disable skills via `config.json`: `"skills_mode": "off"` drops every skill section from the prompt; `"custom"` with `"skills_allow": [...]` restricts to the allowlist (picoclaw turn-profile-like). Removing a name from frontmatter or deleting `skills/<name>/` also deactivates it.
-
----
-
-## 🚀 Getting Started
-
-### Install via npm (easiest, no web server)
+#### npm (recommended)
 
 ```bash
-npm i -g @rikipurpur/puru-ai
-puru setup        # wizard → writes ~/.puru/config.json
-puru gateway      # run the Telegram bot (long-polling, no /health by default)
-puru gateway --health --port 8080   # opt-in health check for Docker/VPS
-puru chat "halo"  # local debug without Telegram
-puru doctor       # environment report: config, workspace, shell, DNS, HTTPS
-puru fetch -o tool URL   # download with the bot's network stack (no curl needed)
-```
-
-> The npm package downloads the prebuilt `puru` binary from GitHub Releases
-> on postinstall (linux/darwin/windows × amd64/arm64, plus linux/arm untuk
-> Termux Android 32-bit). Releases are built by the **Release** workflow
-> (`verify → tag → build-binaries + docker → GitHub Release → npm publish`),
-> triggered either by pushing a version tag (`git push origin v6.3.0`, `V6.3.0`
-> also accepted) or manually via *Run workflow* with a major/minor/patch bump.
-
-### Termux (Android)
-
-```bash
-pkg install nodejs
 npm i -g @rikipurpur/puru-ai
 puru setup
 puru gateway
 ```
 
-### Deploy with Docker (Recommended)
+Useful commands:
 
 ```bash
-# Option A: inline JSON via CONFIG env (no volume needed for config)
-docker run -d \
-  --name puru-ai \
-  -e CONFIG='{"telegram_bot_token":"your_token_here","model":{"base_url":"https://api.openai.com/v1","api_key":"sk-...","model":"gpt-4o-mini"},"workspace":"/root/.puru/workspace"}' \
-  -v puru-data:/root/.puru \
-  ghcr.io/purujawa06-bot/puru-ai:latest
+puru setup        # interactive wizard, writes ~/.puru/config.json
+puru gateway      # run Telegram bot (long-polling)
+puru gateway --health --port 8080
+puru chat "hello" # local debug without Telegram
+puru doctor       # environment/config report
+puru config check --config ~/.puru/config.json
+puru config normalize --config ~/.puru/config.json --write
+```
 
-# Option B: classic file / single envs
-docker run -d \
-  --name puru-ai \
-  -e TELEGRAM_BOT_TOKEN="your_token_here" \
+#### Docker
+
+```bash
+docker run -d --name puru-ai \
+  -e CONFIG='{"telegram_bot_token":"YOUR_TOKEN","model":{"provider":"openai","base_url":"https://api.openai.com/v1","api_key":"sk-...","default":"gpt-4o-mini","models":[{"name":"gpt-4o-mini","model":"gpt-4o-mini"}]}}' \
   -v puru-data:/root/.puru \
   ghcr.io/purujawa06-bot/puru-ai:latest
 ```
 
-> `CONFIG` = full `config.json` as inline JSON (same shape as `example.config.json`).
-> Precedence: `CONFIG` > `--config` file > `PURU_CONFIG` > default `~/.puru/config.json`.
+Config precedence: `CONFIG` inline JSON > `--config` > `PURU_CONFIG` > `~/.puru/config.json`.
 
-### Local Build
+#### Build from source
 
-1. **Clone & Build:**
-   ```bash
-   git clone https://github.com/purujawa06-bot/PURU-AI.git
-   cd PURU-AI
-   go build -o puru-ai .
-   ```
+```bash
+git clone https://github.com/purujawa06-bot/PURU-AI.git
+cd PURU-AI
+go build -o puru-ai ./cmd/puru
+./puru-ai setup
+./puru-ai gateway
+```
 
-2. **Configure:**
-   ```bash
-   cp example.config.json config.json
-   # Edit config.json with your API keys and workspace path
-   ```
+### Telegram Commands
 
-3. **Run:**
-   ```bash
-   ./puru-ai --config config.json
-   ```
+| Command | Description |
+|---|---|
+| `/menu` or `/help` | Show command menu |
+| `/clear` | Clear history and goal |
+| `/token` | Show token/context usage |
+| `/stop` | Stop the running task |
+| `/model` | List or switch AI model (`/model <name>`, `/model default`) |
+| `/goal` | Show/set/pause/resume/clear goal |
+| `/sched` | List scheduled jobs (`/sched remove <id>`) |
+| `/skills` | List installed/active skills |
 
----
+In groups, use `/ai <question>`.
 
-## 🛠️ Capability Suite
+### Goal Behavior
 
-| Category | Tool | Description |
-| :--- | :--- | :--- |
-| **File System** | `read`, `write`, `edit`, `ls` | Precise file manipulation with fuzzy matching support. |
-| **Execution** | `run_shell_command` | Run blocking or background commands with RAM limits. |
-| **Web** | `search`, `fetch` | Real-time web search and content extraction. |
-| **Telegram** | `sendfile`, `getuser` | Direct interaction with Telegram's API for file sharing. |
-| **Runtime** | `get_env` | System telemetry (OS, Arch, Go version, Memory). |
-| **Schedule** | `manage_schedule` | Picoclaw cron-like tasks: once, every, daily, cron (default Asia/Jakarta). |
+PURU-AI goal mode is LLM-driven:
 
----
+- Every new user message is classified by an LLM (no keyword heuristic).
+- The classifier returns `new`, `keep`, or `clear` with an objective.
+- Small talk is also represented as a goal, e.g. `"apa kabar"` -> `"Menjawab pesan singkat user: apa kabar"`.
+- After each agent turn, an LLM judge returns `done`, `continue`, `blocked`, or `paused`.
+- `continue` runs another turn automatically (max rounds/stalls limited).
+- `done` marks the goal complete and clears it.
+- `/goal <text>` sets a goal and starts immediately (kickoff).
+- `/goal pause`, `/goal resume`, `/goal clear` are supported.
 
-## ⚙️ Configuration
+### Configuration
 
-| Key | Type | Description |
-| :--- | :--- | :--- |
-| `telegram_bot_token` | `string` | Your Telegram Bot API token. |
-| `workspace` | `string` | The root directory for all file operations. |
-| `restrict_workspace` | `bool` | Prevents the AI from accessing files outside the workspace. |
-| `exec_memory_mb` | `int` | Hard RAM limit for executed shell processes. |
-| `timezone` | `string` | IANA timezone for schedules (default `Asia/Jakarta`). |
-
----
-
-## 📱 User Interface
-
-In Telegram, use the following commands:
-- `/help` — List available features.
-- `/clear` — Reset conversation context.
-- `/token` — Monitor token usage and costs.
-- `/stop` — Force-kill the active background session.
-- `/sched` — List scheduled jobs (`/sched remove <id>` deletes one). Ask in chat to schedule, e.g. "every day 6am WIB check stocks".
-- `/skills` - List installed skills (active/installed).
-- `/model` - List or switch the active AI model for your user (`/model <name>`, `/model default`).
-
-### Model config
-
-Format kanonik (satu bentuk). User hanya perlu menjawab dua hal: **jendela model** dan **kebijakan ringkas/simpan**.
+Canonical example: `example.config.json`.
 
 ```json
 {
+  "telegram_bot_token": "your_telegram_bot_token_here",
   "model": {
     "provider": "openai",
     "base_url": "https://api.openai.com/v1",
     "api_key": "sk-replace-with-openai-key",
     "default": "gpt-4o-mini",
     "temperature": 0,
-    "tools_method": "native",
+    "tools_method": "puru",
     "models": [
-      { "name": "gpt-4o-mini", "model": "gpt-4o-mini", "context_window": 128000 },
-      { "name": "gpt-4o", "model": "gpt-4o", "tools_method": "puru" },
-      {
-        "name": "gemini-flash",
-        "provider": "genai",
-        "model": "gemini-2.5-flash",
-        "api_key": "replace-with-gemini-api-key",
-        "tools_method": "morph"
-      }
+      { "name": "gpt-4o-mini", "model": "gpt-4o-mini", "context_window": 128000 }
     ]
   },
-  "compaction": {
-    "compact_at_percent": 75,
-    "keep_percent": 10
-  }
+  "compaction": { "compact_at_percent": 75, "keep_percent": 10 },
+  "lang": "en",
+  "goal": { "enabled": true, "max_rounds": 10, "max_stalls": 3, "model": "" }
 }
 ```
 
-Aturan ringkas:
-- `context_window` (opsional, per model): kapasitas jendela model dalam token.
-- `compaction.compact_at_percent`: saat total request mencapai persen ini dari `context_window`, bot meringkas.
-- `compaction.keep_percent`: setelah ringkas, persen ini dari `context_window` disimpan sebagai percakapan terbaru yang tidak ikut diringkas.
-- Contoh `context_window = 128000`, `compact_at_percent = 75`, `keep_percent = 10`: ringkas di **96.000** token, simpan **12.800** token terbaru.
-- Bila `context_window` kosong, bot memakai asumsi **40.000** token. Dengan default 75/10 hasilnya sama seperti lama: ringkas di **30.000**, simpan **4.000**.
-- `default` menunjuk ke `models[].name`.
-- `models[]` selalu object `{name, model, ...}`. `name` = alias `/model`, `model` = nama model asli.
-- Field level `model` adalah default; entry hanya menulis override (`provider`, `base_url`, `api_key`, `tools_method`, `context_window`).
-- `tools_method`: `native` (function calling API), `puru` (`<puru_call>`), `morph` (MorphXML).
+Important fields:
 
-Config lama (mis. `model.model`, `models` string, `alias`, `apikey`, `history_token_limit`) masih dibaca untuk kompatibilitas, tapi `puru setup` dan normalisasi menulis format kanonik. Cek dan rapikan:
+| Field | Description |
+|---|---|
+| `lang` | UI/command language: `en` or `id` (default `en`). |
+| `model.tools_method` | Default tool protocol: `puru` (default), `native`, or `morph`. Explicit `native` remains native. |
+| `model.models[].context_window` | Model context window for compaction budgeting. |
+| `compaction.compact_at_percent` | Trigger compaction when total request reaches this percent of context window. |
+| `compaction.keep_percent` | Keep this percent of context window as recent tail after compaction. |
+| `goal.enabled` | Enable LLM goal classifier/judge loop. |
+| `goal.max_rounds` | Max continuation rounds (1-50, default 10). |
+| `goal.max_stalls` | Pause after repeated no-progress rounds (default 3). |
+| `goal.model` | Optional model alias for goal classifier/judge; empty uses active/default model. |
 
-```bash
-puru config check --config ~/.puru/config.json
-puru config normalize --config ~/.puru/config.json          # dry-run, secret disamarkan
-puru config normalize --config ~/.puru/config.json --write  # tulis ulang + backup .bak
-```
+Legacy `history_token_limit` is still accepted for backward compatibility and normalized to `compaction`.
 
-Kunci tak dikenal (mis. typo `modes`) dilaporkan sebagai warning saat bot start, dan dianggap error oleh `config check`/`doctor`.
-
----
-### ⏰ Scheduled tasks (Picoclaw cron-like)
-
-- Types: `once` (`run_once_at`, e.g. `18:00`), `every` (`every_seconds`, min 60), `daily` (`daily_time HH:MM` + optional `weekdays mon,tue`), `cron` (`cron_expr`, 5 fields).
-- Timezone defaults to `Asia/Jakarta` (WIB); override per job or via `timezone` in `config.json`.
-- Limits: `end_at` / `days` (run only a few days), `max_runs` (run N times). One-shot jobs auto-delete after firing.
-- Storage: `<workspace>/schedule/jobs.json`. Delivery: agent turn posted back to the originating Telegram chat.
-- Examples: "daily 06:00 WIB stock prices", "once 18:00 check GitHub issues". Use `/sched` to list, or the `manage_schedule` AI tool for full control.
-
----
-
-## 🧪 Development
-
-Maintain the codebase with these commands:
+### Development
 
 ```bash
-# Run the test suite
-go test ./...
-
-# Perform static analysis
-go vet ./...
-
-# Format the source code
 gofmt -s -w .
+go vet ./...
+go test ./...
+go build ./...
 ```
 
 ---
 
-## 📜 License
+## Bahasa Indonesia
 
-Distributed under the **MIT License**. See `LICENSE` for details.
+### Sorotan
+
+- **Cepat & ringan** — Satu binary Go, footprint kecil.
+- **Tool lokal** — Operasi file, eksekusi shell, web fetch/search, jadwal.
+- **Manajemen konteks** — Memori jangka panjang di `memory/MEMORY.md`, ringkasan compaction otomatis di `memory/context/`.
+- **Goal loop berbasis LLM** — Mendeteksi goal user lewat classifier LLM, menilai selesai/tidak setelah tiap turn, dan melanjutkan otomatis sampai selesai/paused/blocked.
+- **UI bilingual** — Pesan command/menu bot bisa English (`lang: "en"`) atau Indonesia (`lang: "id"`).
+- **Skills** — Katalog `skills/*/SKILL.md` dengan aktivasi runtime.
+- **Kontrol keamanan** — Pembatasan workspace, allowlist user Telegram, batas RAM exec.
+
+### Arsitektur
+
+```mermaid
+graph TD
+    User[Pengguna Telegram] <--> Engine(PURU-AI Engine)
+    Engine <--> LLM{API Model AI}
+    Engine <--> Goal[Classifier/Judge Goal]
+    Engine <--> Workspace[Workspace Lokal]
+    Workspace --- Files[Sistem File]
+    Workspace --- Shell[Eksekusi Shell]
+    Workspace --- Skills[skills/SKILL.md]
+    Engine --- State[memory/MEMORY.md + memory/context + Riwayat]
+```
+
+### Instalasi
+
+#### npm (disarankan)
+
+```bash
+npm i -g @rikipurpur/puru-ai
+puru setup
+puru gateway
+```
+
+Perintah berguna:
+
+```bash
+puru setup        # wizard interaktif, menulis ~/.puru/config.json
+puru gateway      # jalankan bot Telegram (long-polling)
+puru gateway --health --port 8080
+puru chat "halo"  # debug lokal tanpa Telegram
+puru doctor       # laporan lingkungan/config
+puru config check --config ~/.puru/config.json
+puru config normalize --config ~/.puru/config.json --write
+```
+
+#### Docker
+
+```bash
+docker run -d --name puru-ai \
+  -e CONFIG='{"telegram_bot_token":"TOKEN_ANDA","model":{"provider":"openai","base_url":"https://api.openai.com/v1","api_key":"sk-...","default":"gpt-4o-mini","models":[{"name":"gpt-4o-mini","model":"gpt-4o-mini"}]}}' \
+  -v puru-data:/root/.puru \
+  ghcr.io/purujawa06-bot/puru-ai:latest
+```
+
+Prioritas config: `CONFIG` inline JSON > `--config` > `PURU_CONFIG` > `~/.puru/config.json`.
+
+#### Build dari source
+
+```bash
+git clone https://github.com/purujawa06-bot/PURU-AI.git
+cd PURU-AI
+go build -o puru-ai ./cmd/puru
+./puru-ai setup
+./puru-ai gateway
+```
+
+### Perintah Telegram
+
+| Perintah | Deskripsi |
+|---|---|
+| `/menu` atau `/help` | Tampilkan menu perintah |
+| `/clear` | Bersihkan riwayat dan goal |
+| `/token` | Lihat penggunaan token/konteks |
+| `/stop` | Hentikan tugas yang berjalan |
+| `/model` | Lihat atau ganti model AI (`/model <nama>`, `/model default`) |
+| `/goal` | Lihat/atur/jeda/lanjutkan/hapus goal |
+| `/sched` | Daftar jadwal (`/sched remove <id>`) |
+| `/skills` | Daftar skill terpasang/aktif |
+
+Di grup, gunakan `/ai <pertanyaan>`.
+
+### Perilaku Goal
+
+Mode goal PURU-AI berbasis LLM:
+
+- Setiap pesan user baru diklasifikasikan oleh LLM (tanpa heuristik kata kunci).
+- Classifier mengembalikan `new`, `keep`, atau `clear` beserta objective.
+- Obrolan singkat juga jadi goal, misalnya `"apa kabar"` -> `"Menjawab pesan singkat user: apa kabar"`.
+- Setelah tiap turn agent selesai, judge LLM mengembalikan `done`, `continue`, `blocked`, atau `paused`.
+- `continue` menjalankan turn berikutnya otomatis (dibatasi max rounds/stalls).
+- `done` menandai goal selesai dan menghapus goal.
+- `/goal <text>` mengatur goal dan langsung mulai (kickoff).
+- `/goal pause`, `/goal resume`, `/goal clear` didukung.
+
+### Konfigurasi
+
+Contoh kanonik: `example.config.json`.
+
+```json
+{
+  "telegram_bot_token": "your_telegram_bot_token_here",
+  "model": {
+    "provider": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "api_key": "sk-replace-with-openai-key",
+    "default": "gpt-4o-mini",
+    "temperature": 0,
+    "tools_method": "puru",
+    "models": [
+      { "name": "gpt-4o-mini", "model": "gpt-4o-mini", "context_window": 128000 }
+    ]
+  },
+  "compaction": { "compact_at_percent": 75, "keep_percent": 10 },
+  "lang": "en",
+  "goal": { "enabled": true, "max_rounds": 10, "max_stalls": 3, "model": "" }
+}
+```
+
+Field penting:
+
+| Field | Deskripsi |
+|---|---|
+| `lang` | Bahasa UI/command: `en` atau `id` (default `en`). |
+| `model.tools_method` | Protokol tool default: `puru` (default), `native`, atau `morph`. `native` eksplisit tetap native. |
+| `model.models[].context_window` | Jendela konteks model untuk perhitungan compaction. |
+| `compaction.compact_at_percent` | Trigger ringkas saat total request mencapai persen ini dari context window. |
+| `compaction.keep_percent` | Simpan persen ini dari context window sebagai tail terbaru setelah ringkas. |
+| `goal.enabled` | Aktifkan classifier/judge goal LLM. |
+| `goal.max_rounds` | Maksimal putaran lanjutan (1-50, default 10). |
+| `goal.max_stalls` | Jeda setelah putaran tanpa kemajuan berulang (default 3). |
+| `goal.model` | Alias model opsional untuk classifier/judge goal; kosong = model aktif/default. |
+
+`history_token_limit` lama masih diterima untuk kompatibilitas dan dinormalisasi ke `compaction`.
+
+### Pengembangan
+
+```bash
+gofmt -s -w .
+go vet ./...
+go test ./...
+go build ./...
+```
 
 ---
-<p align="center">Made with Ricky & PuruClaw 🦞</p>
 
+## License
 
+MIT. See `LICENSE`.

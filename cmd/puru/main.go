@@ -103,10 +103,11 @@ Usage:
     Non-interactive env: TELEGRAM_BOT_TOKEN, PURU_PROVIDER, PURU_BASE_URL,
     PURU_API_KEY, PURU_MODEL, PURU_DEFAULT_MODEL, PURU_MODELS,
     PURU_TOOLS_METHOD, PURU_WORKSPACE, PURU_ALLOWED_USERS, PURU_TEMPERATURE,
-    PURU_RESTRICT_WORKSPACE, PURU_TIMEZONE, PURU_MAX_ITERATIONS,
+    PURU_RESTRICT_WORKSPACE, PURU_TIMEZONE, PURU_LANG, PURU_MAX_ITERATIONS,
     PURU_COMPACT_AT_PERCENT, PURU_KEEP_PERCENT, PURU_HISTORY_TOKEN_LIMIT (legacy),
     PURU_TOOLS_PREVIEW, PURU_LOOP_DELAY_SECONDS,
     PURU_EXEC_MEMORY_MB, PURU_SKILLS_MODE, PURU_SKILLS_ALLOW,
+    PURU_GOAL_ENABLED, PURU_GOAL_MAX_ROUNDS, PURU_GOAL_MAX_STALLS, PURU_GOAL_MODEL,
     PURU_HEALTH_HOST, PURU_HEALTH_PORT, PURU_WEBSEARCH_AISTUDIO_ACTIVE,
     PURU_WEBSEARCH_AISTUDIO_MODEL, PURU_WEBSEARCH_AISTUDIO_KEY,
     PURU_WEBSEARCH_EXA_ACTIVE, PURU_WEBSEARCH_EXA_KEY — every wizard field,
@@ -274,6 +275,12 @@ func runSetup(args []string) error {
 	}
 	skillsAllow = envOrList("PURU_SKILLS_ALLOW", skillsAllow)
 	timezone := envOrString("PURU_TIMEZONE", firstNonEmpty(prev.Timezone, config.DefaultTimezone))
+	lang := config.NormalizeLanguage(envOrString("PURU_LANG", firstNonEmpty(prev.Lang, config.DefaultLanguage)))
+	prevGoal := prev.EffectiveGoalConfig()
+	goalEnabled := envOrBool("PURU_GOAL_ENABLED", prevGoal.GoalEnabled())
+	goalMaxRounds := envOrInt("PURU_GOAL_MAX_ROUNDS", prevGoal.MaxRounds)
+	goalMaxStalls := envOrInt("PURU_GOAL_MAX_STALLS", prevGoal.MaxStalls)
+	goalModel := envOrString("PURU_GOAL_MODEL", prevGoal.Model)
 	webActive := envOrBool("PURU_WEBSEARCH_AISTUDIO_ACTIVE", prev.WebSearch.AIStudio.Active)
 	webModel := envOrString("PURU_WEBSEARCH_AISTUDIO_MODEL", firstNonEmpty(prev.WebSearch.AIStudio.Model, "gemini-flash-lite-latest"))
 	webAPIKey := envOrString("PURU_WEBSEARCH_AISTUDIO_KEY", prev.WebSearch.AIStudio.APIKey)
@@ -336,6 +343,13 @@ func runSetup(args []string) error {
 			loopDelay = askInt(in, "Loop delay seconds", loopDelay)
 			execMemory = askInt(in, "Exec memory MB (min 64)", execMemory)
 			timezone = askLine(in, "Timezone (IANA, e.g. Asia/Jakarta)", timezone, false)
+			lang = config.NormalizeLanguage(askLine(in, "Language (en/id)", lang, false))
+
+			section("Goal")
+			goalEnabled = askBool(in, "Goal automation enabled?", goalEnabled)
+			goalMaxRounds = askInt(in, "Goal max rounds (1-50)", goalMaxRounds)
+			goalMaxStalls = askInt(in, "Goal max stalls", goalMaxStalls)
+			goalModel = askLine(in, "Goal model alias (empty = active/default model)", goalModel, false)
 
 			section("Health server")
 			host = askLine(in, "Host", host, false)
@@ -411,6 +425,15 @@ func runSetup(args []string) error {
 			keepPercent = 1
 		}
 	}
+	if goalMaxRounds <= 0 {
+		goalMaxRounds = config.DefaultGoalMaxRounds
+	}
+	if goalMaxRounds > config.MaxGoalMaxRounds {
+		goalMaxRounds = config.MaxGoalMaxRounds
+	}
+	if goalMaxStalls <= 0 {
+		goalMaxStalls = config.DefaultGoalMaxStalls
+	}
 	cfg := map[string]any{
 		"telegram_bot_token":     strings.TrimSpace(token),
 		"telegram_allowed_users": allowedUsers,
@@ -438,6 +461,13 @@ func runSetup(args []string) error {
 		"skills_mode":        strings.TrimSpace(skillsMode),
 		"skills_allow":       skillsAllow,
 		"timezone":           strings.TrimSpace(timezone),
+		"lang":               config.NormalizeLanguage(lang),
+		"goal": map[string]any{
+			"enabled":    goalEnabled,
+			"max_rounds": goalMaxRounds,
+			"max_stalls": goalMaxStalls,
+			"model":      strings.TrimSpace(goalModel),
+		},
 		"web_search": map[string]any{
 			"aistudio": map[string]any{
 				"active":  webActive,
@@ -473,6 +503,11 @@ func runSetup(args []string) error {
 			[2]string{"exec_memory_mb", strconv.Itoa(execMemory)},
 			[2]string{"temperature", strconv.FormatFloat(temperature, 'g', -1, 64)},
 			[2]string{"timezone", strings.TrimSpace(timezone)},
+			[2]string{"lang", config.NormalizeLanguage(lang)},
+			[2]string{"goal.enabled", boolText(goalEnabled)},
+			[2]string{"goal.max_rounds", strconv.Itoa(goalMaxRounds)},
+			[2]string{"goal.max_stalls", strconv.Itoa(goalMaxStalls)},
+			[2]string{"goal.model", strings.TrimSpace(goalModel)},
 			[2]string{"health", strings.TrimSpace(host) + ":" + strconv.Itoa(port)},
 			[2]string{"skills_mode", skillsMode},
 			[2]string{"skills_allow", listText(skillsAllow)},
@@ -890,7 +925,7 @@ func runGateway(args []string) error {
 	if err := tg.DeleteWebhook(ctx, true); err != nil {
 		log.Printf("deleteWebhook: %v", err)
 	}
-	if err := tg.SetCommands(ctx); err != nil {
+	if err := tg.SetCommands(ctx, cfg.Language()); err != nil {
 		log.Printf("setMyCommands: %v", err)
 	}
 

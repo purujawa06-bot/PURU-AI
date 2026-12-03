@@ -99,6 +99,20 @@ func Normalize(raw []byte, opts NormalizeOptions) ([]byte, error) {
 		root["compaction"] = comp
 		delete(root, "history_token_limit")
 	}
+	if langRaw, ok := root["lang"]; ok {
+		normalized, err := normalizeLangRaw(langRaw)
+		if err != nil {
+			return nil, err
+		}
+		root["lang"] = normalized
+	}
+	if goalRaw, ok := root["goal"]; ok {
+		normalized, err := normalizeGoalRaw(goalRaw, opts)
+		if err != nil {
+			return nil, err
+		}
+		root["goal"] = normalized
+	}
 	if opts.DropUnknown {
 		dropUnknownRoot(root)
 	}
@@ -129,12 +143,21 @@ var knownRootKeys = map[string]bool{
 	"skills_mode":            true,
 	"skills_allow":           true,
 	"timezone":               true,
+	"lang":                   true,
+	"goal":                   true,
 	"web_search":             true,
 }
 
 var knownCompactionKeys = map[string]bool{
 	"compact_at_percent": true,
 	"keep_percent":       true,
+}
+
+var knownGoalKeys = map[string]bool{
+	"enabled":    true,
+	"max_rounds": true,
+	"max_stalls": true,
+	"model":      true,
 }
 
 var knownModelKeys = map[string]bool{
@@ -184,6 +207,9 @@ func inspectRoot(root map[string]json.RawMessage, r *Report) {
 			r.Unknown = append(r.Unknown, k)
 		}
 	}
+	if raw, ok := root["lang"]; ok {
+		inspectLang(raw, r)
+	}
 	if raw, ok := root["model"]; ok {
 		inspectModel(raw, r)
 	}
@@ -193,7 +219,23 @@ func inspectRoot(root map[string]json.RawMessage, r *Report) {
 	if raw, ok := root["compaction"]; ok {
 		inspectCompaction(raw, r)
 	}
+	if raw, ok := root["goal"]; ok {
+		inspectGoal(raw, r)
+	}
 	inspectHistoryBudget(root, r)
+}
+
+func inspectLang(raw json.RawMessage, r *Report) {
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		r.Legacy = append(r.Legacy, "lang (invalid)")
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "en", "id", "indonesia", "id-id", "in":
+	default:
+		r.Legacy = append(r.Legacy, fmt.Sprintf("lang=%q (supported: en, id)", s))
+	}
 }
 
 func inspectHistoryBudget(root map[string]json.RawMessage, r *Report) {
@@ -234,6 +276,30 @@ func inspectCompaction(raw json.RawMessage, r *Report) {
 	}
 	if compactAt > 0 && keep > 0 && keep >= compactAt {
 		r.Legacy = append(r.Legacy, "compaction.keep_percent (must be less than compact_at_percent)")
+	}
+}
+
+func inspectGoal(raw json.RawMessage, r *Report) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return
+	}
+	for k := range m {
+		if !knownGoalKeys[k] {
+			r.Unknown = append(r.Unknown, "goal."+k)
+		}
+	}
+	if v, ok := m["max_rounds"]; ok {
+		var n int
+		if err := json.Unmarshal(v, &n); err != nil || n < 0 || n > MaxGoalMaxRounds {
+			r.Legacy = append(r.Legacy, "goal.max_rounds (invalid; expected 1-50)")
+		}
+	}
+	if v, ok := m["max_stalls"]; ok {
+		var n int
+		if err := json.Unmarshal(v, &n); err != nil || n < 0 {
+			r.Legacy = append(r.Legacy, "goal.max_stalls (invalid; expected >=1)")
+		}
 	}
 }
 
@@ -343,6 +409,11 @@ func dropUnknownRoot(root map[string]json.RawMessage) {
 	if raw, ok := root["compaction"]; ok {
 		if normalized, err := dropUnknownCompaction(raw); err == nil {
 			root["compaction"] = normalized
+		}
+	}
+	if raw, ok := root["goal"]; ok {
+		if normalized, err := dropUnknownGoal(raw); err == nil {
+			root["goal"] = normalized
 		}
 	}
 }
@@ -486,6 +557,58 @@ func dropUnknownCompaction(raw json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(m)
 }
 
+func normalizeLangRaw(raw json.RawMessage) (json.RawMessage, error) {
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		// Keep as-is by marshaling the original string attempt; but invalid JSON type - return error.
+		return nil, fmt.Errorf("lang: %w", err)
+	}
+	return json.Marshal(NormalizeLanguage(s))
+}
+
+func normalizeGoalRaw(raw json.RawMessage, opts NormalizeOptions) (json.RawMessage, error) {
+	var g GoalConfig
+	if err := json.Unmarshal(raw, &g); err != nil {
+		return nil, fmt.Errorf("goal: %w", err)
+	}
+	enabled := g.GoalEnabled()
+	g.Enabled = &enabled
+	if g.MaxRounds <= 0 {
+		g.MaxRounds = DefaultGoalMaxRounds
+	}
+	if g.MaxRounds > MaxGoalMaxRounds {
+		g.MaxRounds = MaxGoalMaxRounds
+	}
+	if g.MaxStalls <= 0 {
+		g.MaxStalls = DefaultGoalMaxStalls
+	}
+	g.Model = strings.TrimSpace(g.Model)
+	b, err := json.Marshal(g)
+	if err != nil {
+		return nil, err
+	}
+	if !opts.DropUnknown {
+		b, err = mergeUnknownFlat(raw, b, knownGoalKeys)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return b, nil
+}
+
+func dropUnknownGoal(raw json.RawMessage) (json.RawMessage, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	for k := range m {
+		if !knownGoalKeys[k] {
+			delete(m, k)
+		}
+	}
+	return json.Marshal(m)
+}
+
 func migrateLegacyHistoryLimit(root map[string]json.RawMessage) (json.RawMessage, error) {
 	limit := 0
 	if raw, ok := root["history_token_limit"]; ok {
@@ -577,7 +700,7 @@ func canonicalModelConfig(mc ModelConfig) ModelConfig {
 	topProvider := mc.DefaultProvider()
 	topMethod := NormalizeToolsMethod(string(mc.ToolsMethod))
 	if topMethod != ToolsNative && topMethod != ToolsPuru && topMethod != ToolsMorph {
-		topMethod = ToolsNative
+		topMethod = ToolsPuru
 	}
 
 	entries := mc.Models

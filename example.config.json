@@ -6,7 +6,7 @@
     "api_key": "sk-replace-with-openai-key",
     "default": "gpt-4o-mini",
     "temperature": 0,
-    "tools_method": "native",
+    "tools_method": "puru",
     "models": [
       {
         "name": "gpt-4o-mini",
@@ -43,6 +43,13 @@
   "skills_mode": "default",
   "skills_allow": [],
   "timezone": "Asia/Jakarta",
+  "lang": "en",
+  "goal": {
+    "enabled": true,
+    "max_rounds": 10,
+    "max_stalls": 3,
+    "model": ""
+  },
   "web_search": {
     "aistudio": {
       "active": false,

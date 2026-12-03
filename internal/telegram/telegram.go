@@ -190,23 +190,36 @@ func (a *API) DeleteWebhook(ctx context.Context, dropPending bool) error {
 	}))
 }
 
-// botCommands is the registered menu: /help, /clear, /token, /stop, /sched, /skills.
-func botCommands() []telego.BotCommand {
+// botCommands returns the Telegram command menu for the selected language.
+func botCommands(lang string) []telego.BotCommand {
+	if strings.ToLower(strings.TrimSpace(lang)) == "id" {
+		return []telego.BotCommand{
+			{Command: "menu", Description: "Tampilkan menu"},
+			{Command: "clear", Description: "Bersihkan riwayat dan goal"},
+			{Command: "token", Description: "Lihat penggunaan token"},
+			{Command: "stop", Description: "Hentikan tugas yang berjalan"},
+			{Command: "model", Description: "Lihat atau ganti model AI"},
+			{Command: "goal", Description: "Lihat, atur, jeda, atau hapus goal"},
+			{Command: "sched", Description: "Daftar jadwal"},
+			{Command: "skills", Description: "Daftar skill terpasang"},
+		}
+	}
 	return []telego.BotCommand{
-		{Command: "help", Description: "Help"},
-		{Command: "clear", Description: "Clear chat history"},
-		{Command: "token", Description: "Memory token usage info"},
-		{Command: "stop", Description: "Stop the running process"},
-		{Command: "sched", Description: "List scheduled jobs"},
-		{Command: "skills", Description: "List installed and active skills"},
+		{Command: "menu", Description: "Show menu"},
+		{Command: "clear", Description: "Clear history and goal"},
+		{Command: "token", Description: "Show token usage"},
+		{Command: "stop", Description: "Stop the running task"},
 		{Command: "model", Description: "List or switch AI model"},
+		{Command: "goal", Description: "Show, set, pause, resume, or clear goal"},
+		{Command: "sched", Description: "List scheduled jobs"},
+		{Command: "skills", Description: "List installed skills"},
 	}
 }
 
 // SetCommands registers the bot menu (non-fatal when it fails).
-func (a *API) SetCommands(ctx context.Context) error {
+func (a *API) SetCommands(ctx context.Context, lang string) error {
 	return wrapErr("setMyCommands", a.bot.SetMyCommands(ctx, &telego.SetMyCommandsParams{
-		Commands: botCommands(),
+		Commands: botCommands(lang),
 	}))
 }
 

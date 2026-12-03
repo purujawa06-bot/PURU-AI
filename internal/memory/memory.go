@@ -59,6 +59,7 @@ Rules:
 - In ## Relevant Files, list at most 15 paths, most important first, as "- ` + "`path`" + `: reason". If none, write "- (none)".
 - In ## Next Move, give an ordered list. If none, write "1. (none)".
 - In sections with no content, write "- (none)" (or "1. (none)" for Next Move).
+- Write the summary in English, even when the conversation is in another language.
 - Do not continue the task, do not call tools, and do not mention the compaction process.
 - Return only the structured summary.
 

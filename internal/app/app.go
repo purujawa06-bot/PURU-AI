@@ -17,7 +17,9 @@ import (
 
 	"github.com/purujawa06-bot/PURU-AI/internal/ai"
 	"github.com/purujawa06-bot/PURU-AI/internal/config"
+	goalpkg "github.com/purujawa06-bot/PURU-AI/internal/goal"
 	"github.com/purujawa06-bot/PURU-AI/internal/history"
+	"github.com/purujawa06-bot/PURU-AI/internal/i18n"
 	"github.com/purujawa06-bot/PURU-AI/internal/memory"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/purujawa06-bot/PURU-AI/internal/prompt"
@@ -27,12 +29,7 @@ import (
 
 const maxMessageLength = 4096
 
-// Status texts for the shared thinking message lifecycle:
-// "thinking" -> "compacting" (during summarize) -> "thinking" (agent run).
-const (
-	thinkingText   = "🤔 ..."
-	compactingText = "🗜️ Compacting memory..."
-)
+// Status messages for the shared thinking message lifecycle are provided by i18n.
 
 type App struct {
 	cfg       *config.Config
@@ -48,6 +45,17 @@ func New(cfg *config.Config, tg *telegram.API, h *history.Store, a *ai.Agent, m 
 	app := &App{cfg: cfg, tg: tg, hist: h, agent: a, mem: m}
 	app.registerBackgroundExecHandler()
 	return app
+}
+
+func (a *App) lang() i18n.Lang {
+	if a == nil || a.cfg == nil {
+		return i18n.EN
+	}
+	return i18n.Normalize(a.cfg.Language())
+}
+
+func (a *App) msg() i18n.Messages {
+	return i18n.M(a.lang())
 }
 
 // busySession is a per-user busy-guard entry. Stored as a pointer so
@@ -122,7 +130,7 @@ func (a *App) Handle(ctx context.Context, upd *telegram.Update) error {
 		if a.tg == nil {
 			return nil
 		}
-		return a.safeReply(ctx, msg, "⛔ Sorry, you are not registered to use this bot.", true)
+		return a.safeReplyHTML(ctx, msg, a.msg().Unauthorized, true)
 	}
 
 	if strings.TrimSpace(msg.Text) == "" && msg.Attachment == nil {
@@ -147,7 +155,7 @@ func (a *App) Handle(ctx context.Context, upd *telegram.Update) error {
 			if a.tg == nil {
 				return nil
 			}
-			return a.safeReply(ctx, msg, "Send /ai <question>.", true)
+			return a.safeReplyHTML(ctx, msg, a.msg().GroupAIHint, true)
 		}
 		userMessage = strings.TrimSpace(rest)
 	} else if isCommand(msg.Text) {
@@ -163,13 +171,11 @@ func (a *App) Handle(ctx context.Context, upd *telegram.Update) error {
 	if !a.tryAcquire(userID, sess) {
 		cancel()
 		if strings.TrimSpace(userMessage) == "" {
-			return a.safeReply(ctx, msg, "⏳ Still processing your previous message, please wait a moment...", true)
+			return a.safeReplyHTML(ctx, msg, a.msg().Busy, true)
 		}
-		updateGoalIfTask(userID, userMessage)
 		ai.EnqueueInjectedUserPrompt(userID, userMessage)
-		return a.safeReply(ctx, msg, "📝 Pesan diterima, akan disisipkan ke proses yang sedang berjalan.", true)
+		return a.safeReplyHTML(ctx, msg, a.msg().Queued, true)
 	}
-	updateGoalIfTask(userID, userMessage)
 	go func() {
 		defer cancel()
 		err := a.processMessage(rctx, msg, userMessage)
@@ -259,19 +265,20 @@ func isCommandChar(c byte) bool {
 
 func isCommand(s string) bool {
 	switch commandName(s) {
-	case "/help", "/clear", "/token", "/stop", "/sched", "/skills", "/model", "/goal":
+	case "/help", "/menu", "/clear", "/token", "/stop", "/sched", "/skills", "/model", "/goal":
 		return true
 	}
 	return false
 }
 
 func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
+	m := a.msg()
 	switch commandName(msg.Text) {
 	case "/stop":
 		if a.stopUser(msg.From.ID) {
-			return a.safeReply(ctx, msg, "⏹️ Process stopped.", true)
+			return a.safeReplyHTML(ctx, msg, m.StopStopped, true)
 		}
-		return a.safeReply(ctx, msg, "No process is running.", true)
+		return a.safeReplyHTML(ctx, msg, m.StopNone, true)
 	case "/token":
 		modelName := loadModelName(msg.From.ID)
 		used := history.TokenCountFull(a.renderedSystemFor(msg.From.ID), a.hist.Get(msg.From.ID))
@@ -279,9 +286,9 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 		window, assumed := a.cfg.EffectiveContextWindowFor(modelName)
 		compactAt, keep := a.cfg.CompactionPercents()
 		keepBudget := a.cfg.EffectiveRecentTailBudgetFor(modelName)
-		return a.safeReply(ctx, msg, tokenInfo(used, limit, window, assumed, compactAt, keep, keepBudget), true)
-	case "/help":
-		return a.safeReply(ctx, msg, "PURU-AI lightweight — just send any message.\n/clear = clear history.\n/token = memory token usage info.\n/stop = stop the running process.\n/sched = list scheduled jobs (ask me to schedule, e.g. \"every day 6am WIB check stocks\").\n/skills = list installed and active skills.\n/model = list or switch AI model.\n/goal = show or set the pinned task goal (/goal <text>, /goal clear).\nIn groups: call via /ai <question> (e.g. /ai explain Raft).", true)
+		return a.safeReplyHTML(ctx, msg, tokenInfo(m, used, limit, window, assumed, compactAt, keep, keepBudget), true)
+	case "/help", "/menu":
+		return a.safeReplyHTML(ctx, msg, m.Help, true)
 	case "/sched":
 		return a.handleSchedCommand(ctx, msg)
 	case "/skills":
@@ -293,13 +300,13 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 	default: // /clear
 		_ = a.hist.Clear(msg.From.ID)
 		_ = clearGoal(msg.From.ID)
-		return a.safeReply(ctx, msg, "History cleared.", true)
+		return a.safeReplyHTML(ctx, msg, m.HistoryCleared, true)
 	}
 }
 
 // tokenInfo reports history usage vs the compaction limit and the effective
 // compaction policy.
-func tokenInfo(used, limit, window int, assumed bool, compactAt, keep, keepBudget int) string {
+func tokenInfo(m i18n.Messages, used, limit, window int, assumed bool, compactAt, keep, keepBudget int) string {
 	if limit <= 0 {
 		limit = 30000
 	}
@@ -311,15 +318,13 @@ func tokenInfo(used, limit, window int, assumed bool, compactAt, keep, keepBudge
 	if left < 0 {
 		left = 0
 	}
-	windowLabel := fmtInt(window)
-	if assumed {
-		windowLabel += " (asumsi)"
-	}
-	return "📊 Token memory: " + fmtInt(used) + " / " + fmtInt(limit) +
-		" (" + fmtPct(pct) + ")\n" +
-		"Context window: " + windowLabel + "\n" +
-		"Ringkas di " + fmtInt(limit) + " (" + strconv.Itoa(compactAt) + "%) · simpan " + fmtInt(keepBudget) + " terbaru (" + strconv.Itoa(keep) + "%)\n" +
-		"Sisa sebelum ringkas: " + fmtInt(left) + "."
+	return strings.Join([]string{
+		m.TokenTitle,
+		m.TokenUsage(fmtInt(used), fmtInt(limit), fmtPct(pct), fmtInt(left)),
+		m.TokenWindow(fmtInt(window), assumed),
+		m.TokenPolicy(fmtInt(limit), strconv.Itoa(compactAt), fmtInt(keepBudget), strconv.Itoa(keep)),
+		m.TokenRemaining(fmtInt(left)),
+	}, "\n")
 }
 
 // fmtInt formats n with ',' thousands separator: 30000 -> "30,000".
@@ -471,8 +476,8 @@ func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages
 }
 
 // maybeCompactWithFeedback wraps runCompact with Telegram status updates on
-// the shared thinking message: it shows compactingText while the summarize
-// model call runs, then edits the same message back to thinkingText when
+// the shared thinking message: it shows a compacting status while the summarize
+// model call runs, then restores the thinking status when
 // compaction finishes (success or failure) so the agent run continues from
 // the loading state. When no compaction triggers, stored is returned
 // untouched without any Telegram edit.
@@ -480,9 +485,9 @@ func (a *App) maybeCompactWithFeedback(ctx context.Context, userID int64, stored
 	if !a.compactNeededFor(userID, stored) {
 		return stored
 	}
-	a.editThinking(ctx, chatID, thinkingID, compactingText)
+	a.editThinking(ctx, chatID, thinkingID, a.msg().Compacting)
 	kept := a.runCompact(ctx, userID, stored, goal)
-	a.editThinking(ctx, chatID, thinkingID, thinkingText)
+	a.editThinking(ctx, chatID, thinkingID, a.msg().Thinking)
 	return kept
 }
 
@@ -523,7 +528,7 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 		}
 		if err := a.tg.DownloadFile(ctx, msg.Attachment.FileID, dest); err != nil {
 			log.Printf("[app] download attachment user %d: %v", userID, err)
-			return a.safeReply(ctx, msg, "⛔ Failed to download the uploaded file: "+err.Error(), true)
+			return a.safeReplyHTML(ctx, msg, a.msg().DownloadFailed(err.Error()), true)
 		}
 		if strings.TrimSpace(userMessage) != "" {
 			userMessage += "\n\n"
@@ -536,78 +541,203 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 		return err
 	}
 
-	goal := loadGoal(userID)
-	// No pruning/capping — history grows until the compaction trigger.
-	// The same thinking message shows compacting progress, then flips back
-	// to the loading state when summarize finishes.
-	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, goal)
-
-	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", TaskGoal: goal, Model: loadModelName(userID)}
+	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", Model: loadModelName(userID)}
 	if msg.From != nil {
 		opts.User = &ai.TelegramUser{
 			ID: msg.From.ID, Username: msg.From.Username,
 			FirstName: msg.From.FirstName, LastName: msg.From.LastName,
 		}
 	}
-	if a.cfg.ShowToolsPreview() {
+	if a.cfg != nil && a.cfg.ShowToolsPreview() {
 		opts.OnTool = a.previewHook(ctx, msg.Chat.ID, thID)
 	}
 	opts.OnCompacting = func(start bool) {
 		if start {
-			a.editThinking(ctx, msg.Chat.ID, thID, compactingText)
+			a.editThinking(ctx, msg.Chat.ID, thID, a.msg().Compacting)
 		} else {
-			a.editThinking(ctx, msg.Chat.ID, thID, thinkingText)
+			a.editThinking(ctx, msg.Chat.ID, thID, a.msg().Thinking)
 		}
 	}
-	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+
+	currentGoal := loadGoalState(userID)
+	gc := a.goalCfg()
+	if gc.GoalEnabled() {
+		classified, cerr := a.classifyAndUpdateGoal(ctx, userID, userMessage, opts)
+		if cerr != nil {
+			log.Printf("[goal] classify failed chat=%d: %v", userID, cerr)
+		}
+		currentGoal = classified
+	}
+
+	currentObjective := ""
+	if currentGoal != nil {
+		currentObjective = strings.TrimSpace(currentGoal.Objective)
+	}
+	opts.TaskGoal = currentObjective
+	opts.Compact = a.makeCompactFunc(userID, func() string {
+		g := loadGoalState(userID)
+		if g == nil {
+			return ""
+		}
+		return g.Objective
+	})
+
+	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, currentObjective)
+
+	currentInput := userMessage
+	roundsBefore := 0
+	if currentGoal != nil {
+		roundsBefore = currentGoal.Rounds
+	}
+
+	for round := 0; ; round++ {
+		if ctx.Err() != nil {
+			if a.tg != nil {
+				_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
+			}
+			return ctx.Err()
+		}
+
+		gState := loadGoalState(userID)
+		if gState != nil {
+			opts.TaskGoal = strings.TrimSpace(gState.Objective)
+			currentObjective = opts.TaskGoal
+		} else {
+			opts.TaskGoal = ""
+			currentObjective = ""
+		}
+
+		res := a.agent.ProcessMessage(ctx, currentInput, stored, opts)
+		if ctx.Err() != nil {
+			if a.tg != nil {
+				_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
+			}
+			return ctx.Err()
+		}
+
+		saved := persistResultHistory(stored, currentInput, res)
+		_ = a.hist.Set(userID, saved)
+		stored = saved
+
+		if err := a.safeSend(ctx, msg, res.Text); err != nil {
+			log.Printf("[app] send reply failed: %v", err)
+		}
+
+		// Judge only for active goals with automation enabled.
+		gc = a.goalCfg()
+		gState = loadGoalState(userID)
+		if !gc.GoalEnabled() || gState == nil || gState.Status != goalpkg.StatusActive {
+			break
+		}
+
+		judge, jerr := a.judgeGoal(ctx, userID, gState, stored, currentInput, res.ResponseMessages, opts)
+		if jerr != nil {
+			log.Printf("[goal] judge chat=%d: %v", userID, jerr)
+			break
+		}
+		if strings.TrimSpace(judge.Verdict) == "" {
+			break
+		}
+
+		gState = loadGoalState(userID)
+		if gState == nil || gState.Status != goalpkg.StatusActive {
+			break
+		}
+
+		switch judge.Verdict {
+		case "done":
+			gState.Status = goalpkg.StatusComplete
+			gState.Reason = judge.Reason
+			gState.UpdatedAt = time.Now().UnixMilli()
+			_ = goalpkg.Save(userID, gState)
+			if roundsBefore > 0 || round > 0 || gState.Rounds > 0 {
+				_ = a.safeReplyHTML(ctx, msg, a.msg().GoalComplete, false)
+			}
+			_ = goalpkg.Clear(userID)
+			goto done
+		case "paused":
+			gState.Status = goalpkg.StatusPaused
+			gState.Reason = judge.Reason
+			gState.UpdatedAt = time.Now().UnixMilli()
+			_ = goalpkg.Save(userID, gState)
+			_ = a.safeReplyHTML(ctx, msg, a.msg().GoalBlocked(judge.Reason), false)
+			goto done
+		case "blocked":
+			gState.Status = goalpkg.StatusPaused
+			gState.Reason = judge.Reason
+			gState.UpdatedAt = time.Now().UnixMilli()
+			_ = goalpkg.Save(userID, gState)
+			_ = a.safeReplyHTML(ctx, msg, a.msg().GoalBlocked(judge.Reason), false)
+			goto done
+		case "continue":
+			stalled := sameReason(gState.Reason, judge.Reason) || !hasToolCall(res.ResponseMessages)
+			if stalled {
+				gState.Stalls++
+			} else {
+				gState.Stalls = 0
+			}
+			gState.Reason = judge.Reason
+			gState.Rounds++
+			gState.MaxRounds = gc.MaxRounds
+			gState.UpdatedAt = time.Now().UnixMilli()
+			if gState.Rounds >= gState.MaxRounds {
+				gState.Status = goalpkg.StatusPaused
+				_ = goalpkg.Save(userID, gState)
+				_ = a.safeReplyHTML(ctx, msg, a.msg().GoalLimit(gState.MaxRounds), false)
+				goto done
+			}
+			if gState.Stalls >= gc.MaxStalls {
+				gState.Status = goalpkg.StatusPaused
+				_ = goalpkg.Save(userID, gState)
+				_ = a.safeReplyHTML(ctx, msg, a.msg().GoalStalled(judge.Reason), false)
+				goto done
+			}
+			_ = goalpkg.Save(userID, gState)
+			a.editThinking(ctx, msg.Chat.ID, thID, a.msg().Thinking)
+			currentInput = goalpkg.RenderContinuation(gState.Objective, judge.Reason+"\n"+judge.NextStep)
+			continue
+		default:
+			goto done
+		}
+	}
+done:
+	if a.tg != nil {
+		_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
+	}
+	return nil
+}
+
+func persistResultHistory(stored []*messages.Message, userMessage string, res *ai.ProcessResult) []*messages.Message {
+	if len(res.PersistHistory) > 0 {
+		return messages.SanitizeHistoryMessages(res.PersistHistory)
+	}
+	saved := make([]*messages.Message, 0, len(stored)+1+len(res.InjectedUserMessages)+len(res.ResponseMessages))
+	saved = append(saved, stored...)
+	u := &messages.Message{Role: "user"}
+	messages.SetContentString(u, userMessage)
+	saved = append(saved, u)
+	for _, injected := range res.InjectedUserMessages {
+		m := &messages.Message{Role: "user"}
+		messages.SetContentString(m, injected)
+		saved = append(saved, m)
+	}
+	saved = append(saved, messages.SanitizeHistoryMessages(res.ResponseMessages)...)
+	return saved
+}
+
+func (a *App) makeCompactFunc(userID int64, goalFn func() string) func(context.Context, []*messages.Message) ([]*messages.Message, error) {
+	return func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
 		if a.mem.Model == nil && a.agent != nil {
 			a.mem.Model = a.agent.DefaultModel()
 		}
 		if _, err := a.mem.Compact(ctx, msgs); err != nil {
 			return nil, err
 		}
-		// msgs is the compaction transcript built by the agent; keep a recent
-		// tail from it. Synthetic goal/prev-summary markers at the start are
-		// dropped by the tail selector; ensureGoalKept re-adds the goal.
 		kept := history.KeepRecentTail(msgs, a.tailBudgetFor(loadModelName(userID)))
-		kept = ensureGoalKept(kept, goal)
+		kept = ensureGoalKept(kept, goalFn())
 		_ = a.hist.Set(userID, kept)
 		return kept, nil
 	}
-
-	res := a.agent.ProcessMessage(ctx, userMessage, stored, opts)
-	if ctx.Err() != nil {
-		if a.tg != nil {
-			_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
-		}
-		return ctx.Err()
-	}
-
-	var saved []*messages.Message
-	if len(res.PersistHistory) > 0 {
-		saved = messages.SanitizeHistoryMessages(res.PersistHistory)
-	} else {
-		saved = make([]*messages.Message, 0, len(stored)+1+len(res.InjectedUserMessages)+len(res.ResponseMessages))
-		saved = append(saved, stored...)
-		u := &messages.Message{Role: "user"}
-		messages.SetContentString(u, userMessage)
-		saved = append(saved, u)
-		for _, injected := range res.InjectedUserMessages {
-			m := &messages.Message{Role: "user"}
-			messages.SetContentString(m, injected)
-			saved = append(saved, m)
-		}
-		saved = append(saved, messages.SanitizeHistoryMessages(res.ResponseMessages)...)
-	}
-	_ = a.hist.Set(userID, saved)
-
-	if err := a.safeSend(ctx, msg, res.Text); err != nil {
-		log.Printf("[app] send reply failed: %v", err)
-	}
-	if a.tg != nil {
-		_ = a.tg.DeleteMessage(ctx, msg.Chat.ID, thID)
-	}
-	return nil
 }
 
 func (a *App) sendThinking(ctx context.Context, msg *telegram.Message) (int64, error) {
@@ -618,7 +748,7 @@ func (a *App) sendThinking(ctx context.Context, msg *telegram.Message) (int64, e
 	if msg != nil && msg.MessageID > 0 {
 		opts["reply_to_message_id"] = msg.MessageID
 	}
-	return a.tg.SendMessage(ctx, msg.Chat.ID, thinkingText, opts)
+	return a.tg.SendMessage(ctx, msg.Chat.ID, a.msg().Thinking, opts)
 }
 
 // previewHook returns an OnTool callback that live-edits the thinking message
@@ -696,6 +826,48 @@ func (a *App) safeReply(ctx context.Context, msg *telegram.Message, text string,
 	})
 }
 
+func (a *App) safeReplyHTML(ctx context.Context, msg *telegram.Message, text string, replyTo bool) error {
+	opts := map[string]any{}
+	if replyTo && msg.MessageID > 0 {
+		opts["reply_to_message_id"] = msg.MessageID
+	}
+	o := map[string]any{}
+	for k, v := range opts {
+		o[k] = v
+	}
+	o["parse_mode"] = "HTML"
+	_, err := a.tg.SendMessage(ctx, msg.Chat.ID, text, o)
+	if err == nil {
+		return nil
+	}
+	// Fallback to plain text if HTML parse fails.
+	o2 := map[string]any{}
+	for k, v := range opts {
+		o2[k] = v
+	}
+	_, err2 := a.tg.SendMessage(ctx, msg.Chat.ID, stripHTMLTags(text), o2)
+	if err2 != nil {
+		return err
+	}
+	return nil
+}
+
+func stripHTMLTags(s string) string {
+	r := strings.NewReplacer(
+		"<b>", "", "</b>", "",
+		"<i>", "", "</i>", "",
+		"<code>", "", "</code>", "",
+		"<pre>", "", "</pre>", "",
+		"&lt;", "<", "&gt;", ">", "&amp;", "&",
+	)
+	return r.Replace(s)
+}
+
+func htmlEscape(s string) string {
+	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+	return r.Replace(s)
+}
+
 func (a *App) safeSend(ctx context.Context, msg *telegram.Message, text string) error {
 	if len(text) > maxMessageLength {
 		_ = a.safeReply(ctx, msg, "⚠️ Response too long, sent as a file.", false)
@@ -718,31 +890,255 @@ func (a *App) withMarkdownFallback(fn func(parseMode string) error) error {
 
 // handleGoalCommand implements /goal: show, set, or clear the pinned task goal.
 func (a *App) handleGoalCommand(ctx context.Context, msg *telegram.Message) error {
-	arg := commandArg(msg.Text)
+	m := a.msg()
+	arg := strings.TrimSpace(commandArg(msg.Text))
+	gc := a.goalCfg()
 	if arg == "" {
-		goal := loadGoal(msg.From.ID)
-		if strings.TrimSpace(goal) == "" {
-			return a.safeReply(ctx, msg, "No pinned goal. Use /goal <text> to set one.", true)
+		st := loadGoalState(msg.From.ID)
+		if st == nil || strings.TrimSpace(st.Objective) == "" {
+			return a.safeReplyHTML(ctx, msg, m.GoalNone, true)
 		}
-		return a.safeReply(ctx, msg, "🎯 Pinned goal:\n"+goal, true)
+		return a.safeReplyHTML(ctx, msg, m.GoalShow(st.Objective, st.Status, st.Reason, st.Rounds, st.MaxRounds), true)
 	}
-	if strings.EqualFold(arg, "clear") || strings.EqualFold(arg, "reset") {
-		_ = clearGoal(msg.From.ID)
-		return a.safeReply(ctx, msg, "Goal cleared.", true)
+	lower := strings.ToLower(arg)
+	switch lower {
+	case "clear", "reset":
+		_ = goalpkg.Clear(msg.From.ID)
+		return a.safeReplyHTML(ctx, msg, m.GoalCleared, true)
+	case "pause", "stop-goal":
+		st := loadGoalState(msg.From.ID)
+		if st == nil || st.Status != goalpkg.StatusActive {
+			return a.safeReplyHTML(ctx, msg, m.GoalNoActive, true)
+		}
+		st.Status = goalpkg.StatusPaused
+		st.Reason = m.GoalPausedByUser
+		st.UpdatedAt = time.Now().UnixMilli()
+		_ = goalpkg.Save(msg.From.ID, st)
+		return a.safeReplyHTML(ctx, msg, m.GoalPaused, true)
+	case "resume", "continue":
+		st := loadGoalState(msg.From.ID)
+		if st == nil || st.Status != goalpkg.StatusPaused {
+			return a.safeReplyHTML(ctx, msg, m.GoalNoPaused, true)
+		}
+		st.Status = goalpkg.StatusActive
+		st.Reason = ""
+		st.Stalls = 0
+		st.Rounds = 0
+		st.MaxRounds = gc.MaxRounds
+		st.UpdatedAt = time.Now().UnixMilli()
+		_ = goalpkg.Save(msg.From.ID, st)
+		if err := a.safeReplyHTML(ctx, msg, m.GoalResumed, true); err != nil {
+			log.Printf("[goal] resume reply: %v", err)
+		}
+		return a.kickoffGoal(ctx, msg, st)
 	}
-	if err := saveGoal(msg.From.ID, arg); err != nil {
-		return a.safeReply(ctx, msg, "Failed to save goal: "+err.Error(), true)
+
+	if !gc.GoalEnabled() {
+		// Manual goal still stored, but no auto loop/judge. Keep simple.
+		st := goalpkg.NewState(arg, gc.MaxRounds)
+		if err := goalpkg.Save(msg.From.ID, st); err != nil {
+			return a.safeReplyHTML(ctx, msg, m.GoalSaveFailed(err.Error()), true)
+		}
+		return a.safeReplyHTML(ctx, msg, m.GoalSet, true)
 	}
-	return a.safeReply(ctx, msg, "🎯 Goal set.", true)
+
+	st := goalpkg.NewState(arg, gc.MaxRounds)
+	if err := goalpkg.Save(msg.From.ID, st); err != nil {
+		return a.safeReplyHTML(ctx, msg, m.GoalSaveFailed(err.Error()), true)
+	}
+	if err := a.safeReplyHTML(ctx, msg, m.GoalSet, true); err != nil {
+		log.Printf("[goal] set reply: %v", err)
+	}
+	return a.kickoffGoal(ctx, msg, st)
+}
+
+func (a *App) kickoffGoal(ctx context.Context, msg *telegram.Message, st *goalpkg.State) error {
+	if st == nil || strings.TrimSpace(st.Objective) == "" {
+		return nil
+	}
+	userID := msg.From.ID
+	rctx, cancel := context.WithCancel(ctx)
+	sess := &busySession{cancel: cancel}
+	if !a.tryAcquire(userID, sess) {
+		cancel()
+		ai.EnqueueInjectedUserPrompt(userID, goalpkg.RenderKickoff(st.Objective))
+		return a.safeReplyHTML(ctx, msg, a.msg().Queued, true)
+	}
+	go func() {
+		defer cancel()
+		kickMsg := &telegram.Message{
+			MessageID: 0,
+			From:      msg.From,
+			Chat:      msg.Chat,
+			Text:      goalpkg.RenderKickoff(st.Objective),
+		}
+		err := a.processGoalKickoff(rctx, kickMsg, st)
+		a.releaseCancel(userID, sess)
+		if err != nil {
+			log.Printf("[goal] kickoff chat=%d: %v", userID, err)
+		}
+		owner := ai.ExecOwner{ChatKey: userID, DeliveryChatID: msg.Chat.ID, UserID: userID, Channel: "telegram"}
+		a.flushPendingBackgroundExecNotices(owner)
+		a.flushPendingInjectedPrompts(owner)
+	}()
+	return nil
+}
+
+func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st *goalpkg.State) error {
+	if st == nil {
+		return nil
+	}
+	// Treat kickoff as a user message through the normal path, but without re-classifying
+	// the goal (classifier would see kickoff text). So run agent directly with existing goal.
+	userID := msg.From.ID
+	stored := a.hist.Get(userID)
+	thID, err := a.sendThinking(ctx, msg)
+	if err != nil {
+		return err
+	}
+	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", Model: loadModelName(userID), TaskGoal: st.Objective}
+	if msg.From != nil {
+		opts.User = &ai.TelegramUser{ID: msg.From.ID, Username: msg.From.Username, FirstName: msg.From.FirstName, LastName: msg.From.LastName}
+	}
+	if a.cfg != nil && a.cfg.ShowToolsPreview() {
+		opts.OnTool = a.previewHook(ctx, msg.Chat.ID, thID)
+	}
+	opts.OnCompacting = func(start bool) {
+		if start {
+			a.editThinking(ctx, msg.Chat.ID, thID, a.msg().Compacting)
+		} else {
+			a.editThinking(ctx, msg.Chat.ID, thID, a.msg().Thinking)
+		}
+	}
+	opts.Compact = a.makeCompactFunc(userID, func() string {
+		g := loadGoalState(userID)
+		if g == nil {
+			return ""
+		}
+		return g.Objective
+	})
+	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, st.Objective)
+
+	currentInput := goalpkg.RenderKickoff(st.Objective)
+	for {
+		if ctx.Err() != nil {
+			if a.tg != nil {
+				_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
+			}
+			return ctx.Err()
+		}
+		gState := loadGoalState(userID)
+		if gState == nil || gState.Status != goalpkg.StatusActive {
+			break
+		}
+		opts.TaskGoal = gState.Objective
+		res := a.agent.ProcessMessage(ctx, currentInput, stored, opts)
+		if ctx.Err() != nil {
+			if a.tg != nil {
+				_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
+			}
+			return ctx.Err()
+		}
+		saved := persistResultHistory(stored, currentInput, res)
+		_ = a.hist.Set(userID, saved)
+		stored = saved
+		if err := a.safeSend(ctx, msg, res.Text); err != nil {
+			log.Printf("[app] send reply failed: %v", err)
+		}
+
+		gState = loadGoalState(userID)
+		gc := a.goalCfg()
+		if gState == nil || gState.Status != goalpkg.StatusActive || !gc.GoalEnabled() {
+			break
+		}
+		judge, jerr := a.judgeGoal(ctx, userID, gState, stored, currentInput, res.ResponseMessages, opts)
+		if jerr != nil || strings.TrimSpace(judge.Verdict) == "" {
+			if jerr != nil {
+				log.Printf("[goal] judge chat=%d: %v", userID, jerr)
+			}
+			break
+		}
+		gState = loadGoalState(userID)
+		if gState == nil || gState.Status != goalpkg.StatusActive {
+			break
+		}
+		switch judge.Verdict {
+		case "done":
+			gState.Status = goalpkg.StatusComplete
+			gState.Reason = judge.Reason
+			gState.UpdatedAt = time.Now().UnixMilli()
+			_ = goalpkg.Save(userID, gState)
+			if gState.Rounds > 0 {
+				_ = a.safeReplyHTML(ctx, msg, a.msg().GoalComplete, false)
+			}
+			_ = goalpkg.Clear(userID)
+			if a.tg != nil {
+				_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
+			}
+			return nil
+		case "blocked", "paused":
+			gState.Status = goalpkg.StatusPaused
+			gState.Reason = judge.Reason
+			gState.UpdatedAt = time.Now().UnixMilli()
+			_ = goalpkg.Save(userID, gState)
+			_ = a.safeReplyHTML(ctx, msg, a.msg().GoalBlocked(judge.Reason), false)
+			if a.tg != nil {
+				_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
+			}
+			return nil
+		case "continue":
+			stalled := sameReason(gState.Reason, judge.Reason) || !hasToolCall(res.ResponseMessages)
+			if stalled {
+				gState.Stalls++
+			} else {
+				gState.Stalls = 0
+			}
+			gState.Reason = judge.Reason
+			gState.Rounds++
+			gState.MaxRounds = a.goalCfg().MaxRounds
+			gState.UpdatedAt = time.Now().UnixMilli()
+			if gState.Rounds >= gState.MaxRounds {
+				gState.Status = goalpkg.StatusPaused
+				_ = goalpkg.Save(userID, gState)
+				_ = a.safeReplyHTML(ctx, msg, a.msg().GoalLimit(gState.MaxRounds), false)
+				if a.tg != nil {
+					_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
+				}
+				return nil
+			}
+			if gState.Stalls >= a.goalCfg().MaxStalls {
+				gState.Status = goalpkg.StatusPaused
+				_ = goalpkg.Save(userID, gState)
+				_ = a.safeReplyHTML(ctx, msg, a.msg().GoalStalled(judge.Reason), false)
+				if a.tg != nil {
+					_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
+				}
+				return nil
+			}
+			_ = goalpkg.Save(userID, gState)
+			a.editThinking(ctx, msg.Chat.ID, thID, a.msg().Thinking)
+			currentInput = goalpkg.RenderContinuation(gState.Objective, judge.Reason+"\n"+judge.NextStep)
+		default:
+			if a.tg != nil {
+				_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
+			}
+			return nil
+		}
+	}
+	if a.tg != nil {
+		_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
+	}
+	return nil
 }
 
 // handleSchedCommand implements /sched: list jobs, remove one, or show help.
 // Full scheduling is conversational via the schedule AI tool.
 func (a *App) handleModelCommand(ctx context.Context, msg *telegram.Message) error {
+	mm := a.msg()
 	arg := commandArg(msg.Text)
 	reg := a.agent.Models
 	if reg == nil {
-		return a.safeReply(ctx, msg, "Model registry is not configured.", true)
+		return a.safeReplyHTML(ctx, msg, mm.ModelNotConfigured, true)
 	}
 	current := loadModelName(msg.From.ID)
 	if current == "" {
@@ -750,79 +1146,81 @@ func (a *App) handleModelCommand(ctx context.Context, msg *telegram.Message) err
 	}
 	if arg == "" || strings.EqualFold(arg, "list") {
 		var b strings.Builder
-		b.WriteString("Models:\n")
-		for _, m := range reg.Info() {
-			marker := " "
-			if strings.EqualFold(m.Name, current) {
-				marker = "*"
+		b.WriteString(mm.ModelListTitle + "\n")
+		for _, mdl := range reg.Info() {
+			marker := "•"
+			if strings.EqualFold(mdl.Name, current) {
+				marker = "→"
 			}
 			def := ""
-			if m.Default {
+			if mdl.Default {
 				def = " (default)"
 			}
-			method := string(m.ToolsMethod)
+			method := string(mdl.ToolsMethod)
 			if method == "" {
-				method = "native"
+				method = "puru"
 			}
-			fmt.Fprintf(&b, "%s %s [%s] %s tools=%s%s\n", marker, m.Name, m.Provider, m.Model, method, def)
+			fmt.Fprintf(&b, "%s <code>%s</code> [%s] <code>%s</code> tools=%s%s\n", marker, htmlEscape(mdl.Name), htmlEscape(string(mdl.Provider)), htmlEscape(mdl.Model), htmlEscape(method), def)
 		}
-		b.WriteString("\nUse /model <name> to switch. Use /model default to reset.")
-		return a.safeReply(ctx, msg, strings.TrimSpace(b.String()), true)
+		b.WriteString("\n" + mm.ModelListHint)
+		return a.safeReplyHTML(ctx, msg, strings.TrimSpace(b.String()), true)
 	}
 	if strings.EqualFold(arg, "default") || strings.EqualFold(arg, "reset") {
 		_ = clearModelName(msg.From.ID)
-		return a.safeReply(ctx, msg, "Model reset to default: "+reg.DefaultName(), true)
+		return a.safeReplyHTML(ctx, msg, mm.ModelReset(reg.DefaultName()), true)
 	}
 	if !reg.Has(arg) {
 		var b strings.Builder
-		b.WriteString("Unknown model: " + arg + "\nAvailable:\n")
-		for _, m := range reg.Info() {
-			fmt.Fprintf(&b, "- %s\n", m.Name)
+		b.WriteString(mm.ModelUnknown(arg) + "\n")
+		for _, mdl := range reg.Info() {
+			fmt.Fprintf(&b, "• <code>%s</code>\n", htmlEscape(mdl.Name))
 		}
-		return a.safeReply(ctx, msg, strings.TrimSpace(b.String()), true)
+		return a.safeReplyHTML(ctx, msg, strings.TrimSpace(b.String()), true)
 	}
-	// Resolve canonical name.
 	_, name, _ := reg.Resolve(arg)
 	if err := saveModelName(msg.From.ID, name); err != nil {
-		return a.safeReply(ctx, msg, "Failed to save model: "+err.Error(), true)
+		return a.safeReplyHTML(ctx, msg, mm.ModelSaveFailed(err.Error()), true)
 	}
-	return a.safeReply(ctx, msg, "Model set to: "+name, true)
+	return a.safeReplyHTML(ctx, msg, mm.ModelSet(name), true)
 }
+
 func (a *App) handleSchedCommand(ctx context.Context, msg *telegram.Message) error {
+	mm := a.msg()
 	text := strings.TrimSpace(msg.Text)
 	fields := strings.Fields(text)
 	if len(fields) >= 3 && (fields[1] == "remove" || fields[1] == "rm" || fields[1] == "del") {
 		id := strings.TrimSpace(fields[2])
 		store := a.ScheduleStore()
 		if store == nil {
-			return a.safeReply(ctx, msg, "Schedule unavailable: workspace not configured.", true)
+			return a.safeReplyHTML(ctx, msg, mm.SchedUnavailable("workspace not configured"), true)
 		}
 		if err := store.Remove(id); err != nil {
-			return a.safeReply(ctx, msg, "Cannot remove job: "+err.Error(), true)
+			return a.safeReplyHTML(ctx, msg, mm.SchedRemoveFail(err.Error()), true)
 		}
-		return a.safeReply(ctx, msg, "Removed job "+id+".", true)
+		return a.safeReplyHTML(ctx, msg, mm.SchedRemoved(id), true)
 	}
 	store := a.ScheduleStore()
 	if store == nil {
-		return a.safeReply(ctx, msg, "Schedule unavailable: workspace not configured.", true)
+		return a.safeReplyHTML(ctx, msg, mm.SchedUnavailable("workspace not configured"), true)
 	}
 	chatID := msg.Chat.ID
 	jobs, err := store.List(chatID)
 	if err != nil {
-		return a.safeReply(ctx, msg, "Cannot list jobs: "+err.Error(), true)
+		return a.safeReplyHTML(ctx, msg, mm.SchedListFail(err.Error()), true)
 	}
-	return a.safeReply(ctx, msg, FormatScheduleList(jobs), true)
+	return a.safeReplyHTML(ctx, msg, FormatScheduleList(mm, jobs), true)
 }
 
 // handleSkillsCommand implements /skills: list installed skills plus
 // which ones are active for this chat (frontmatter + runtime use_skill).
 func (a *App) handleSkillsCommand(ctx context.Context, msg *telegram.Message) error {
+	mm := a.msg()
 	ws := ""
 	if a != nil && a.cfg != nil {
 		ws = a.cfg.Workspace
 	}
 	if strings.TrimSpace(ws) == "" {
-		return a.safeReply(ctx, msg, "Skills unavailable: workspace not configured.", true)
+		return a.safeReplyHTML(ctx, msg, mm.SkillsUnavailable("workspace not configured"), true)
 	}
 	installed := workspace.ListSkills(ws)
 	policy := workspace.SkillsPolicy{}
@@ -835,7 +1233,6 @@ func (a *App) handleSkillsCommand(ctx context.Context, msg *telegram.Message) er
 		opts := &ai.ProcessOptions{ChatID: msg.From.ID}
 		frontmatter := workspace.Load(ws).FrontmatterSkills
 		active = workspace.MergeActiveSkills(frontmatter, ai.ActiveSkillsFor(a.agent, opts))
-		// Keep only policy-allowed + still-installed names.
 		allowed := map[string]struct{}{}
 		for _, s := range installed {
 			allowed[strings.ToLower(s.Name)] = struct{}{}
@@ -852,13 +1249,13 @@ func (a *App) handleSkillsCommand(ctx context.Context, msg *telegram.Message) er
 		}
 		active = kept
 	}
-	return a.safeReply(ctx, msg, FormatSkillsList(installed, active), true)
+	return a.safeReplyHTML(ctx, msg, FormatSkillsList(mm, installed, active), true)
 }
 
 // FormatSkillsList renders installed + active skills for /skills output.
-func FormatSkillsList(installed []workspace.SkillInfo, active []string) string {
+func FormatSkillsList(mm i18n.Messages, installed []workspace.SkillInfo, active []string) string {
 	if len(installed) == 0 {
-		return "No skills installed. Ask me to find one (e.g. \"find a skill for pdf\")."
+		return mm.SkillsNone
 	}
 	isActive := map[string]bool{}
 	for _, name := range active {
@@ -874,21 +1271,18 @@ func FormatSkillsList(installed []workspace.SkillInfo, active []string) string {
 		if len(desc) > 100 {
 			desc = desc[:100] + "…"
 		}
+		name := htmlEscape(s.Name)
 		if desc != "" {
-			lines = append(lines, mark+" "+s.Name+" — "+desc)
+			lines = append(lines, mark+" <code>"+name+"</code> — "+htmlEscape(desc))
 		} else {
-			lines = append(lines, mark+" "+s.Name)
+			lines = append(lines, mark+" <code>"+name+"</code>")
 		}
 	}
-	out := "🧩 Skills (" + strconv.Itoa(len(installed)) + " installed"
+	out := mm.SkillsTitle(len(installed), len(active)) + "\n" + strings.Join(lines, "\n")
 	if len(active) > 0 {
-		out += ", " + strconv.Itoa(len(active)) + " active"
-	}
-	out += "):\n" + strings.Join(lines, "\n")
-	if len(active) > 0 {
-		out += "\n\nActive: " + strings.Join(active, ", ")
+		out += "\n\n" + mm.SkillsActive(strings.Join(active, ", "))
 	} else {
-		out += "\n\nNo active skills. Use `use_skill` or list in AGENTS.md frontmatter."
+		out += "\n\n" + mm.SkillsNoActive
 	}
 	return out
 }
@@ -916,7 +1310,6 @@ func (a *App) flushPendingInjectedPrompts(owner ai.ExecOwner) {
 		userID = owner.ChatKey
 	}
 	joined := strings.Join(prompts, "\n\n")
-	updateGoalIfTask(owner.ChatKey, joined)
 	msg := &telegram.Message{
 		MessageID: 0,
 		From:      &telegram.User{ID: userID},

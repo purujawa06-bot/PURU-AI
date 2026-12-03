@@ -42,6 +42,14 @@ const (
 	// DefaultTimezone is the IANA name used for wall-clock schedules.
 	// Jobs may override it per job; empty config falls back here.
 	DefaultTimezone = "Asia/Jakarta"
+	// DefaultLanguage is the UI/command language.
+	DefaultLanguage = "en"
+	// DefaultGoalMaxRounds is the goal continuation backstop.
+	DefaultGoalMaxRounds = 10
+	// MaxGoalMaxRounds caps goal.max_rounds to prevent runaway loops.
+	MaxGoalMaxRounds = 50
+	// DefaultGoalMaxStalls pauses a goal after repeated no-progress rounds.
+	DefaultGoalMaxStalls = 3
 )
 
 // ModelProvider identifies the LLM backend.
@@ -73,12 +81,12 @@ const (
 	ToolsMorph  ToolsMethod = "morph"
 )
 
-// NormalizeToolsMethod canonicalizes tools method names. Empty defaults to native.
+// NormalizeToolsMethod canonicalizes tools method names. Empty defaults to puru.
 func NormalizeToolsMethod(s string) ToolsMethod {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "native":
+	case "native":
 		return ToolsNative
-	case "puru", "purutools", "puru-parser":
+	case "", "puru", "purutools", "puru-parser":
 		return ToolsPuru
 	case "morph", "morphxml", "morph-xml":
 		return ToolsMorph
@@ -429,6 +437,62 @@ type CompactionConfig struct {
 	KeepPercent      int `json:"keep_percent,omitempty"`
 }
 
+// GoalConfig controls LLM-based goal detection, judging, and continuation.
+type GoalConfig struct {
+	// Enabled turns automatic goal classification/judging on. Default true when unset.
+	Enabled   *bool  `json:"enabled,omitempty"`
+	MaxRounds int    `json:"max_rounds,omitempty"`
+	MaxStalls int    `json:"max_stalls,omitempty"`
+	Model     string `json:"model,omitempty"`
+}
+
+// NormalizeLanguage canonicalizes UI language. Empty/unknown defaults to en.
+func NormalizeLanguage(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "id", "indonesia", "id-id", "in":
+		return "id"
+	default:
+		return DefaultLanguage
+	}
+}
+
+// GoalEnabled reports whether LLM goal detection/judging is enabled (default true).
+func (c *GoalConfig) GoalEnabled() bool {
+	if c == nil || c.Enabled == nil {
+		return true
+	}
+	return *c.Enabled
+}
+
+// EffectiveGoalConfig returns goal settings with defaults applied.
+func (c *Config) EffectiveGoalConfig() GoalConfig {
+	g := GoalConfig{}
+	if c != nil && c.Goal != nil {
+		g = *c.Goal
+	}
+	enabled := g.GoalEnabled()
+	g.Enabled = &enabled
+	if g.MaxRounds <= 0 {
+		g.MaxRounds = DefaultGoalMaxRounds
+	}
+	if g.MaxRounds > MaxGoalMaxRounds {
+		g.MaxRounds = MaxGoalMaxRounds
+	}
+	if g.MaxStalls <= 0 {
+		g.MaxStalls = DefaultGoalMaxStalls
+	}
+	g.Model = strings.TrimSpace(g.Model)
+	return g
+}
+
+// Language returns the normalized UI language.
+func (c *Config) Language() string {
+	if c == nil {
+		return DefaultLanguage
+	}
+	return NormalizeLanguage(c.Lang)
+}
+
 type Config struct {
 	TelegramBotToken string `json:"telegram_bot_token"`
 	// TelegramAllowedUsers: Telegram user ID allowlist. Empty = everyone allowed.
@@ -466,6 +530,10 @@ type Config struct {
 	// Timezone is the IANA name for wall-clock schedules (default Asia/Jakarta).
 	// Jobs may override it per job. Empty means the default.
 	Timezone string `json:"timezone"`
+	// Lang selects UI/command language: "en" (default) or "id".
+	Lang string `json:"lang,omitempty"`
+	// Goal configures LLM goal detection, judging, and continuation loop.
+	Goal *GoalConfig `json:"goal,omitempty"`
 	// WebSearch groups third-party web_search providers. Optional: when
 	// absent or inactive, the web_search tool is removed from the tool list.
 	WebSearch WebSearchConfig `json:"web_search"`
@@ -586,6 +654,11 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("config %s: unknown timezone %q (use IANA like Asia/Jakarta)", source, c.Timezone)
 	} else {
 		c.Timezone = strings.TrimSpace(c.Timezone)
+	}
+	c.Lang = NormalizeLanguage(c.Lang)
+	if c.Goal != nil {
+		g := c.EffectiveGoalConfig()
+		c.Goal = &g
 	}
 	abs, err := filepath.Abs(c.Workspace)
 	if err != nil {

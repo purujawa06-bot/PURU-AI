@@ -1,49 +1,60 @@
 package app
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
 
-func TestIsTaskGoal(t *testing.T) {
-	cases := []struct {
-		msg  string
-		want bool
-	}{
-		{"apa kabar", false},
-		{"Apa kabar?", false},
-		{"halo", false},
-		{"makasih", false},
-		{"ok", false},
-		{"lanjut", false},
-		{"siap", false},
-		{"wkwk", false},
-		{"buatkan laporan penjualan mingguan", true},
-		{"tolong cek file main.go", true},
-		{"fix bug di internal/app/app.go", true},
-		{"https://example.com cek ini", true},
-		{"deploy ke server", true},
-		{"ya", false},
-	}
-	for _, tc := range cases {
-		if got := isTaskGoal(tc.msg); got != tc.want {
-			t.Fatalf("isTaskGoal(%q)=%v want %v", tc.msg, got, tc.want)
-		}
-	}
-}
+	"github.com/purujawa06-bot/PURU-AI/internal/goal"
+)
 
-func TestUpdateGoalIfTask(t *testing.T) {
+func TestGoalStoreRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
 	chatID := int64(42)
-	updateGoalIfTask(chatID, "buat laporan penjualan")
-	if got := loadGoal(chatID); got != "buat laporan penjualan" {
-		t.Fatalf("goal=%q", got)
+
+	if err := saveGoal(chatID, "Ringkas website example.com"); err != nil {
+		t.Fatalf("saveGoal: %v", err)
 	}
-	updateGoalIfTask(chatID, "apa kabar")
-	if got := loadGoal(chatID); got != "buat laporan penjualan" {
-		t.Fatalf("social should not overwrite: %q", got)
+	if got := loadGoal(chatID); got != "Ringkas website example.com" {
+		t.Fatalf("loadGoal=%q", got)
 	}
-	updateGoalIfTask(chatID, "sekarang tambahkan grafik")
-	if got := loadGoal(chatID); got != "sekarang tambahkan grafik" {
-		t.Fatalf("task should overwrite: %q", got)
+	st := loadGoalState(chatID)
+	if st == nil || st.Status != goal.StatusActive {
+		t.Fatalf("state=%+v", st)
+	}
+	if err := clearGoal(chatID); err != nil {
+		t.Fatalf("clearGoal: %v", err)
+	}
+	if got := loadGoal(chatID); got != "" {
+		t.Fatalf("expected empty, got %q", got)
+	}
+}
+
+func TestGoalLegacyTxtMigration(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	chatID := int64(7)
+	goalDir := filepath.Join(dir, ".puru", "goal")
+	if err := os.MkdirAll(goalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(goalDir, "7.txt"), []byte("legacy goal"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := goal.Load(chatID)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if st == nil || st.Objective != "legacy goal" || st.Status != goal.StatusActive {
+		t.Fatalf("state=%+v", st)
+	}
+	if _, err := os.Stat(filepath.Join(goalDir, "7.txt")); !os.IsNotExist(err) {
+		t.Fatalf("legacy txt should be removed, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(goalDir, "7.json")); err != nil {
+		t.Fatalf("json should exist: %v", err)
 	}
 }
