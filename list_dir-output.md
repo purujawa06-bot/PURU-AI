@@ -6,7 +6,7 @@
 
 ```json
 {
-  "path": "/tmp/puru-tools-dump-3230464903"
+  "path": "/tmp/puru-tools-dump-924991675"
 }
 ```
 
