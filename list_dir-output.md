@@ -1,22 +1,22 @@
 # list_dir output
 
-> List the entries of a directory (files and subfolders). Path follows the same absolute-path rules as read_file. Prefer this over run_shell_command ls for browsing the workspace.
+> List files and directories in a path
 
 ## args
 
 ```json
 {
-  "path": "/tmp/puru-tools-dump-561632746"
+  "path": "/tmp/puru-tools-dump-316372969"
 }
 ```
 
 ## output
 
 ```
-DIR:  sub
-FILE: appendme.txt (6 B)
-FILE: editme.txt (14 B)
-FILE: hello.txt (32 B)
-FILE: written.txt (9 B)
-
+{
+  "for_llm": "DIR:  sub\nFILE: appendme.txt (6 B)\nFILE: editme.txt (14 B)\nFILE: hello.txt (32 B)\nFILE: written.txt (9 B)\n",
+  "silent": false,
+  "is_error": false,
+  "async": false
+}
 ```

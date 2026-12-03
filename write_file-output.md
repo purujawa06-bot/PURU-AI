@@ -1,6 +1,6 @@
 # write_file output
 
-> Write text to a file, creating parent directories as needed. Fails if the file exists unless overwrite is true. Use edit_file for targeted changes to existing files.
+> Write content to a file, replacing any existing content. Content is written byte-for-byte after argument decoding. Standard JSON escaping applies: \n for newline and \\n for a literal backslash-n sequence. If the file already exists you must set overwrite=true, which replaces the ENTIRE file. To add to or change part of an existing file without losing its current contents, use edit_file or append_file instead.
 
 ## args
 
@@ -8,12 +8,17 @@
 {
   "content": "hi\nthere\n",
   "overwrite": true,
-  "path": "/tmp/puru-tools-dump-561632746/written.txt"
+  "path": "/tmp/puru-tools-dump-316372969/written.txt"
 }
 ```
 
 ## output
 
 ```
-File written: /tmp/puru-tools-dump-561632746/written.txt
+{
+  "for_llm": "File written: /tmp/puru-tools-dump-316372969/written.txt",
+  "silent": true,
+  "is_error": false,
+  "async": false
+}
 ```

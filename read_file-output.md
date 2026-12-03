@@ -1,19 +1,22 @@
 # read_file output
 
-> Read a text file from the local workspace and return its contents with line numbers, optionally sliced by start_line/length. Read a file before editing it and reuse the content already in context instead of re-reading. Default limit is 200 lines.
+> Read the contents of a file. Supports pagination via `offset` and `length`.
 
 ## args
 
 ```json
 {
-  "path": "/tmp/puru-tools-dump-561632746/hello.txt"
+  "path": "/tmp/puru-tools-dump-316372969/hello.txt"
 }
 ```
 
 ## output
 
 ```
-1|hello world
-2|line two
-3|line three
+{
+  "for_llm": "hello world\nline two\nline three\n",
+  "silent": false,
+  "is_error": false,
+  "async": false
+}
 ```
