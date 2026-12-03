@@ -273,7 +273,13 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 		}
 		return a.safeReply(ctx, msg, "No process is running.", true)
 	case "/token":
-		return a.safeReply(ctx, msg, tokenInfo(history.TokenCountFull(a.renderedSystemFor(msg.From.ID), a.hist.Get(msg.From.ID)), a.cfg.EffectiveHistoryTokenBudgetFor(loadModelName(msg.From.ID))), true)
+		modelName := loadModelName(msg.From.ID)
+		used := history.TokenCountFull(a.renderedSystemFor(msg.From.ID), a.hist.Get(msg.From.ID))
+		limit := a.cfg.EffectiveHistoryTokenBudgetFor(modelName)
+		window, assumed := a.cfg.EffectiveContextWindowFor(modelName)
+		compactAt, keep := a.cfg.CompactionPercents()
+		keepBudget := a.cfg.EffectiveRecentTailBudgetFor(modelName)
+		return a.safeReply(ctx, msg, tokenInfo(used, limit, window, assumed, compactAt, keep, keepBudget), true)
 	case "/help":
 		return a.safeReply(ctx, msg, "PURU-AI lightweight — just send any message.\n/clear = clear history.\n/token = memory token usage info.\n/stop = stop the running process.\n/sched = list scheduled jobs (ask me to schedule, e.g. \"every day 6am WIB check stocks\").\n/skills = list installed and active skills.\n/model = list or switch AI model.\n/goal = show or set the pinned task goal (/goal <text>, /goal clear).\nIn groups: call via /ai <question> (e.g. /ai explain Raft).", true)
 	case "/sched":
@@ -291,9 +297,9 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 	}
 }
 
-// tokenInfo reports history usage vs the compaction limit: how full memory is
-// before it gets summarized (100%) and compacted to summary + last exchange.
-func tokenInfo(used, limit int) string {
+// tokenInfo reports history usage vs the compaction limit and the effective
+// compaction policy.
+func tokenInfo(used, limit, window int, assumed bool, compactAt, keep, keepBudget int) string {
 	if limit <= 0 {
 		limit = 30000
 	}
@@ -305,8 +311,15 @@ func tokenInfo(used, limit int) string {
 	if left < 0 {
 		left = 0
 	}
+	windowLabel := fmtInt(window)
+	if assumed {
+		windowLabel += " (asumsi)"
+	}
 	return "📊 Token memory: " + fmtInt(used) + " / " + fmtInt(limit) +
-		" (" + fmtPct(pct) + ")\nSummarized, last exchange kept at 100% (" + fmtInt(left) + " left)."
+		" (" + fmtPct(pct) + ")\n" +
+		"Context window: " + windowLabel + "\n" +
+		"Ringkas di " + fmtInt(limit) + " (" + strconv.Itoa(compactAt) + "%) · simpan " + fmtInt(keepBudget) + " terbaru (" + strconv.Itoa(keep) + "%)\n" +
+		"Sisa sebelum ringkas: " + fmtInt(left) + "."
 }
 
 // fmtInt formats n with ',' thousands separator: 30000 -> "30,000".
@@ -419,7 +432,7 @@ func (a *App) runCompact(ctx context.Context, userID int64, stored []*messages.M
 	if rel == "" {
 		return stored
 	}
-	kept := history.KeepRecentTail(stored, a.tailBudget())
+	kept := history.KeepRecentTail(stored, a.tailBudgetFor(loadModelName(userID)))
 	kept = ensureGoalKept(kept, goal)
 	if err := a.hist.Set(userID, kept); err != nil {
 		log.Printf("[memory] save note failed: %v", err)
@@ -428,17 +441,9 @@ func (a *App) runCompact(ctx context.Context, userID int64, stored []*messages.M
 	return kept
 }
 
-func (a *App) tailBudget() int {
+func (a *App) tailBudgetFor(model string) int {
 	if a.cfg != nil {
-		b := a.cfg.EffectiveHistoryTokenBudget()
-		tail := b / 5
-		if tail < 4000 {
-			tail = 4000
-		}
-		if tail > 12000 {
-			tail = 12000
-		}
-		return tail
+		return a.cfg.EffectiveRecentTailBudgetFor(model)
 	}
 	return history.DefaultTailTokenBudget
 }
@@ -564,7 +569,7 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 		// msgs is the compaction transcript built by the agent; keep a recent
 		// tail from it. Synthetic goal/prev-summary markers at the start are
 		// dropped by the tail selector; ensureGoalKept re-adds the goal.
-		kept := history.KeepRecentTail(msgs, a.tailBudget())
+		kept := history.KeepRecentTail(msgs, a.tailBudgetFor(loadModelName(userID)))
 		kept = ensureGoalKept(kept, goal)
 		_ = a.hist.Set(userID, kept)
 		return kept, nil

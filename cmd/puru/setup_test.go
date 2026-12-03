@@ -106,8 +106,11 @@ func TestRunSetupKeepsExistingConfigValues(t *testing.T) {
 	if got.RestrictWorkspace {
 		t.Fatal("restrict_workspace=false must be kept")
 	}
-	if got.MaxIterations != 250 || got.HistoryTokenLimit != 12345 {
-		t.Fatalf("runtime limits not kept: %d/%d", got.MaxIterations, got.HistoryTokenLimit)
+	if got.MaxIterations != 250 {
+		t.Fatalf("max_iterations not kept: %d", got.MaxIterations)
+	}
+	if got.Compaction == nil || got.Compaction.CompactAtPercent != 31 || got.Compaction.KeepPercent != 10 {
+		t.Fatalf("compaction not migrated from legacy history_token_limit: %+v", got.Compaction)
 	}
 	if got.Host != "127.0.0.1" || got.Port != 9999 {
 		t.Fatalf("health server not kept: %s:%d", got.Host, got.Port)
@@ -243,8 +246,11 @@ func TestRunSetupEnvOverridesEveryField(t *testing.T) {
 	if got.RestrictWorkspace || got.ShowToolsPreview() {
 		t.Fatalf("boolean env ignored: %v/%v", got.RestrictWorkspace, got.ShowToolsPreview())
 	}
-	if got.Timezone != "Asia/Makassar" || got.MaxIterations != 77 || got.HistoryTokenLimit != 4242 {
-		t.Fatalf("runtime env ignored: %s/%d/%d", got.Timezone, got.MaxIterations, got.HistoryTokenLimit)
+	if got.Timezone != "Asia/Makassar" || got.MaxIterations != 77 {
+		t.Fatalf("runtime env ignored: %s/%d", got.Timezone, got.MaxIterations)
+	}
+	if got.Compaction == nil || got.Compaction.CompactAtPercent != 11 || got.Compaction.KeepPercent != 10 {
+		t.Fatalf("legacy history_token_limit env not migrated: %+v", got.Compaction)
 	}
 	if got.LoopDelaySeconds != 5 || got.ExecMemoryMB != 96 {
 		t.Fatalf("delay/memory env ignored: %d/%d", got.LoopDelaySeconds, got.ExecMemoryMB)

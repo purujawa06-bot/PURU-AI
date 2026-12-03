@@ -2,7 +2,7 @@
 //
 // Flow (no history trimming anywhere else):
 //   - Before each new prompt, the app counts history tokens.
-//   - If history >= HistoryTokenLimit (default 30k), Compact is called:
+//   - If history >= compaction trigger budget, Compact is called:
 //     the model summarizes the full history into one markdown file under
 //     <workspace>/memory/context/YYYY-MM-DD_HH-MM-SS.md, only the newest 20
 //     files are kept, then history keeps only the last user+assistant exchange.

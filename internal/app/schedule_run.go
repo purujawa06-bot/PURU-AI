@@ -59,7 +59,7 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 		if _, err := a.mem.Compact(ctx, msgs); err != nil {
 			return nil, err
 		}
-		kept := history.KeepRecentTail(msgs, a.tailBudget())
+		kept := history.KeepRecentTail(msgs, a.tailBudgetFor(opts.Model))
 		kept = ensureGoalKept(kept, goal)
 		_ = a.hist.Set(job.ChatID, kept)
 		return kept, nil

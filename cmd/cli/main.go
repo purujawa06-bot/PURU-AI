@@ -91,14 +91,7 @@ func process(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *mem
 		if cerr != nil {
 			log.Printf("compact: %v", cerr)
 		} else if rel != "" {
-			tail := cfg.EffectiveHistoryTokenBudget() / 5
-			if tail < 4000 {
-				tail = 4000
-			}
-			if tail > 12000 {
-				tail = 12000
-			}
-			stored = history.KeepRecentTail(stored, tail)
+			stored = history.KeepRecentTail(stored, cfg.EffectiveRecentTailBudgetFor(""))
 			stored = memory.EnsureGoalInHistory(stored, prompt)
 			_ = hist.Set(chatID, stored)
 			fmt.Printf("(saved: %s)\n", rel)
@@ -117,14 +110,7 @@ func process(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *mem
 		if _, err := mem.Compact(ctx, msgs); err != nil {
 			return nil, err
 		}
-		tail := cfg.EffectiveHistoryTokenBudget() / 5
-		if tail < 4000 {
-			tail = 4000
-		}
-		if tail > 12000 {
-			tail = 12000
-		}
-		kept := history.KeepRecentTail(msgs, tail)
+		kept := history.KeepRecentTail(msgs, cfg.EffectiveRecentTailBudgetFor(""))
 		kept = memory.EnsureGoalInHistory(kept, prompt)
 		_ = hist.Set(chatID, kept)
 		return kept, nil

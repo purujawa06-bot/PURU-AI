@@ -30,8 +30,11 @@ func TestLoadDefaults(t *testing.T) {
 	if c.MaxIterations != DefaultMaxIterations {
 		t.Errorf("MaxIterations = %d, want %d", c.MaxIterations, DefaultMaxIterations)
 	}
-	if c.HistoryTokenLimit != DefaultHistoryTokLimit {
-		t.Errorf("HistoryTokenLimit = %d, want %d", c.HistoryTokenLimit, DefaultHistoryTokLimit)
+	if c.HistoryTokenLimit != 0 {
+		t.Errorf("HistoryTokenLimit = %d, want 0 for new canonical config", c.HistoryTokenLimit)
+	}
+	if got := c.EffectiveHistoryTokenBudget(); got != 30000 {
+		t.Errorf("EffectiveHistoryTokenBudget = %d, want 30000", got)
 	}
 	if !c.RestrictWorkspace && c.Workspace == "" {
 		t.Errorf("workspace default tidak diterapkan")
@@ -613,5 +616,104 @@ func TestNormalizeFileAndInspectFile(t *testing.T) {
 	}
 	if !strings.Contains(string(norm), "\"default\"") {
 		t.Fatalf("normalized missing default: %s", norm)
+	}
+}
+
+func TestCompactionPercentsDefaults(t *testing.T) {
+	c := &Config{}
+	ca, keep := c.CompactionPercents()
+	if ca != 75 || keep != 10 {
+		t.Fatalf("got %d/%d", ca, keep)
+	}
+}
+
+func TestCompactionBudget128k(t *testing.T) {
+	c := &Config{Compaction: &CompactionConfig{CompactAtPercent: 75, KeepPercent: 10}}
+	c.Model = ModelConfig{Provider: ProviderOpenAI, BaseURL: "http://m/v1", Models: []ModelEntry{{Name: "m", Model: "m", ContextWindow: 128000}}}
+	if got := c.EffectiveHistoryTokenBudgetFor("m"); got != 96000 {
+		t.Fatalf("trigger=%d", got)
+	}
+	if got := c.EffectiveRecentTailBudgetFor("m"); got != 12800 {
+		t.Fatalf("keep=%d", got)
+	}
+}
+
+func TestCompactionBudgetAssumed40k(t *testing.T) {
+	c := &Config{Compaction: &CompactionConfig{CompactAtPercent: 75, KeepPercent: 10}}
+	c.Model = ModelConfig{Provider: ProviderOpenAI, BaseURL: "http://m/v1", Models: []ModelEntry{{Name: "m", Model: "m"}}}
+	if got := c.EffectiveHistoryTokenBudgetFor("m"); got != 30000 {
+		t.Fatalf("trigger=%d", got)
+	}
+	if got := c.EffectiveRecentTailBudgetFor("m"); got != 4000 {
+		t.Fatalf("keep=%d", got)
+	}
+}
+
+func TestLegacyHistoryTokenLimitStillWorks(t *testing.T) {
+	c := &Config{HistoryTokenLimit: 5000}
+	c.Model = ModelConfig{Provider: ProviderOpenAI, BaseURL: "http://m/v1", Models: []ModelEntry{{Name: "m", Model: "m"}}}
+	if got := c.EffectiveHistoryTokenBudgetFor("m"); got != 5000 {
+		t.Fatalf("trigger=%d", got)
+	}
+	tail := c.EffectiveRecentTailBudgetFor("m")
+	if tail != 4000 { // 5000/5=1000 clamped to 4000
+		t.Fatalf("tail=%d", tail)
+	}
+}
+
+func TestCompactionWinsOverLegacy(t *testing.T) {
+	c := &Config{HistoryTokenLimit: 5000, Compaction: &CompactionConfig{CompactAtPercent: 75, KeepPercent: 10}}
+	c.Model = ModelConfig{Provider: ProviderOpenAI, BaseURL: "http://m/v1", Models: []ModelEntry{{Name: "m", Model: "m", ContextWindow: 128000}}}
+	if got := c.EffectiveHistoryTokenBudgetFor("m"); got != 96000 {
+		t.Fatalf("trigger=%d", got)
+	}
+}
+
+func TestCompactionKeepClamped(t *testing.T) {
+	c := &Config{Compaction: &CompactionConfig{CompactAtPercent: 20, KeepPercent: 30}}
+	ca, keep := c.CompactionPercents()
+	if ca != 20 || keep >= ca || keep < 1 {
+		t.Fatalf("got %d/%d", ca, keep)
+	}
+}
+
+func TestInspectMarksHistoryTokenLimitLegacy(t *testing.T) {
+	raw := []byte(`{"telegram_bot_token":"x","history_token_limit":30000,"model":{"base_url":"http://m/v1","model":"m"}}`)
+	report, err := Inspect(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(report.Messages(), "\n")
+	if !strings.Contains(joined, "history_token_limit") {
+		t.Fatalf("missing legacy warning: %s", joined)
+	}
+}
+
+func TestNormalizeMigratesHistoryTokenLimit(t *testing.T) {
+	raw := []byte(`{"telegram_bot_token":"x","history_token_limit":30000,"model":{"base_url":"http://m/v1","model":"m","models":[{"name":"m","model":"m"}],"default":"m"}}`)
+	norm, err := Normalize(raw, NormalizeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(norm, &m); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m["history_token_limit"]; ok {
+		t.Fatal("history_token_limit should be removed")
+	}
+	comp, ok := m["compaction"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing compaction: %s", norm)
+	}
+	if comp["compact_at_percent"] != float64(75) || comp["keep_percent"] != float64(10) {
+		t.Fatalf("compaction=%v", comp)
+	}
+	norm2, err := Normalize(norm, NormalizeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(norm2) != string(norm) {
+		t.Fatalf("not idempotent:\n%s\n---\n%s", norm, norm2)
 	}
 }

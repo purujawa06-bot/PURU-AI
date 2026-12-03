@@ -99,7 +99,7 @@ func CountConversation(msgs []*messages.Message) int {
 
 // CountRequest estimates the full context of one model call: the rendered
 // system prompt + stored history + the current user input. This is what the
-// compaction trigger and /token compare against history_token_limit.
+// compaction trigger and /token compare against the effective compaction budget.
 func CountRequest(system string, msgs []*messages.Message, input string) int {
 	total := CountConversation(msgs)
 	if system != "" {

@@ -84,6 +84,21 @@ func Normalize(raw []byte, opts NormalizeOptions) ([]byte, error) {
 		}
 		root["web_search"] = normalized
 	}
+	if compRaw, ok := root["compaction"]; ok {
+		normalized, err := normalizeCompactionRaw(compRaw, opts)
+		if err != nil {
+			return nil, err
+		}
+		root["compaction"] = normalized
+		delete(root, "history_token_limit")
+	} else if _, hasLegacy := root["history_token_limit"]; hasLegacy {
+		comp, err := migrateLegacyHistoryLimit(root)
+		if err != nil {
+			return nil, err
+		}
+		root["compaction"] = comp
+		delete(root, "history_token_limit")
+	}
 	if opts.DropUnknown {
 		dropUnknownRoot(root)
 	}
@@ -104,7 +119,8 @@ var knownRootKeys = map[string]bool{
 	"workspace":              true,
 	"restrict_workspace":     true,
 	"max_iterations":         true,
-	"history_token_limit":    true,
+	"history_token_limit":    true, // legacy, accepted
+	"compaction":             true,
 	"host":                   true,
 	"port":                   true,
 	"tools_preview":          true,
@@ -114,6 +130,11 @@ var knownRootKeys = map[string]bool{
 	"skills_allow":           true,
 	"timezone":               true,
 	"web_search":             true,
+}
+
+var knownCompactionKeys = map[string]bool{
+	"compact_at_percent": true,
+	"keep_percent":       true,
 }
 
 var knownModelKeys = map[string]bool{
@@ -169,51 +190,50 @@ func inspectRoot(root map[string]json.RawMessage, r *Report) {
 	if raw, ok := root["web_search"]; ok {
 		inspectWebSearch(raw, r)
 	}
+	if raw, ok := root["compaction"]; ok {
+		inspectCompaction(raw, r)
+	}
 	inspectHistoryBudget(root, r)
 }
 
 func inspectHistoryBudget(root map[string]json.RawMessage, r *Report) {
-	limit := 0
-	if raw, ok := root["history_token_limit"]; ok {
-		_ = json.Unmarshal(raw, &limit)
+	if _, ok := root["history_token_limit"]; ok {
+		r.Legacy = append(r.Legacy, "history_token_limit (use compaction.compact_at_percent/keep_percent; run `puru config normalize --write`)")
 	}
-	if limit > 0 && limit < 8000 {
-		r.Legacy = append(r.Legacy, "history_token_limit (<8000: compaction will be very frequent)")
-	}
-	// Check against model context_window.
-	modelRaw, ok := root["model"]
-	if !ok {
-		return
-	}
+}
+
+func inspectCompaction(raw json.RawMessage, r *Report) {
 	var m map[string]json.RawMessage
-	if err := json.Unmarshal(modelRaw, &m); err != nil {
+	if err := json.Unmarshal(raw, &m); err != nil {
 		return
 	}
-	modelsRaw, ok := m["models"]
-	if !ok {
-		return
+	for k := range m {
+		if !knownCompactionKeys[k] {
+			r.Unknown = append(r.Unknown, "compaction."+k)
+		}
 	}
-	var arr []json.RawMessage
-	if err := json.Unmarshal(modelsRaw, &arr); err != nil {
-		return
+	compactAt := 0
+	keep := 0
+	if v, ok := m["compact_at_percent"]; ok {
+		if err := json.Unmarshal(v, &compactAt); err != nil {
+			r.Legacy = append(r.Legacy, "compaction.compact_at_percent (invalid)")
+		}
 	}
-	for i, entryRaw := range arr {
-		var me map[string]json.RawMessage
-		if err := json.Unmarshal(entryRaw, &me); err != nil {
-			continue
+	if v, ok := m["keep_percent"]; ok {
+		if err := json.Unmarshal(v, &keep); err != nil {
+			r.Legacy = append(r.Legacy, "compaction.keep_percent (invalid)")
 		}
-		cwRaw, ok := me["context_window"]
-		if !ok {
-			continue
-		}
-		var cw int
-		if err := json.Unmarshal(cwRaw, &cw); err != nil || cw <= 0 {
-			continue
-		}
-		windowBudget := (cw * 75) / 100
-		if limit > 0 && limit > windowBudget {
-			r.Legacy = append(r.Legacy, fmt.Sprintf("model.models[%d].context_window (%d): history_token_limit %d exceeds 75%% of window", i, cw, limit))
-		}
+	}
+	if compactAt < 0 || compactAt > 100 {
+		r.Legacy = append(r.Legacy, "compaction.compact_at_percent (out of range 1-95)")
+	} else if compactAt > 95 {
+		r.Legacy = append(r.Legacy, "compaction.compact_at_percent (>95 leaves little room for model output)")
+	}
+	if keep < 0 || keep > 100 {
+		r.Legacy = append(r.Legacy, "compaction.keep_percent (out of range 1-94)")
+	}
+	if compactAt > 0 && keep > 0 && keep >= compactAt {
+		r.Legacy = append(r.Legacy, "compaction.keep_percent (must be less than compact_at_percent)")
 	}
 }
 
@@ -320,6 +340,11 @@ func dropUnknownRoot(root map[string]json.RawMessage) {
 			root["web_search"] = normalized
 		}
 	}
+	if raw, ok := root["compaction"]; ok {
+		if normalized, err := dropUnknownCompaction(raw); err == nil {
+			root["compaction"] = normalized
+		}
+	}
 }
 
 func dropUnknownModel(raw json.RawMessage) (json.RawMessage, error) {
@@ -413,6 +438,79 @@ func normalizeWebSearchRaw(raw json.RawMessage, opts NormalizeOptions) (json.Raw
 		}
 	}
 	return b, nil
+}
+
+func normalizeCompactionRaw(raw json.RawMessage, opts NormalizeOptions) (json.RawMessage, error) {
+	var c CompactionConfig
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return nil, fmt.Errorf("compaction: %w", err)
+	}
+	if c.CompactAtPercent <= 0 {
+		c.CompactAtPercent = DefaultCompactAtPercent
+	}
+	if c.KeepPercent <= 0 {
+		c.KeepPercent = DefaultKeepPercent
+	}
+	if c.CompactAtPercent > 95 {
+		c.CompactAtPercent = 95
+	}
+	if c.KeepPercent >= c.CompactAtPercent {
+		c.KeepPercent = c.CompactAtPercent / 5
+		if c.KeepPercent < 1 {
+			c.KeepPercent = 1
+		}
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	if !opts.DropUnknown {
+		b, err = mergeUnknownFlat(raw, b, knownCompactionKeys)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return b, nil
+}
+
+func dropUnknownCompaction(raw json.RawMessage) (json.RawMessage, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	for k := range m {
+		if !knownCompactionKeys[k] {
+			delete(m, k)
+		}
+	}
+	return json.Marshal(m)
+}
+
+func migrateLegacyHistoryLimit(root map[string]json.RawMessage) (json.RawMessage, error) {
+	limit := 0
+	if raw, ok := root["history_token_limit"]; ok {
+		_ = json.Unmarshal(raw, &limit)
+	}
+	compactAt := DefaultCompactAtPercent
+	if limit > 0 {
+		// Migrate using assumed 40k window to keep legacy intent.
+		compactAt = (limit*100 + DefaultAssumedContextWindow/2) / DefaultAssumedContextWindow
+		if compactAt < 1 {
+			compactAt = 1
+		}
+		if compactAt > 95 {
+			compactAt = 95
+		}
+	}
+	keep := DefaultKeepPercent
+	if keep >= compactAt {
+		keep = compactAt / 5
+		if keep < 1 {
+			keep = 1
+		}
+	}
+	c := CompactionConfig{CompactAtPercent: compactAt, KeepPercent: keep}
+	return json.Marshal(c)
 }
 
 func mergeUnknownJSON(original, canonical json.RawMessage, known map[string]bool, knownChildren map[string]map[string]bool) (json.RawMessage, error) {

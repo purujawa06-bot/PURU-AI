@@ -104,7 +104,8 @@ Usage:
     PURU_API_KEY, PURU_MODEL, PURU_DEFAULT_MODEL, PURU_MODELS,
     PURU_TOOLS_METHOD, PURU_WORKSPACE, PURU_ALLOWED_USERS, PURU_TEMPERATURE,
     PURU_RESTRICT_WORKSPACE, PURU_TIMEZONE, PURU_MAX_ITERATIONS,
-    PURU_HISTORY_TOKEN_LIMIT, PURU_TOOLS_PREVIEW, PURU_LOOP_DELAY_SECONDS,
+    PURU_COMPACT_AT_PERCENT, PURU_KEEP_PERCENT, PURU_HISTORY_TOKEN_LIMIT (legacy),
+    PURU_TOOLS_PREVIEW, PURU_LOOP_DELAY_SECONDS,
     PURU_EXEC_MEMORY_MB, PURU_SKILLS_MODE, PURU_SKILLS_ALLOW,
     PURU_HEALTH_HOST, PURU_HEALTH_PORT, PURU_WEBSEARCH_AISTUDIO_ACTIVE,
     PURU_WEBSEARCH_AISTUDIO_MODEL, PURU_WEBSEARCH_AISTUDIO_KEY,
@@ -200,7 +201,8 @@ func runSetup(args []string) error {
 	// PURU_PROVIDER, PURU_BASE_URL, PURU_API_KEY, PURU_MODEL, PURU_DEFAULT_MODEL,
 	// PURU_MODELS, PURU_TOOLS_METHOD, PURU_WORKSPACE, PURU_ALLOWED_USERS,
 	// PURU_TEMPERATURE, PURU_RESTRICT_WORKSPACE, PURU_TIMEZONE, PURU_MAX_ITERATIONS,
-	// PURU_HISTORY_TOKEN_LIMIT, PURU_HEALTH_HOST, PURU_HEALTH_PORT,
+	// PURU_COMPACT_AT_PERCENT, PURU_KEEP_PERCENT, PURU_HISTORY_TOKEN_LIMIT (legacy),
+	// PURU_HEALTH_HOST, PURU_HEALTH_PORT,
 	// PURU_TOOLS_PREVIEW, PURU_LOOP_DELAY_SECONDS, PURU_EXEC_MEMORY_MB,
 	// PURU_SKILLS_MODE, PURU_SKILLS_ALLOW, PURU_WEBSEARCH_AISTUDIO_*,
 	// PURU_WEBSEARCH_EXA_*), so a GUI or container can drive the same wizard.
@@ -240,7 +242,26 @@ func runSetup(args []string) error {
 	temperature := envOrFloat("PURU_TEMPERATURE", prev.Model.Temperature)
 	restrictWorkspace := envOrBool("PURU_RESTRICT_WORKSPACE", prev.restrictWorkspaceDefault())
 	maxIterations := envOrInt("PURU_MAX_ITERATIONS", firstNonZero(prev.MaxIterations, config.DefaultMaxIterations))
-	historyTokenLimit := envOrInt("PURU_HISTORY_TOKEN_LIMIT", firstNonZero(prev.HistoryTokenLimit, config.DefaultHistoryTokLimit))
+	compactAt, keepPercent := prev.CompactionPercents()
+	compactAt = envOrInt("PURU_COMPACT_AT_PERCENT", compactAt)
+	keepPercent = envOrInt("PURU_KEEP_PERCENT", keepPercent)
+	legacyHistoryLimit := envOrInt("PURU_HISTORY_TOKEN_LIMIT", prev.HistoryTokenLimit)
+	if prev.Compaction == nil && prev.HistoryTokenLimit > 0 && os.Getenv("PURU_COMPACT_AT_PERCENT") == "" {
+		// Preserve legacy intent when upgrading an old config non-interactively.
+		compactAt = (legacyHistoryLimit*100 + config.DefaultAssumedContextWindow/2) / config.DefaultAssumedContextWindow
+		if compactAt < 1 {
+			compactAt = 1
+		}
+		if compactAt > 95 {
+			compactAt = 95
+		}
+		if keepPercent >= compactAt {
+			keepPercent = compactAt / 5
+			if keepPercent < 1 {
+				keepPercent = 1
+			}
+		}
+	}
 	host := envOrString("PURU_HEALTH_HOST", firstNonEmpty(prev.Host, config.DefaultHealthHost))
 	port := envOrInt("PURU_HEALTH_PORT", firstNonZero(prev.Port, config.DefaultHealthPort))
 	toolsPreview := envOrBool("PURU_TOOLS_PREVIEW", prev.ShowToolsPreview())
@@ -309,7 +330,8 @@ func runSetup(args []string) error {
 		if full {
 			section("Runtime")
 			maxIterations = askInt(in, "Max iterations per message", maxIterations)
-			historyTokenLimit = askInt(in, "History token limit (compaction trigger)", historyTokenLimit)
+			compactAt = askInt(in, "Compact at percent of context window (1-95)", compactAt)
+			keepPercent = askInt(in, "Keep recent percent of context window", keepPercent)
 			toolsPreview = askBool(in, "Tools preview (live tool calls)", toolsPreview)
 			loopDelay = askInt(in, "Loop delay seconds", loopDelay)
 			execMemory = askInt(in, "Exec memory MB (min 64)", execMemory)
@@ -374,6 +396,21 @@ func runSetup(args []string) error {
 	if !modelEntriesContainName(modelEntries, defaultModel) {
 		modelEntries = append([]any{map[string]any{"name": strings.TrimSpace(defaultModel), "model": strings.TrimSpace(defaultModel)}}, modelEntries...)
 	}
+	if compactAt <= 0 {
+		compactAt = config.DefaultCompactAtPercent
+	}
+	if compactAt > 95 {
+		compactAt = 95
+	}
+	if keepPercent <= 0 {
+		keepPercent = config.DefaultKeepPercent
+	}
+	if keepPercent >= compactAt {
+		keepPercent = compactAt / 5
+		if keepPercent < 1 {
+			keepPercent = 1
+		}
+	}
 	cfg := map[string]any{
 		"telegram_bot_token":     strings.TrimSpace(token),
 		"telegram_allowed_users": allowedUsers,
@@ -386,18 +423,21 @@ func runSetup(args []string) error {
 			"tools_method": string(toolsMethod),
 			"models":       modelEntries,
 		},
-		"workspace":           strings.TrimSpace(workspace),
-		"restrict_workspace":  restrictWorkspace,
-		"max_iterations":      maxIterations,
-		"history_token_limit": historyTokenLimit,
-		"host":                strings.TrimSpace(host),
-		"port":                port,
-		"tools_preview":       toolsPreview,
-		"loop_delay_seconds":  loopDelay,
-		"exec_memory_mb":      execMemory,
-		"skills_mode":         strings.TrimSpace(skillsMode),
-		"skills_allow":        skillsAllow,
-		"timezone":            strings.TrimSpace(timezone),
+		"workspace":          strings.TrimSpace(workspace),
+		"restrict_workspace": restrictWorkspace,
+		"max_iterations":     maxIterations,
+		"compaction": map[string]any{
+			"compact_at_percent": compactAt,
+			"keep_percent":       keepPercent,
+		},
+		"host":               strings.TrimSpace(host),
+		"port":               port,
+		"tools_preview":      toolsPreview,
+		"loop_delay_seconds": loopDelay,
+		"exec_memory_mb":     execMemory,
+		"skills_mode":        strings.TrimSpace(skillsMode),
+		"skills_allow":       skillsAllow,
+		"timezone":           strings.TrimSpace(timezone),
 		"web_search": map[string]any{
 			"aistudio": map[string]any{
 				"active":  webActive,
@@ -426,7 +466,8 @@ func runSetup(args []string) error {
 		rows = append(rows,
 			[2]string{"restrict_workspace", boolText(restrictWorkspace)},
 			[2]string{"max_iterations", strconv.Itoa(maxIterations)},
-			[2]string{"history_token_limit", strconv.Itoa(historyTokenLimit)},
+			[2]string{"compaction.compact_at_percent", strconv.Itoa(compactAt)},
+			[2]string{"compaction.keep_percent", strconv.Itoa(keepPercent)},
 			[2]string{"tools_preview", boolText(toolsPreview)},
 			[2]string{"loop_delay_seconds", strconv.Itoa(loopDelay)},
 			[2]string{"exec_memory_mb", strconv.Itoa(execMemory)},
@@ -934,15 +975,7 @@ func cliTailBudget(cfg *config.Config) int {
 	if cfg == nil {
 		return history.DefaultTailTokenBudget
 	}
-	b := cfg.EffectiveHistoryTokenBudget()
-	tail := b / 5
-	if tail < 4000 {
-		tail = 4000
-	}
-	if tail > 12000 {
-		tail = 12000
-	}
-	return tail
+	return cfg.EffectiveRecentTailBudgetFor("")
 }
 
 func processChat(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *memory.Manager, cfg *config.Config, chatID int64, p string) string {

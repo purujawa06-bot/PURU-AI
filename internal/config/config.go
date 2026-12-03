@@ -20,10 +20,13 @@ import (
 )
 
 const (
-	DefaultMaxIterations   = 500
-	DefaultHistoryTokLimit = 30000
-	DefaultExecTimeoutSec  = 60
-	MaxExecTimeoutSec      = 300
+	DefaultMaxIterations        = 500
+	DefaultHistoryTokLimit      = 30000 // legacy fallback when compaction is unset
+	DefaultCompactAtPercent     = 75
+	DefaultKeepPercent          = 10
+	DefaultAssumedContextWindow = 40000
+	DefaultExecTimeoutSec       = 60
+	MaxExecTimeoutSec           = 300
 	// DefaultHealthHost/Port: HTTP health check only (GET /health).
 	DefaultHealthHost = "0.0.0.0"
 	DefaultHealthPort = 8080
@@ -418,6 +421,14 @@ type WebSearchConfig struct {
 	Exa      ExaSearchConfig      `json:"exa"`
 }
 
+// CompactionConfig controls when history is summarized and how much recent
+// history is kept verbatim. Percentages are relative to the model context
+// window (or DefaultAssumedContextWindow when unknown).
+type CompactionConfig struct {
+	CompactAtPercent int `json:"compact_at_percent,omitempty"`
+	KeepPercent      int `json:"keep_percent,omitempty"`
+}
+
 type Config struct {
 	TelegramBotToken string `json:"telegram_bot_token"`
 	// TelegramAllowedUsers: Telegram user ID allowlist. Empty = everyone allowed.
@@ -429,7 +440,11 @@ type Config struct {
 	// inside it.
 	RestrictWorkspace bool `json:"restrict_workspace"`
 	MaxIterations     int  `json:"max_iterations"`
-	HistoryTokenLimit int  `json:"history_token_limit"`
+	// HistoryTokenLimit is the legacy compaction trigger. New configs use
+	// Compaction. When Compaction is unset and this is set, it is used as-is
+	// for backward compatibility.
+	HistoryTokenLimit int               `json:"history_token_limit,omitempty"`
+	Compaction        *CompactionConfig `json:"compaction,omitempty"`
 	// Host/Port for the HTTP health check only (GET /health).
 	Host string `json:"host"`
 	Port int    `json:"port"`
@@ -536,9 +551,8 @@ func Load(path string) (*Config, error) {
 	if c.MaxIterations <= 0 {
 		c.MaxIterations = DefaultMaxIterations
 	}
-	if c.HistoryTokenLimit <= 0 {
-		c.HistoryTokenLimit = DefaultHistoryTokLimit
-	}
+	// Legacy configs without compaction: keep explicit history_token_limit.
+	// New configs leave it 0 and rely on compaction percentages.
 	if c.Host == "" {
 		c.Host = DefaultHealthHost
 	}
@@ -604,50 +618,148 @@ func (c *Config) IsUserAllowed(id int64) bool {
 	return false
 }
 
-// ShowToolsPreview reports whether live tool-call preview is enabled
-// (default true when unset).
-// EffectiveHistoryTokenBudget returns the token budget used for compaction
-// triggers. It honors history_token_limit and, when the selected model declares
-// context_window, caps to 75% of that window.
-func (c *Config) EffectiveHistoryTokenBudget() int {
-	return c.EffectiveHistoryTokenBudgetFor("")
+// CompactionPercents returns validated compaction percentages with defaults.
+// Invalid values are clamped to safe defaults so runtime behavior stays predictable.
+func (c *Config) CompactionPercents() (compactAt, keep int) {
+	compactAt = DefaultCompactAtPercent
+	keep = DefaultKeepPercent
+	if c == nil || c.Compaction == nil {
+		// Legacy path: if history_token_limit is explicitly set and compaction
+		// is absent, keep old trigger semantics (handled in budget methods).
+		return compactAt, keep
+	}
+	if c.Compaction.CompactAtPercent > 0 {
+		compactAt = c.Compaction.CompactAtPercent
+	}
+	if c.Compaction.KeepPercent > 0 {
+		keep = c.Compaction.KeepPercent
+	}
+	if compactAt < 1 {
+		compactAt = DefaultCompactAtPercent
+	}
+	if compactAt > 95 {
+		compactAt = 95
+	}
+	if keep < 1 {
+		keep = DefaultKeepPercent
+	}
+	if keep >= compactAt {
+		keep = compactAt / 5
+		if keep < 1 {
+			keep = 1
+		}
+	}
+	return compactAt, keep
 }
 
-// EffectiveHistoryTokenBudgetFor returns the compaction budget for a model name.
-// Empty model uses the configured default.
-func (c *Config) EffectiveHistoryTokenBudgetFor(model string) int {
-	limit := c.HistoryTokenLimit
-	if limit <= 0 {
-		limit = DefaultHistoryTokLimit
+// EffectiveContextWindowFor returns the context window used for a model.
+// Empty model uses the configured default. Unknown window returns
+// DefaultAssumedContextWindow.
+func (c *Config) EffectiveContextWindowFor(model string) (window int, assumed bool) {
+	if c == nil {
+		return DefaultAssumedContextWindow, true
 	}
 	models, err := c.Model.ResolvedModels()
 	if err != nil || len(models) == 0 {
-		return limit
+		return DefaultAssumedContextWindow, true
 	}
 	name := strings.TrimSpace(model)
 	if name == "" {
 		name, _ = c.Model.DefaultModelName()
 	}
-	var cw int
 	for _, m := range models {
 		if name == "" || strings.EqualFold(m.Name, name) || strings.EqualFold(m.Model, name) {
-			cw = m.ContextWindow
-			break
+			if m.ContextWindow > 0 {
+				return m.ContextWindow, false
+			}
+			return DefaultAssumedContextWindow, true
 		}
 	}
-	if cw <= 0 {
-		return limit
+	return DefaultAssumedContextWindow, true
+}
+
+// EffectiveHistoryTokenBudget returns the compaction trigger budget for the
+// configured default model.
+func (c *Config) EffectiveHistoryTokenBudget() int {
+	return c.EffectiveHistoryTokenBudgetFor("")
+}
+
+// EffectiveHistoryTokenBudgetFor returns the compaction trigger budget for a model.
+// New configs use compaction percentages over context window. Legacy configs
+// without compaction use history_token_limit (capped by 75% of context window
+// when known, preserving old behavior).
+func (c *Config) EffectiveHistoryTokenBudgetFor(model string) int {
+	if c == nil {
+		return (DefaultAssumedContextWindow * DefaultCompactAtPercent) / 100
 	}
-	windowBudget := (cw * 75) / 100
-	if windowBudget <= 0 {
-		return limit
+	window, assumed := c.EffectiveContextWindowFor(model)
+	compactAt, _ := c.CompactionPercents()
+
+	if c.Compaction != nil {
+		b := (window * compactAt) / 100
+		if b <= 0 {
+			return DefaultHistoryTokLimit
+		}
+		return b
 	}
-	if limit <= 0 || windowBudget < limit {
-		return windowBudget
+
+	// Legacy: no compaction block.
+	limit := c.HistoryTokenLimit
+	if limit <= 0 {
+		b := (window * compactAt) / 100
+		if b <= 0 {
+			return DefaultHistoryTokLimit
+		}
+		return b
+	}
+	if !assumed {
+		windowBudget := (window * 75) / 100
+		if windowBudget > 0 && windowBudget < limit {
+			return windowBudget
+		}
 	}
 	return limit
 }
 
+// EffectiveRecentTailBudgetFor returns the recent-history token budget kept
+// verbatim after compaction for a model.
+func (c *Config) EffectiveRecentTailBudgetFor(model string) int {
+	if c == nil {
+		return (DefaultAssumedContextWindow * DefaultKeepPercent) / 100
+	}
+	window, _ := c.EffectiveContextWindowFor(model)
+	_, keep := c.CompactionPercents()
+
+	if c.Compaction != nil {
+		b := (window * keep) / 100
+		if b <= 0 {
+			return 1
+		}
+		return b
+	}
+
+	// Legacy: preserve old tail shape when history_token_limit is set.
+	if c.HistoryTokenLimit > 0 {
+		limit := c.EffectiveHistoryTokenBudgetFor(model)
+		tail := limit / 5
+		if tail < 4000 {
+			tail = 4000
+		}
+		if tail > 12000 {
+			tail = 12000
+		}
+		return tail
+	}
+
+	b := (window * keep) / 100
+	if b <= 0 {
+		return 1
+	}
+	return b
+}
+
+// ShowToolsPreview reports whether live tool-call preview is enabled
+// (default true when unset).
 func (c *Config) ShowToolsPreview() bool {
 	if c == nil || c.ToolsPreview == nil {
 		return DefaultToolsPreview

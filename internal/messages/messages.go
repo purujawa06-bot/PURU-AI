@@ -283,7 +283,7 @@ func NetLen(m *Message) int {
 // ---------------------------------------------------------------------------
 // Pruning is disabled: history is kept as-is (reasoning, tool-call,
 // tool-result, and empty responses preserved exactly after each turn).
-// Reduction only via compact (memory.Compact) when history_token_limit hits.
+// Reduction only via compact (memory.Compact) when the compaction budget is hit.
 // PruneMessages/PruneTurn are kept as no-ops so old callers don't break.
 // ---------------------------------------------------------------------------
 

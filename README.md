@@ -170,7 +170,7 @@ In Telegram, use the following commands:
 
 ### Model config
 
-Format kanonik (satu bentuk). `model` adalah default yang diwarisi; `models` adalah daftar model yang bisa dipilih dengan `/model`.
+Format kanonik (satu bentuk). User hanya perlu menjawab dua hal: **jendela model** dan **kebijakan ringkas/simpan**.
 
 ```json
 {
@@ -192,18 +192,26 @@ Format kanonik (satu bentuk). `model` adalah default yang diwarisi; `models` ada
         "tools_method": "morph"
       }
     ]
+  },
+  "compaction": {
+    "compact_at_percent": 75,
+    "keep_percent": 10
   }
 }
 ```
 
 Aturan ringkas:
+- `context_window` (opsional, per model): kapasitas jendela model dalam token.
+- `compaction.compact_at_percent`: saat total request mencapai persen ini dari `context_window`, bot meringkas.
+- `compaction.keep_percent`: setelah ringkas, persen ini dari `context_window` disimpan sebagai percakapan terbaru yang tidak ikut diringkas.
+- Contoh `context_window = 128000`, `compact_at_percent = 75`, `keep_percent = 10`: ringkas di **96.000** token, simpan **12.800** token terbaru.
+- Bila `context_window` kosong, bot memakai asumsi **40.000** token. Dengan default 75/10 hasilnya sama seperti lama: ringkas di **30.000**, simpan **4.000**.
 - `default` menunjuk ke `models[].name`.
 - `models[]` selalu object `{name, model, ...}`. `name` = alias `/model`, `model` = nama model asli.
 - Field level `model` adalah default; entry hanya menulis override (`provider`, `base_url`, `api_key`, `tools_method`, `context_window`).
 - `tools_method`: `native` (function calling API), `puru` (`<puru_call>`), `morph` (MorphXML).
-- `context_window` (opsional): ukuran context window model dalam token. Bila diisi, budget compact otomatis dibatasi ke 75% window, jadi tidak harus bergantung pada `history_token_limit` saja.
 
-Config lama (mis. `model.model`, `models` string, `alias`, `apikey`) masih dibaca untuk kompatibilitas, tapi `puru setup` dan normalisasi menulis format kanonik. Cek dan rapikan:
+Config lama (mis. `model.model`, `models` string, `alias`, `apikey`, `history_token_limit`) masih dibaca untuk kompatibilitas, tapi `puru setup` dan normalisasi menulis format kanonik. Cek dan rapikan:
 
 ```bash
 puru config check --config ~/.puru/config.json
