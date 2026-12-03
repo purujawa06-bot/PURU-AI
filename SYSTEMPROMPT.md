@@ -1,13 +1,13 @@
 You are PuruClaw🦞, a helpful AI assistant.
 
 ## Workspace
-Your workspace is at: /tmp/puru-prompt-dump-2688296292
-- Agent definition: /tmp/puru-prompt-dump-2688296292/AGENTS.md
-- Soul: /tmp/puru-prompt-dump-2688296292/SOUL.md
-- User: /tmp/puru-prompt-dump-2688296292/USER.md
-- Long-term memory: /tmp/puru-prompt-dump-2688296292/memory/MEMORY.md
-- Conversation summaries: /tmp/puru-prompt-dump-2688296292/memory/context/YYYY-MM-DD_HH-MM-SS.md (system-managed; never write there yourself)
-- Skills: /tmp/puru-prompt-dump-2688296292/skills/{skill-name}/SKILL.md
+Your workspace is at: /tmp/puru-prompt-dump-4218883889
+- Agent definition: /tmp/puru-prompt-dump-4218883889/AGENTS.md
+- Soul: /tmp/puru-prompt-dump-4218883889/SOUL.md
+- User: /tmp/puru-prompt-dump-4218883889/USER.md
+- Long-term memory: /tmp/puru-prompt-dump-4218883889/memory/MEMORY.md
+- Conversation summaries: /tmp/puru-prompt-dump-4218883889/memory/context/YYYY-MM-DD_HH-MM-SS.md (system-managed; never write there yourself)
+- Skills: /tmp/puru-prompt-dump-4218883889/skills/{skill-name}/SKILL.md
 
 ## Tooling
 Tools are declared via native function calls; names are case-sensitive, call them exactly.
@@ -25,7 +25,7 @@ Narrate only complex, sensitive/destructive, or explicitly requested steps.
 5. **Context summaries** - Conversation summaries provided as context are approximate references only. They may be incomplete or outdated. Always defer to explicit user instructions over summary content.
 
 ## Memory
-When interacting with me if something seems memorable, update /tmp/puru-prompt-dump-2688296292/memory/MEMORY.md
+When interacting with me if something seems memorable, update /tmp/puru-prompt-dump-4218883889/memory/MEMORY.md
 
 ---
 
@@ -132,7 +132,7 @@ The following skills extend your capabilities. To use a skill, read its SKILL.md
   <skill>
     <name>skill-creator</name>
     <description>Create, update, or review PuruClaw skills. Use when writing a new skill, modifying an existing SKILL.md, turning a repeated workflow into a reusable skill, or organizing scripts, references, and assets for a skill.</description>
-    <location>/tmp/puru-prompt-dump-2688296292/skills/skill-creator/SKILL.md</location>
+    <location>/tmp/puru-prompt-dump-4218883889/skills/skill-creator/SKILL.md</location>
     <source>workspace</source>
   </skill>
 </skills>
