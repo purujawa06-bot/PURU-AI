@@ -8,12 +8,12 @@
 {
   "content": "hi\nthere\n",
   "overwrite": true,
-  "path": "/tmp/puru-tools-dump-946270601/written.txt"
+  "path": "/tmp/puru-tools-dump-3545589817/written.txt"
 }
 ```
 
 ## output
 
 ```
-File written: /tmp/puru-tools-dump-946270601/written.txt
+File written: /tmp/puru-tools-dump-3545589817/written.txt
 ```
