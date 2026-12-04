@@ -104,11 +104,7 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 		log.Printf("[schedule] no telegram client, result for chat %d: %.120s", job.ChatID, text)
 	} else {
 		full := header + htmlEscape(text)
-		if len(full) > maxMessageLength {
-			_ = a.tg.SendFile(ctx, job.ChatID, "schedule.md", []byte(header+text), mm.ScheduleFileCaption)
-		} else {
-			_, sendErr = a.tg.SendMessage(ctx, job.ChatID, full, map[string]any{"parse_mode": "HTML"})
-		}
+		sendErr = a.sendHTML(ctx, job.ChatID, full, map[string]any{"link_preview_options": map[string]any{"is_disabled": true}})
 	}
 	owner := ai.ExecOwner{ChatKey: job.ChatID, DeliveryChatID: job.ChatID, UserID: job.UserID, Channel: "schedule"}
 	a.flushPendingBackgroundExecNotices(owner)

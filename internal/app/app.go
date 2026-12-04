@@ -24,6 +24,7 @@ import (
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/purujawa06-bot/PURU-AI/internal/prompt"
 	"github.com/purujawa06-bot/PURU-AI/internal/telegram"
+	"github.com/purujawa06-bot/PURU-AI/internal/tgfmt"
 	"github.com/purujawa06-bot/PURU-AI/internal/workspace"
 )
 
@@ -815,84 +816,115 @@ func truncPreview(s string) string {
 	return s
 }
 
-func (a *App) safeReply(ctx context.Context, msg *telegram.Message, text string, replyTo bool) error {
+func (a *App) replyToOpts(msg *telegram.Message, replyTo bool) map[string]any {
 	opts := map[string]any{}
-	if replyTo && msg.MessageID > 0 {
+	if replyTo && msg != nil && msg.MessageID > 0 {
 		opts["reply_to_message_id"] = msg.MessageID
 	}
-	return a.withMarkdownFallback(func(pm string) error {
-		o := map[string]any{}
-		for k, v := range opts {
-			o[k] = v
-		}
-		if pm != "" {
-			o["parse_mode"] = pm
-		}
-		_, err := a.tg.SendMessage(ctx, msg.Chat.ID, text, o)
-		return err
-	})
+	opts["link_preview_options"] = map[string]any{"is_disabled": true}
+	return opts
 }
 
-func (a *App) safeReplyHTML(ctx context.Context, msg *telegram.Message, text string, replyTo bool) error {
-	opts := map[string]any{}
-	if replyTo && msg.MessageID > 0 {
-		opts["reply_to_message_id"] = msg.MessageID
+func (a *App) sendHTML(ctx context.Context, chatID int64, html string, opts map[string]any) error {
+	parts := tgfmt.Split(html, 3900)
+	if len(parts) > 8 {
+		summary := parts[0]
+		if tgfmt.UTF16Len(summary) > 3500 {
+			summary = tgfmt.Escape(tgfmt.Trunc(tgfmt.ToPlain(html), 3000))
+		}
+		summary += "\n\n<i>Respons terlalu panjang, dikirim sebagai file.</i>"
+		if err := a.sendHTMLPart(ctx, chatID, summary, opts); err != nil {
+			return err
+		}
+		return a.tg.SendFile(ctx, chatID, "response.md", []byte(tgfmt.ToPlain(html)), "Full response.")
 	}
-	o := map[string]any{}
-	for k, v := range opts {
-		o[k] = v
-	}
-	o["parse_mode"] = "HTML"
-	_, err := a.tg.SendMessage(ctx, msg.Chat.ID, text, o)
-	if err == nil {
-		return nil
-	}
-	// Fallback to plain text if HTML parse fails.
-	o2 := map[string]any{}
-	for k, v := range opts {
-		o2[k] = v
-	}
-	_, err2 := a.tg.SendMessage(ctx, msg.Chat.ID, stripHTMLTags(text), o2)
-	if err2 != nil {
-		return err
+	for i, p := range parts {
+		sendOpts := opts
+		if i > 0 {
+			// only first message replies
+			sendOpts = map[string]any{"link_preview_options": map[string]any{"is_disabled": true}}
+		}
+		if err := a.sendHTMLPart(ctx, chatID, p, sendOpts); err != nil {
+			return err
+		}
+		if i < len(parts)-1 {
+			time.Sleep(300 * time.Millisecond)
+		}
 	}
 	return nil
 }
 
-func stripHTMLTags(s string) string {
-	r := strings.NewReplacer(
-		"<b>", "", "</b>", "",
-		"<i>", "", "</i>", "",
-		"<code>", "", "</code>", "",
-		"<pre>", "", "</pre>", "",
-		"&lt;", "<", "&gt;", ">", "&amp;", "&",
-	)
-	return r.Replace(s)
-}
-
-func htmlEscape(s string) string {
-	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
-	return r.Replace(s)
-}
-
-func (a *App) safeSend(ctx context.Context, msg *telegram.Message, text string) error {
-	if len(text) > maxMessageLength {
-		_ = a.safeReply(ctx, msg, "⚠️ Response too long, sent as a file.", false)
-		return a.tg.SendFile(ctx, msg.Chat.ID, "response.md", []byte(text), "Full response.")
-	}
-	return a.safeReply(ctx, msg, text, true)
-}
-
-func (a *App) withMarkdownFallback(fn func(parseMode string) error) error {
-	if err := fn("Markdown"); err == nil {
-		return nil
-	} else {
+func (a *App) sendHTMLPart(ctx context.Context, chatID int64, html string, opts map[string]any) error {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		o := map[string]any{}
+		for k, v := range opts {
+			o[k] = v
+		}
+		o["parse_mode"] = "HTML"
+		_, err := a.tg.SendMessage(ctx, chatID, html, o)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
 		var te *telegram.TelegramError
-		if errors.As(err, &te) && te.Code == 400 && strings.Contains(te.Message, "parse entities") {
-			return fn("")
+		if errors.As(err, &te) {
+			if te.Code == 429 {
+				wait := te.RetryAfter
+				if wait <= 0 {
+					wait = 1
+				}
+				if wait > 30 {
+					wait = 30
+				}
+				time.Sleep(time.Duration(wait) * time.Second)
+				continue
+			}
+			if te.Code == 400 && strings.Contains(strings.ToLower(te.Message), "can't parse") {
+				plain := tgfmt.ToPlain(html)
+				o2 := map[string]any{}
+				for k, v := range opts {
+					o2[k] = v
+				}
+				delete(o2, "parse_mode")
+				_, err2 := a.tg.SendMessage(ctx, chatID, plain, o2)
+				if err2 == nil {
+					return nil
+				}
+				return err2
+			}
 		}
 		return err
 	}
+	return lastErr
+}
+
+func (a *App) safeReplyHTML(ctx context.Context, msg *telegram.Message, text string, replyTo bool) error {
+	if msg == nil || msg.Chat == nil {
+		return errors.New("missing message chat")
+	}
+	return a.sendHTML(ctx, msg.Chat.ID, text, a.replyToOpts(msg, replyTo))
+}
+
+func (a *App) safeSend(ctx context.Context, msg *telegram.Message, text string) error {
+	if msg == nil || msg.Chat == nil {
+		return errors.New("missing message chat")
+	}
+	html := tgfmt.MarkdownToHTML(text)
+	parts := tgfmt.Split(html, 3900)
+	if len(parts) > 8 {
+		summary := tgfmt.Escape(tgfmt.Trunc(tgfmt.ToPlain(html), 3000))
+		summary += "\n\n<i>Respons terlalu panjang, dikirim sebagai file.</i>"
+		if err := a.sendHTMLPart(ctx, msg.Chat.ID, summary, a.replyToOpts(msg, true)); err != nil {
+			return err
+		}
+		return a.tg.SendFile(ctx, msg.Chat.ID, "response.md", []byte(text), "Full response.")
+	}
+	return a.sendHTML(ctx, msg.Chat.ID, html, a.replyToOpts(msg, true))
+}
+
+func htmlEscape(s string) string {
+	return tgfmt.Escape(s)
 }
 
 // handleGoalCommand implements /goal: show, set, or clear the pinned task goal.
