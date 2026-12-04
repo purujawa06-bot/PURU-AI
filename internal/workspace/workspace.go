@@ -296,6 +296,89 @@ func seedBuiltinSkills(workspace string) error {
 	return nil
 }
 
+// SkillNameFromPath extracts the skill name when p points inside
+// <workspace>/skills/<name>/... (or the relative skills/<name>/... form).
+// It reports false for paths outside the skills tree.
+func SkillNameFromPath(workspacePath, p string) (string, bool) {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return "", false
+	}
+	cleaned := filepath.Clean(filepath.FromSlash(trimmed))
+	if filepath.IsAbs(cleaned) && strings.TrimSpace(workspacePath) != "" {
+		rel, err := filepath.Rel(strings.TrimSpace(workspacePath), cleaned)
+		if err != nil {
+			return "", false
+		}
+		cleaned = rel
+	}
+	parts := strings.Split(cleaned, string(os.PathSeparator))
+	if len(parts) < 2 || parts[0] != DirSkills {
+		return "", false
+	}
+	name := strings.TrimSpace(parts[1])
+	if name == "" || name == "." || name == ".." {
+		return "", false
+	}
+	return name, true
+}
+
+// SkillInfo describes one installed skill.
+type SkillInfo struct {
+	Name        string
+	Path        string
+	Source      string
+	Description string
+}
+
+// ListSkills returns installed skills in <workspace>/skills/*/SKILL.md.
+func ListSkills(workspace string) []SkillInfo {
+	entries, err := os.ReadDir(SkillsDir(workspace))
+	if err != nil {
+		return nil
+	}
+	var out []SkillInfo
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		path := SkillFile(workspace, entry.Name())
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		name, description := skillMetadata(entry.Name(), string(data))
+		if !skillNamePattern.MatchString(name) || len(name) > 64 {
+			continue
+		}
+		if len(description) > 1024 {
+			description = description[:1024]
+		}
+		out = append(out, SkillInfo{
+			Name:        name,
+			Path:        path,
+			Source:      "workspace",
+			Description: description,
+		})
+	}
+	return out
+}
+
+// ResolveSkillName returns the canonical installed skill name,
+// matching case-insensitively.
+func ResolveSkillName(workspace, name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", false
+	}
+	for _, skill := range ListSkills(workspace) {
+		if strings.EqualFold(skill.Name, name) {
+			return skill.Name, true
+		}
+	}
+	return "", false
+}
+
 // LoadSkill returns the SKILL.md body for one installed skill with the
 // YAML frontmatter stripped, or false when the skill is not installed.
 func LoadSkill(workspace, name string) (string, bool) {
