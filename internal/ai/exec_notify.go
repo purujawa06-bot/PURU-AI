@@ -163,7 +163,7 @@ func FormatBackgroundExecNotices(evts []ExecCompletionEvent) string {
 		b.WriteString(status)
 		b.WriteString("\n  exit_code: ")
 		b.WriteString(strings.TrimSpace(intToString(evt.ExitCode)))
-		b.WriteString("\n  logs: use run_shell_command with action=\"read\" and sessionId=\"")
+		b.WriteString("\n  logs: use exec with action=\"read\" and sessionId=\"")
 		b.WriteString(evt.SessionID)
 		b.WriteString("\"")
 	}

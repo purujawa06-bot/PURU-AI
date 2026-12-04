@@ -1394,8 +1394,7 @@ func (a *App) handleSchedCommand(ctx context.Context, msg *telegram.Message) err
 	return a.safeReplyHTML(ctx, msg, FormatScheduleList(mm, jobs), true)
 }
 
-// handleSkillsCommand implements /skills: list installed skills plus
-// which ones are active for this chat (frontmatter + runtime use_skill).
+// handleSkillsCommand implements /skills: list and manage workspace active skills.
 func (a *App) handleSkillsCommand(ctx context.Context, msg *telegram.Message) error {
 	mm := a.msg()
 	ws := ""
@@ -1405,32 +1404,92 @@ func (a *App) handleSkillsCommand(ctx context.Context, msg *telegram.Message) er
 	if strings.TrimSpace(ws) == "" {
 		return a.safeReplyHTML(ctx, msg, mm.SkillsUnavailable("workspace not configured"), true)
 	}
-	installed := workspace.ListSkills(ws)
 	policy := workspace.SkillsPolicy{}
 	if a != nil && a.cfg != nil {
 		policy = a.cfg.SkillsPolicy()
 	}
-	installed = workspace.FilterSkills(installed, policy)
-	active := []string{}
-	if a != nil && a.agent != nil {
-		opts := &ai.ProcessOptions{ChatID: msg.From.ID}
-		frontmatter := workspace.Load(ws).FrontmatterSkills
-		active = workspace.MergeActiveSkills(frontmatter, ai.ActiveSkillsFor(a.agent, opts))
-		allowed := map[string]struct{}{}
-		for _, s := range installed {
-			allowed[strings.ToLower(s.Name)] = struct{}{}
+	installed := workspace.FilterSkills(workspace.ListSkills(ws), policy)
+
+	arg := strings.TrimSpace(commandArg(msg.Text))
+	if arg != "" {
+		fields := strings.Fields(arg)
+		sub := strings.ToLower(fields[0])
+		name := ""
+		if len(fields) > 1 {
+			name = strings.TrimSpace(strings.Join(fields[1:], " "))
 		}
-		kept := active[:0]
-		for _, name := range active {
-			if _, ok := allowed[strings.ToLower(strings.TrimSpace(name))]; !ok {
-				continue
+		switch sub {
+		case "on", "enable":
+			if name == "" {
+				return a.safeReplyHTML(ctx, msg, "🧩 <b>Skills</b>\n\nUsage: <code>/skills on &lt;name&gt;</code>", true)
 			}
-			if !policy.Allows(name) {
-				continue
+			info, ok := workspace.GetSkillInfo(ws, name)
+			if !ok {
+				return a.safeReplyHTML(ctx, msg, "🧩 <b>Skills</b>\n\nSkill not found: <code>"+htmlEscape(name)+"</code>", true)
 			}
-			kept = append(kept, name)
+			if !policy.Allows(info.Name) {
+				return a.safeReplyHTML(ctx, msg, "🧩 <b>Skills</b>\n\nSkill is blocked by policy: <code>"+htmlEscape(info.Name)+"</code>", true)
+			}
+			active, _ := workspace.ReadActiveSkillsFile(ws)
+			active = workspace.MergeActiveSkills(active, []string{info.Name})
+			if err := workspace.WriteActiveSkillsFile(ws, active); err != nil {
+				return a.safeReplyHTML(ctx, msg, mm.SkillsUnavailable(err.Error()), true)
+			}
+			return a.safeReplyHTML(ctx, msg, "🧩 <b>Skill activated</b>\n\n<code>"+htmlEscape(info.Name)+"</code> is now active (global workspace).", true)
+		case "off", "disable":
+			if name == "" {
+				return a.safeReplyHTML(ctx, msg, "🧩 <b>Skills</b>\n\nUsage: <code>/skills off &lt;name&gt;</code>", true)
+			}
+			active, _ := workspace.ReadActiveSkillsFile(ws)
+			next := make([]string, 0, len(active))
+			removed := false
+			for _, n := range active {
+				if strings.EqualFold(strings.TrimSpace(n), name) {
+					removed = true
+					continue
+				}
+				next = append(next, n)
+			}
+			if err := workspace.WriteActiveSkillsFile(ws, next); err != nil {
+				return a.safeReplyHTML(ctx, msg, mm.SkillsUnavailable(err.Error()), true)
+			}
+			if !removed {
+				return a.safeReplyHTML(ctx, msg, "🧩 <b>Skills</b>\n\nSkill was not active: <code>"+htmlEscape(name)+"</code>", true)
+			}
+			return a.safeReplyHTML(ctx, msg, "🧩 <b>Skill deactivated</b>\n\n<code>"+htmlEscape(name)+"</code> removed from active skills (global workspace).", true)
+		case "info":
+			if name == "" {
+				return a.safeReplyHTML(ctx, msg, "🧩 <b>Skills</b>\n\nUsage: <code>/skills info &lt;name&gt;</code>", true)
+			}
+			info, ok := workspace.GetSkillInfo(ws, name)
+			if !ok {
+				return a.safeReplyHTML(ctx, msg, "🧩 <b>Skills</b>\n\nSkill not found: <code>"+htmlEscape(name)+"</code>", true)
+			}
+			body, _ := workspace.LoadSkill(ws, info.Name)
+			body = strings.TrimSpace(body)
+			if len([]rune(body)) > 500 {
+				body = string([]rune(body)[:500]) + "…"
+			}
+			card := "🧩 <b>Skill</b>\n\n<b>Name:</b> <code>" + htmlEscape(info.Name) + "</code>"
+			if strings.TrimSpace(info.Description) != "" {
+				card += "\n<b>Description:</b> " + htmlEscape(info.Description)
+			}
+			if body != "" {
+				card += "\n\n<pre>" + htmlEscape(body) + "</pre>"
+			}
+			return a.safeReplyHTML(ctx, msg, card, true)
+		default:
+			// fall through to list
 		}
-		active = kept
+	}
+
+	activeNames, _ := workspace.ReadActiveSkillsFile(ws)
+	activeNames = workspace.MergeActiveSkills(activeNames)
+	active := make([]string, 0, len(activeNames))
+	for _, name := range activeNames {
+		if info, ok := workspace.GetSkillInfo(ws, name); ok && policy.Allows(info.Name) {
+			active = append(active, info.Name)
+		}
 	}
 	return a.safeReplyHTML(ctx, msg, FormatSkillsList(mm, installed, active), true)
 }

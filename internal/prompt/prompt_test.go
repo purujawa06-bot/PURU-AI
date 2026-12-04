@@ -27,12 +27,12 @@ func TestGetRendersMemory(t *testing.T) {
 	if !strings.Contains(out, ws) {
 		t.Fatalf("workspace not injected")
 	}
-	for _, tool := range []string{"read_file", "write_file", "list_dir", "edit_file", "append_file", "run_shell_command", "telegram_sendfile", "telegram_getuser"} {
+	for _, tool := range []string{"read_file", "write_file", "list_dir", "edit_file", "append_file", "exec", "send_file", "telegram_user"} {
 		_ = tool
 	}
 	// Picoclaw 1:1 — tools are declared via native function calls only and
 	// must not be embedded as a list in the system prompt.
-	for _, banned := range []string{"## Tools", "web_search —", "web_fetch —", "telegram_sendfile —", "telegram_getuser —", "edit_file —"} {
+	for _, banned := range []string{"## Tools", "web_search —", "web_fetch —", "send_file —", "telegram_user —", "edit_file —"} {
 		if strings.Contains(out, banned) {
 			t.Fatalf("tool list %q must not be in prompt", banned)
 		}

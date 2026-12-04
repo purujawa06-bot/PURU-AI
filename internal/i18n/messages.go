@@ -212,7 +212,7 @@ var english = Messages{
 		return fmt.Sprintf("🧩 <b>Skills</b> (%d installed, %d active)", installed, active)
 	},
 	SkillsActive:   func(names string) string { return "<b>Active:</b> " + htmlEscape(names) },
-	SkillsNoActive: "No active skills. Use <code>use_skill</code> or list skills in <code>AGENTS.md</code> frontmatter.",
+	SkillsNoActive: "No active skills.\nUse <code>/skills on &lt;name&gt;</code> or ask me to activate a skill.",
 
 	ScheduleEmptyOutput: "Scheduled task finished with no output.",
 	ScheduleFileCaption: "Scheduled task output.",
@@ -327,7 +327,7 @@ var indonesian = Messages{
 		return fmt.Sprintf("🧩 <b>Skill</b> (%d terpasang, %d aktif)", installed, active)
 	},
 	SkillsActive:   func(names string) string { return "<b>Aktif:</b> " + htmlEscape(names) },
-	SkillsNoActive: "Tidak ada skill aktif. Gunakan <code>use_skill</code> atau daftarkan di frontmatter <code>AGENTS.md</code>.",
+	SkillsNoActive: "Belum ada skill aktif.\nGunakan <code>/skills on &lt;nama&gt;</code> atau minta saya mengaktifkan skill.",
 
 	ScheduleEmptyOutput: "Tugas terjadwal selesai tanpa output.",
 	ScheduleFileCaption: "Output tugas terjadwal.",

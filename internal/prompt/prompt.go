@@ -134,7 +134,7 @@ type Request struct {
 	SenderID          string
 	SenderDisplayName string
 
-	// ActiveSkills merges with the frontmatter skills list (runtime use_skill state).
+	// ActiveSkills are loaded from the workspace active-skills.txt file.
 	ActiveSkills []string
 	// Overlays are appended as turn-level parts (subturn profiles, steering).
 	Overlays []PromptPart
