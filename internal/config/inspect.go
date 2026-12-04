@@ -138,6 +138,7 @@ var knownRootKeys = map[string]bool{
 	"host":                   true,
 	"port":                   true,
 	"tools_preview":          true,
+	"tools_preview_mode":     true,
 	"loop_delay_seconds":     true,
 	"exec_memory_mb":         true,
 	"skills_mode":            true,
