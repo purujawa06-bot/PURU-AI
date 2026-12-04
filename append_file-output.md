@@ -1,23 +1,18 @@
 # append_file output
 
-> Append content to the end of a file. Standard JSON escaping applies: \n for newline and \\n for literal backslash-n.
+> Append text to the end of a file, creating it if missing. Use for logs and incremental output; for edits inside the file use edit_file.
 
 ## args
 
 ```json
 {
   "content": "\nappended",
-  "path": "/tmp/puru-tools-dump-1115068963/appendme.txt"
+  "path": "/tmp/puru-tools-dump-1057771924/appendme.txt"
 }
 ```
 
 ## output
 
 ```
-{
-  "for_llm": "Appended to /tmp/puru-tools-dump-1115068963/appendme.txt",
-  "silent": true,
-  "is_error": false,
-  "async": false
-}
+Appended to /tmp/puru-tools-dump-1057771924/appendme.txt
 ```
