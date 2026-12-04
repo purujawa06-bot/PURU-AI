@@ -111,8 +111,8 @@ type ProcessOptions struct {
 	// Model selects a configured model alias for this request. Empty uses the
 	// default model.
 	Model string
-	// OnTool fires synchronously on every tool call (live preview hook).
-	OnTool func(name string, args map[string]any)
+	// OnTool fires for tool start/end events (live preview hook).
+	OnTool func(ev ToolEvent)
 	// Compact summarizes history mid-run when token limit is exceeded.
 	// It should persist the summary and return compacted history.
 	Compact func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error)
@@ -121,6 +121,25 @@ type ProcessOptions struct {
 	// OnMidRunCompact is called before mid-run compaction (overflow or token-limit).
 	// It may create/update a goal and returns the objective to pin in the compacted context.
 	OnMidRunCompact func(ctx context.Context) string
+}
+
+// ToolPhase indicates whether a tool event is start or end.
+type ToolPhase string
+
+const (
+	ToolPhaseStart ToolPhase = "start"
+	ToolPhaseEnd   ToolPhase = "end"
+)
+
+// ToolEvent is emitted around tool execution.
+type ToolEvent struct {
+	ID            string
+	Name          string
+	Args          map[string]any
+	Phase         ToolPhase
+	Err           error
+	Duration      time.Duration
+	ResultSummary string
 }
 
 type ProcessResult struct {

@@ -47,10 +47,24 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 		desc := toolDescription(name)
 		params := toolParameters(name)
 		return &Tool{Name: name, Description: desc, Parameters: params, Run: func(ctx context.Context, args map[string]any) (any, error) {
+			id := fmt.Sprintf("%s-%d", name, time.Now().UnixNano())
 			if opts != nil && opts.OnTool != nil {
-				opts.OnTool(name, args)
+				opts.OnTool(ToolEvent{ID: id, Name: name, Args: args, Phase: ToolPhaseStart})
 			}
-			return run(ctx, args)
+			start := time.Now()
+			res, err := run(ctx, args)
+			if opts != nil && opts.OnTool != nil {
+				opts.OnTool(ToolEvent{
+					ID:            id,
+					Name:          name,
+					Args:          args,
+					Phase:         ToolPhaseEnd,
+					Err:           err,
+					Duration:      time.Since(start),
+					ResultSummary: summarizeToolResult(res, err),
+				})
+			}
+			return res, err
 		}}
 	}
 
@@ -424,5 +438,46 @@ func argBool(args map[string]any, key string) bool {
 		return b
 	default:
 		return false
+	}
+}
+
+func summarizeToolResult(res any, err error) string {
+	if err != nil {
+		msg := err.Error()
+		if len(msg) > 80 {
+			msg = msg[:77] + "..."
+		}
+		return msg
+	}
+	switch v := res.(type) {
+	case *ToolResult:
+		if v == nil {
+			return "ok"
+		}
+		if v.IsError {
+			msg := v.ForLLM
+			if len(msg) > 80 {
+				msg = msg[:77] + "..."
+			}
+			return msg
+		}
+		if v.Async {
+			return "async"
+		}
+		msg := v.ForLLM
+		if msg == "" {
+			msg = "ok"
+		}
+		if len(msg) > 80 {
+			msg = msg[:77] + "..."
+		}
+		return msg
+	case string:
+		if len(v) > 80 {
+			return v[:77] + "..."
+		}
+		return v
+	default:
+		return "ok"
 	}
 }

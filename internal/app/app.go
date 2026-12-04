@@ -782,60 +782,172 @@ func (a *App) sendThinking(ctx context.Context, msg *telegram.Message) (int64, e
 }
 
 // previewHook returns an OnTool callback that live-edits the thinking message
-// with the tools being used (throttled: max ~1 edit per 1.2s).
-func (a *App) previewHook(ctx context.Context, chatID, msgID int64) func(string, map[string]any) {
+// with tool start/end status (throttled: max ~1 edit per 1.2s).
+func (a *App) previewHook(ctx context.Context, chatID, msgID int64) func(ai.ToolEvent) {
 	var mu sync.Mutex
-	lines := []string{}
+	type step struct {
+		id     string
+		name   string
+		args   map[string]any
+		status string
+		detail string
+		dur    time.Duration
+	}
+	steps := []step{}
 	var last time.Time
-	return func(name string, args map[string]any) {
-		mu.Lock()
-		defer mu.Unlock()
-		lines = append(lines, "🔧 "+name+" "+truncPreview(toolArgPreview(name, args)))
-		if len(lines) > 6 {
-			lines = lines[len(lines)-6:]
+	render := func() string {
+		lines := make([]string, 0, len(steps)+1)
+		lines = append(lines, "⏳ <b>Bekerja…</b>")
+		start := 0
+		if len(steps) > 8 {
+			start = len(steps) - 8
+			lines = append(lines, fmt.Sprintf("<i>…dan %d langkah sebelumnya</i>", start))
 		}
-		if time.Since(last) < 1200*time.Millisecond {
+		for _, s := range steps[start:] {
+			icon, desc := describeToolPreview(s.name, s.args)
+			status := s.status
+			if status == "" {
+				status = "🔄"
+			}
+			line := status + " " + icon + " " + desc
+			if s.dur > time.Second {
+				line += fmt.Sprintf(" <i>(%.1fs)</i>", s.dur.Seconds())
+			}
+			lines = append(lines, line)
+		}
+		return strings.Join(lines, "\n")
+	}
+	flush := func(force bool) {
+		if a.tg == nil || msgID == 0 {
+			return
+		}
+		if !force && time.Since(last) < 1200*time.Millisecond {
 			return
 		}
 		last = time.Now()
-		if a.tg == nil {
-			return
+		text := render()
+		if err := a.tg.EditMessage(ctx, chatID, msgID, text, "HTML"); err != nil {
+			if !isMessageNotModified(err) {
+				log.Printf("[app] preview edit: %v", err)
+			}
 		}
-		if err := a.tg.EditMessage(ctx, chatID, msgID, strings.Join(lines, "\n")); err != nil {
-			log.Printf("[app] preview edit: %v", err)
+	}
+	return func(ev ai.ToolEvent) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch ev.Phase {
+		case ai.ToolPhaseStart:
+			steps = append(steps, step{id: ev.ID, name: ev.Name, args: ev.Args, status: "🔄"})
+		case ai.ToolPhaseEnd:
+			found := false
+			for i := len(steps) - 1; i >= 0; i-- {
+				if steps[i].id == ev.ID {
+					if ev.Err != nil {
+						steps[i].status = "❌"
+					} else {
+						steps[i].status = "✅"
+					}
+					steps[i].dur = ev.Duration
+					found = true
+					break
+				}
+			}
+			if !found {
+				st := "✅"
+				if ev.Err != nil {
+					st = "❌"
+				}
+				steps = append(steps, step{id: ev.ID, name: ev.Name, args: ev.Args, status: st, dur: ev.Duration})
+			}
+		default:
+			steps = append(steps, step{id: ev.ID, name: ev.Name, args: ev.Args, status: "🔄"})
 		}
+		flush(ev.Phase == ai.ToolPhaseEnd)
 	}
 }
 
-// toolArgPreview shows the most relevant arg for a tool call.
-func toolArgPreview(name string, args map[string]any) string {
+func isMessageNotModified(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "message is not modified")
+}
+
+func describeToolPreview(name string, args map[string]any) (icon, desc string) {
+	path := func() string {
+		s, _ := args["path"].(string)
+		return tgfmt.Trunc(strings.TrimSpace(s), 60)
+	}
 	switch name {
-	case "read_file", "write_file", "list_dir", "edit_file", "edit_file_by_line", "append_file", "telegram_sendfile":
-		return previewStr(args["path"])
-	case "use_skill", "stop_skill":
-		return previewStr(args["name"])
-	case "run_shell_command":
-		return previewStr(args["command"])
+	case "read_file":
+		return "📖", "Membaca <code>" + htmlEscape(path()) + "</code>"
+	case "write_file":
+		content, _ := args["content"].(string)
+		return "📝", fmt.Sprintf("Menulis <code>%s</code> <i>(%s)</i>", htmlEscape(path()), humanBytes(len(content)))
+	case "edit_file":
+		return "✏️", "Mengubah <code>" + htmlEscape(path()) + "</code>"
+	case "append_file":
+		content, _ := args["content"].(string)
+		return "➕", fmt.Sprintf("Menambah ke <code>%s</code> <i>(%s)</i>", htmlEscape(path()), humanBytes(len(content)))
+	case "list_dir":
+		return "📂", "Melihat folder <code>" + htmlEscape(path()) + "</code>"
+	case "exec":
+		action, _ := args["action"].(string)
+		action = strings.ToLower(strings.TrimSpace(action))
+		switch action {
+		case "poll", "read":
+			sid, _ := args["sessionId"].(string)
+			return "📟", "Memeriksa proses <code>" + htmlEscape(tgfmt.Trunc(sid, 30)) + "</code>"
+		case "write", "send-keys":
+			sid, _ := args["sessionId"].(string)
+			return "⌨️", "Mengirim input ke <code>" + htmlEscape(tgfmt.Trunc(sid, 30)) + "</code>"
+		case "kill":
+			sid, _ := args["sessionId"].(string)
+			return "🛑", "Menghentikan proses <code>" + htmlEscape(tgfmt.Trunc(sid, 30)) + "</code>"
+		case "list":
+			return "📋", "Daftar proses"
+		default:
+			cmd, _ := args["command"].(string)
+			cmd = tgfmt.Trunc(strings.TrimSpace(cmd), 80)
+			if cmd == "" {
+				cmd = "(command)"
+			}
+			return "⚙️", "Menjalankan: <code>" + htmlEscape(cmd) + "</code>"
+		}
 	case "web_search":
-		return previewStr(args["query"])
+		q, _ := args["query"].(string)
+		return "🔎", "Mencari: <i>" + htmlEscape(tgfmt.Trunc(strings.TrimSpace(q), 80)) + "</i>"
 	case "web_fetch":
-		return previewStr(args["url"])
+		u, _ := args["url"].(string)
+		return "🌐", "Membuka <code>" + htmlEscape(tgfmt.Trunc(strings.TrimSpace(u), 80)) + "</code>"
+	case "send_file":
+		return "📤", "Mengirim file <code>" + htmlEscape(path()) + "</code>"
+	case "cron":
+		action, _ := args["action"].(string)
+		expr, _ := args["cron_expr"].(string)
+		msg, _ := args["message"].(string)
+		detail := strings.TrimSpace(action)
+		if expr != "" {
+			detail += " " + tgfmt.Trunc(expr, 30)
+		} else if msg != "" {
+			detail += " " + tgfmt.Trunc(msg, 30)
+		}
+		return "⏰", "Jadwal: " + htmlEscape(strings.TrimSpace(detail))
 	default:
-		return ""
+		return "🔧", htmlEscape(name)
 	}
 }
 
-func previewStr(v any) string {
-	s, _ := v.(string)
-	return strings.TrimSpace(s)
-}
-
-func truncPreview(s string) string {
-	s = strings.ReplaceAll(s, "\n", " ")
-	if len(s) > 60 {
-		return s[:60] + "…"
+func humanBytes(n int) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
 	}
-	return s
+	kb := float64(n) / 1024
+	if kb < 1024 {
+		return fmt.Sprintf("%.1f KB", kb)
+	}
+	return fmt.Sprintf("%.1f MB", kb/1024)
 }
 
 func (a *App) replyToOpts(msg *telegram.Message, replyTo bool) map[string]any {

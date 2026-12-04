@@ -143,7 +143,11 @@ func TestFormatWebResults(t *testing.T) {
 
 func TestWebToolsOnToolHook(t *testing.T) {
 	fired := map[string]bool{}
-	opts := &ProcessOptions{OnTool: func(name string, args map[string]any) { fired[name] = true }}
+	opts := &ProcessOptions{OnTool: func(ev ToolEvent) {
+		if ev.Phase == ToolPhaseStart {
+			fired[ev.Name] = true
+		}
+	}}
 	tools := BuildTools(testSearchAgent(t.TempDir()), opts)
 	tools["web_search"].Run(context.Background(), map[string]any{"query": ""})
 	tools["web_fetch"].Run(context.Background(), map[string]any{"url": "file:///x"})

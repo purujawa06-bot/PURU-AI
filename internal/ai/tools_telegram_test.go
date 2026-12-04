@@ -44,7 +44,11 @@ func TestSendFileTool(t *testing.T) {
 func TestOnToolHookFires(t *testing.T) {
 	a := testAgent(t.TempDir())
 	var calls []string
-	opts := &ProcessOptions{OnTool: func(name string, args map[string]any) { calls = append(calls, name) }}
+	opts := &ProcessOptions{OnTool: func(ev ToolEvent) {
+		if ev.Phase == ToolPhaseStart {
+			calls = append(calls, ev.Name)
+		}
+	}}
 	tools := BuildTools(a, opts)
 	ctx := context.Background()
 	_, _ = tools["exec"].Run(ctx, map[string]any{"action": "run", "command": "echo hook"})
