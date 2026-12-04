@@ -17,8 +17,8 @@ Use files for continuity across sessions:
   preferences. Update it when something memorable surfaces.
 - **Summaries:** `memory/context/` is system-managed; never write there
   yourself.
-- **Skills:** `skills/{skill-name}/SKILL.md` extends what you can do; activate
-  with `use_skill`.
+- **Skills:** `skills/{skill-name}/SKILL.md` extends what you can do; read a
+  skill with `read_file` when a task matches it.
 
 ### Write It Down
 

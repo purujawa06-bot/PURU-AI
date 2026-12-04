@@ -195,23 +195,7 @@ func (a *App) goalRuntimeFacts(opts *ai.ProcessOptions) string {
 				b.WriteString("\n")
 			}
 		}
-		activeNames := workspace.MergeActiveSkills(workspace.Load(ws).FrontmatterSkills, ai.ActiveSkillsFor(a.agent, opts))
-		var active []string
-		for _, name := range activeNames {
-			if policy.Allows(name) {
-				active = append(active, name)
-			}
-		}
-		if len(active) == 0 {
-			b.WriteString("Always-active skills: (none)\n")
-		} else {
-			b.WriteString("Always-active skills:\n")
-			for _, name := range active {
-				b.WriteString("- ")
-				b.WriteString(name)
-				b.WriteString("\n")
-			}
-		}
+		b.WriteString("Skills: load on demand from skills/<name>/SKILL.md\n")
 	}
 
 	b.WriteString("Judge rule: trust the assistant final answer. Missing tool evidence is not a reason to continue.\n")

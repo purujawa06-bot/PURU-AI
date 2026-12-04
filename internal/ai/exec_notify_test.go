@@ -24,7 +24,7 @@ func TestFormatBackgroundExecNotices(t *testing.T) {
 		SessionID: "sess_1",
 		Command:   "echo hi",
 		ExitCode:  0,
-		Success:   true,
+		Ok:        true,
 	}})
 	if !strings.Contains(msg, "sess_1") || !strings.Contains(msg, "action=\"read\"") {
 		t.Fatalf("missing session/read hint: %q", msg)
@@ -47,7 +47,7 @@ func TestBackgroundExecCompletionQueuesWhenActive(t *testing.T) {
 		}
 	})
 
-	emitBackgroundExecCompletion(ExecCompletionEvent{SessionID: "sess_a", Owner: ExecOwner{ChatKey: 42}, Command: "echo a", Success: true})
+	emitBackgroundExecCompletion(ExecCompletionEvent{SessionID: "sess_a", Owner: ExecOwner{ChatKey: 42}, Command: "echo a", Ok: true})
 
 	got := DrainBackgroundExecNotices(42)
 	if len(got) != 1 || got[0].SessionID != "sess_a" {

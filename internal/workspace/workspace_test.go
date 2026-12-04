@@ -208,63 +208,6 @@ func TestListSkillsFoldedFrontmatterDescription(t *testing.T) {
 	}
 }
 
-func TestLoadSkillsForContext(t *testing.T) {
-	ws := t.TempDir()
-	if err := Ensure(ws); err != nil {
-		t.Fatal(err)
-	}
-	body, ok := LoadSkill(ws, "FIND-SKILLS")
-	if !ok {
-		t.Fatal("LoadSkill must resolve names case-insensitively")
-	}
-	if strings.Contains(body, "name: find-skills") {
-		t.Fatal("LoadSkill must strip frontmatter")
-	}
-	if !strings.Contains(body, "skills.sh") {
-		t.Fatalf("find-skills body must load, got %q", body[:120])
-	}
-	if _, ok := LoadSkill(ws, "no-such-skill"); ok {
-		t.Fatal("unknown skill must return false")
-	}
-	ctx := LoadSkillsForContext(ws, []string{"find-skills", "no-such-skill"}, SkillsPolicy{})
-	if !strings.Contains(ctx, "### Skill: find-skills") {
-		t.Fatalf("context must render skill section, got %q", ctx)
-	}
-	if strings.Contains(ctx, "no-such-skill") {
-		t.Fatalf("unknown skills must be skipped, got %q", ctx)
-	}
-	if got := LoadSkillsForContext(ws, nil, SkillsPolicy{}); got != "" {
-		t.Fatalf("empty names must render empty, got %q", got)
-	}
-}
-
-func TestAgentFrontmatterSkills(t *testing.T) {
-	ws := t.TempDir()
-	if err := Ensure(ws); err != nil {
-		t.Fatal(err)
-	}
-	agents := "---\nskills: [find-skills]\n---\n\n# Agent\n"
-	if err := os.WriteFile(filepath.Join(ws, FileAgents), []byte(agents), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	def := Load(ws)
-	if len(def.FrontmatterSkills) != 1 || def.FrontmatterSkills[0] != "find-skills" {
-		t.Fatalf("FrontmatterSkills = %v", def.FrontmatterSkills)
-	}
-	if strings.Contains(def.AgentsBody, "skills:") {
-		t.Fatalf("frontmatter must be stripped from body, got %q", def.AgentsBody)
-	}
-
-	agents = "---\nskills:\n  - skill-creator\n  - find-skills\n---\n\n# Agent\n"
-	if err := os.WriteFile(filepath.Join(ws, FileAgents), []byte(agents), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	def = Load(ws)
-	if len(def.FrontmatterSkills) != 2 {
-		t.Fatalf("block-style FrontmatterSkills = %v", def.FrontmatterSkills)
-	}
-}
-
 func TestSkillsPolicyOffSuppressesAll(t *testing.T) {
 	ws := t.TempDir()
 	if err := Ensure(ws); err != nil {
@@ -273,9 +216,6 @@ func TestSkillsPolicyOffSuppressesAll(t *testing.T) {
 	off := SkillsPolicy{Mode: SkillsModeOff}
 	if got := BuildSkillsSummary(ws, off); got != "" {
 		t.Fatalf("off must render empty summary, got %q", got)
-	}
-	if got := LoadSkillsForContext(ws, []string{"find-skills"}, off); got != "" {
-		t.Fatalf("off must render empty context, got %q", got)
 	}
 	if off.Allows("find-skills") {
 		t.Fatal("off must block every skill")
@@ -295,25 +235,8 @@ func TestSkillsPolicyCustomAllowlist(t *testing.T) {
 	if strings.Contains(summary, "skill-creator") {
 		t.Fatalf("non-allowlisted skill must go, got %q", summary)
 	}
-	ctx := LoadSkillsForContext(ws, []string{"find-skills", "skill-creator"}, custom)
-	if !strings.Contains(ctx, "### Skill: find-skills") {
-		t.Fatalf("allowlisted context must stay, got %q", ctx)
-	}
-	if strings.Contains(ctx, "skill-creator") {
-		t.Fatalf("blocked context must go, got %q", ctx)
-	}
 	if got := BuildSkillsSummary(ws, SkillsPolicy{Mode: SkillsModeCustom}); got != "" {
 		t.Fatalf("custom with empty allow must render empty, got %q", got)
-	}
-}
-
-func TestMergeActiveSkills(t *testing.T) {
-	got := MergeActiveSkills([]string{"find-skills"}, []string{"FIND-skills", "skill-creator", ""})
-	if len(got) != 2 || got[0] != "find-skills" || got[1] != "skill-creator" {
-		t.Fatalf("merge = %v", got)
-	}
-	if got := MergeActiveSkills(nil, nil); len(got) != 0 {
-		t.Fatalf("empty merge must be empty, got %v", got)
 	}
 }
 
@@ -332,24 +255,6 @@ func TestSkillNameFromPath(t *testing.T) {
 		if _, ok := SkillNameFromPath(ws, path); ok {
 			t.Fatalf("SkillNameFromPath(%q) must be false", path)
 		}
-	}
-}
-
-func TestBuildSkillsSummaryExcluding(t *testing.T) {
-	ws := t.TempDir()
-	if err := Ensure(ws); err != nil {
-		t.Fatal(err)
-	}
-	full := BuildSkillsSummary(ws, SkillsPolicy{})
-	if !strings.Contains(full, "find-skills") {
-		t.Fatalf("full catalog must contain find-skills, got %q", full)
-	}
-	excluded := BuildSkillsSummaryExcluding(ws, SkillsPolicy{}, []string{"find-skills"})
-	if strings.Contains(excluded, "find-skills") {
-		t.Fatalf("excluded catalog must drop find-skills, got %q", excluded)
-	}
-	if !strings.Contains(excluded, "skill-creator") {
-		t.Fatalf("excluded catalog must keep skill-creator, got %q", excluded)
 	}
 }
 

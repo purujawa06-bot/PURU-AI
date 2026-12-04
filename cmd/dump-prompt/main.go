@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -27,8 +26,6 @@ const sampleMemory = `# Long-Term Memory
 - Timezone: Asia/Jakarta (WIB, UTC+7)
 - Preference: Always apply rules-write-code skill for any code writing/editing/refactoring task`
 
-const sampleSummary = `Prior session: user asked what changed vs what was kept across the last two commits (workspace defaults mirror + layered prompt port). Assistant summarized AGENTS/MEMORY/USER diffs and the prompt builder rewrite.`
-
 func main() {
 	outPath := flag.String("out", "SYSTEMPROMPT.md", "output markdown file for the rendered system prompt")
 	flag.Parse()
@@ -41,7 +38,6 @@ func main() {
 	rendered, err := prompt.Build(prompt.Request{
 		Workspace:         workspaceDir,
 		Memory:            sampleMemory,
-		Summary:           sampleSummary,
 		Channel:           "telegram",
 		ChatID:            "123456",
 		SenderID:          "7",
@@ -67,24 +63,20 @@ func main() {
 		"## " + workspace.FileUser,
 		"# Skills",
 		"<skills>",
-		"# Active Skills",
-		"### Skill: find-skills",
 		"# Memory",
 		"memory/MEMORY.md",
 		"## Current Time",
 		"## Runtime",
 		"## Current Session",
 		"Channel: telegram",
-		"CONTEXT_SUMMARY:",
+		"## Context Checkpoints",
 		"## Execution Bias",
 	} {
 		fmt.Printf("  has %-28q %v\n", marker, strings.Contains(rendered, marker))
 	}
 }
 
-// setupDebugWorkspace creates a temp workspace seeded from embedded defaults,
-// then injects a skills frontmatter so the dump shows both the skill catalog
-// and one active skill body (the fullest production shape).
+// setupDebugWorkspace creates a temp workspace seeded from embedded defaults.
 func setupDebugWorkspace() (string, error) {
 	dir, err := os.MkdirTemp("", "puru-prompt-dump-")
 	if err != nil {
@@ -93,26 +85,5 @@ func setupDebugWorkspace() (string, error) {
 	if err := workspace.Ensure(dir); err != nil {
 		return "", err
 	}
-
-	body := defaultAgentsBody()
-	agents := "---\nskills: [find-skills]\n---\n\n" + body
-	if err := os.WriteFile(filepath.Join(dir, workspace.FileAgents), []byte(agents), 0o644); err != nil {
-		return "", err
-	}
 	return dir, nil
-}
-
-// defaultAgentsBody returns the embedded default agent body without its YAML
-// frontmatter so the debug frontmatter above does not duplicate it.
-func defaultAgentsBody() string {
-	raw := strings.ReplaceAll(workspace.DefaultAgentsMD, "\r\n", "\n")
-	lines := strings.Split(raw, "\n")
-	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
-		for i := 1; i < len(lines); i++ {
-			if strings.TrimSpace(lines[i]) == "---" {
-				return strings.TrimLeft(strings.Join(lines[i+1:], "\n"), "\n")
-			}
-		}
-	}
-	return raw
 }

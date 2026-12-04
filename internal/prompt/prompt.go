@@ -4,8 +4,8 @@
 // typed layers/slots/sources, a validating registry + stack, priority
 // sorting, and legacy join with "\n\n---\n\n". Composition mirrors
 // picoclaw ContextBuilder: kernel identity + workspace bootstrap
-// (AGENTS.md, SOUL.md, USER.md) + skill catalog + active skills +
-// memory + per-request runtime + summary. Paths follow the PURU layout
+// (AGENTS.md, SOUL.md, USER.md) + skill catalog +
+// memory + per-request runtime. Paths follow the PURU layout
 // where memory/MEMORY.md and memory/context/ live inside memory/ and
 // skills live in skills/{skill-name}/SKILL.md.
 package prompt
@@ -43,10 +43,8 @@ const (
 	PromptSlotTooling      PromptSlot = "tooling"
 	PromptSlotMCP          PromptSlot = "mcp"
 	PromptSlotSkillCatalog PromptSlot = "skill_catalog"
-	PromptSlotActiveSkill  PromptSlot = "active_skill"
 	PromptSlotMemory       PromptSlot = "memory"
 	PromptSlotRuntime      PromptSlot = "runtime"
-	PromptSlotSummary      PromptSlot = "summary"
 	PromptSlotMessage      PromptSlot = "message"
 	PromptSlotSteering     PromptSlot = "steering"
 	PromptSlotSubTurn      PromptSlot = "subturn"
@@ -63,10 +61,8 @@ const (
 	PromptSourceHierarchy      PromptSourceID = "runtime.hierarchy"
 	PromptSourceWorkspace      PromptSourceID = "workspace.definition"
 	PromptSourceRuntime        PromptSourceID = "runtime.context"
-	PromptSourceSummary        PromptSourceID = "context.summary"
 	PromptSourceMemory         PromptSourceID = "memory:workspace"
 	PromptSourceSkillCatalog   PromptSourceID = "skill:index"
-	PromptSourceActiveSkills   PromptSourceID = "skill:active"
 	PromptSourceAgentDiscovery PromptSourceID = "agent:discovery"
 	PromptSourceToolRegistry   PromptSourceID = "tool_registry:native"
 	PromptSourceToolDiscovery  PromptSourceID = "tool_registry:discovery"
@@ -127,15 +123,12 @@ type PromptPart struct {
 type Request struct {
 	Workspace string
 	Memory    string
-	Summary   string
 
 	Channel           string
 	ChatID            string
 	SenderID          string
 	SenderDisplayName string
 
-	// ActiveSkills merges with the frontmatter skills list (runtime use_skill state).
-	ActiveSkills []string
 	// Overlays are appended as turn-level parts (subturn profiles, steering).
 	Overlays []PromptPart
 
@@ -143,8 +136,7 @@ type Request struct {
 	SuppressSkillContext        bool
 	SuppressToolUseRule         bool
 
-	AllowedSkills []string
-	AllowedTools  []string
+	AllowedTools []string
 
 	// ToolProtocol is extra system-prompt text describing a text-based tool
 	// calling protocol (puru/morph). Empty means native function calling.
@@ -235,13 +227,6 @@ func builtinPromptSources() []PromptSourceDescriptor {
 			StableByDefault: true,
 		},
 		{
-			ID:              PromptSourceActiveSkills,
-			Owner:           "skills",
-			Description:     "Active skill instructions for the current request",
-			Allowed:         []PromptPlacement{{Layer: PromptLayerCapability, Slot: PromptSlotActiveSkill}},
-			StableByDefault: false,
-		},
-		{
 			ID:              PromptSourceAgentDiscovery,
 			Owner:           "agent",
 			Description:     "Structured multi-agent discovery registry",
@@ -260,13 +245,6 @@ func builtinPromptSources() []PromptSourceDescriptor {
 			Owner:           "agent",
 			Description:     "Per-request runtime context",
 			Allowed:         []PromptPlacement{{Layer: PromptLayerContext, Slot: PromptSlotRuntime}},
-			StableByDefault: false,
-		},
-		{
-			ID:              PromptSourceSummary,
-			Owner:           "context_manager",
-			Description:     "Conversation summary context",
-			Allowed:         []PromptPlacement{{Layer: PromptLayerContext, Slot: PromptSlotSummary}},
 			StableByDefault: false,
 		},
 		{
@@ -526,8 +504,8 @@ Something memorable surfaces while interacting: update %s/memory/MEMORY.md.`, wo
 		)
 	}
 	sections = append(sections,
-		`## Context Summaries
-Conversation summaries are approximate references only; they may be incomplete or outdated. Explicit user instructions always win over summary content.`,
+		`## Context Checkpoints
+Older conversation may be compacted into checkpoint user messages. They are approximate references only; they may be incomplete or outdated. Explicit user instructions always win over checkpoint content.`,
 	)
 	return strings.Join(sections, "\n\n")
 }
@@ -565,11 +543,6 @@ func buildMemoryContent(memory string) string {
 	return "# Memory\n\n" + memory
 }
 
-func buildSummaryContent(summary string) string {
-	return "CONTEXT_SUMMARY: The following is an approximate summary of prior conversation " +
-		"for reference only. It may be incomplete or outdated — always defer to explicit instructions.\n\n" + summary
-}
-
 func promptAllowsTool(req Request, name string) bool {
 	if len(req.AllowedTools) == 0 {
 		return true
@@ -577,23 +550,6 @@ func promptAllowsTool(req Request, name string) bool {
 	allowed := cleanAllowedSet(req.AllowedTools)
 	_, ok := allowed[strings.ToLower(strings.TrimSpace(name))]
 	return ok
-}
-
-func filterNamesByAllowed(names []string, allowed []string) []string {
-	if len(names) == 0 {
-		return nil
-	}
-	allowedSet := cleanAllowedSet(allowed)
-	if len(allowedSet) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(names))
-	for _, name := range names {
-		if _, ok := allowedSet[strings.ToLower(strings.TrimSpace(name))]; ok {
-			out = append(out, name)
-		}
-	}
-	return out
 }
 
 func cleanAllowedSet(values []string) map[string]struct{} {
@@ -615,29 +571,7 @@ func effectiveSkillsPolicy(req Request) workspace.SkillsPolicy {
 	if req.SuppressSkillContext {
 		return workspace.SkillsPolicy{Mode: workspace.SkillsModeOff}
 	}
-	if len(req.AllowedSkills) == 0 {
-		return req.Policy
-	}
-	base := req.Policy
-	if workspace.NormalizeSkillsMode(base.Mode) == workspace.SkillsModeOff {
-		return workspace.SkillsPolicy{Mode: workspace.SkillsModeOff}
-	}
-	if workspace.NormalizeSkillsMode(base.Mode) == workspace.SkillsModeCustom {
-		allowed := filterNamesByAllowed(base.Allow, req.AllowedSkills)
-		if len(allowed) == 0 {
-			allowed = filterNamesByAllowed(req.AllowedSkills, base.Allow)
-		}
-		return workspace.SkillsPolicy{Mode: workspace.SkillsModeCustom, Allow: allowed}
-	}
-	return workspace.SkillsPolicy{Mode: workspace.SkillsModeCustom, Allow: append([]string(nil), req.AllowedSkills...)}
-}
-
-func resolveActiveSkills(req Request, frontmatter []string) []string {
-	names := workspace.MergeActiveSkills(frontmatter, req.ActiveSkills)
-	if len(req.AllowedSkills) > 0 {
-		names = filterNamesByAllowed(names, req.AllowedSkills)
-	}
-	return names
+	return req.Policy
 }
 
 // Build renders the full system prompt for one request.
@@ -721,8 +655,7 @@ func Build(req Request) (string, error) {
 	}
 
 	if !req.SuppressSkillContext {
-		activeNames := resolveActiveSkills(req, def.FrontmatterSkills)
-		if catalog := workspace.BuildSkillsSummaryExcluding(req.Workspace, policy, activeNames); catalog != "" {
+		if catalog := workspace.BuildSkillsSummary(req.Workspace, policy); catalog != "" {
 			skillIntro := "The following skills extend your capabilities."
 			if includeToolUseRule && promptAllowsTool(req, "read_file") {
 				skillIntro += " To use a skill, read its SKILL.md file using the read_file tool."
@@ -736,18 +669,6 @@ func Build(req Request) (string, error) {
 				Content: fmt.Sprintf("# Skills\n\n%s\n\n%s", skillIntro, catalog),
 				Stable:  true,
 				Cache:   PromptCacheEphemeral,
-			})
-		}
-		if bodies := workspace.LoadSkillsForContext(req.Workspace, activeNames, policy); bodies != "" {
-			add(PromptPart{
-				ID:      "capability.active_skills",
-				Layer:   PromptLayerCapability,
-				Slot:    PromptSlotActiveSkill,
-				Source:  PromptSource{ID: PromptSourceActiveSkills, Name: "skill:active"},
-				Title:   "active skills",
-				Content: "# Active Skills\n\nThe following skills are active for this request. Follow them when relevant.\n\n" + bodies,
-				Stable:  false,
-				Cache:   PromptCacheNone,
 			})
 		}
 	}
@@ -776,19 +697,6 @@ func Build(req Request) (string, error) {
 		Cache:   PromptCacheNone,
 	})
 
-	if strings.TrimSpace(req.Summary) != "" {
-		add(PromptPart{
-			ID:      "context.summary",
-			Layer:   PromptLayerContext,
-			Slot:    PromptSlotSummary,
-			Source:  PromptSource{ID: PromptSourceSummary, Name: "context.summary"},
-			Title:   "context summary",
-			Content: buildSummaryContent(req.Summary),
-			Stable:  false,
-			Cache:   PromptCacheNone,
-		})
-	}
-
 	for _, overlay := range sortPromptParts(req.Overlays) {
 		if strings.TrimSpace(overlay.Content) == "" {
 			continue
@@ -815,17 +723,17 @@ func Build(req Request) (string, error) {
 	return renderPromptPartsLegacy(stack.Parts()), nil
 }
 
-// Get renders the system prompt with the workspace path, the memory file and
-// the latest conversation summary ("" when none). It self-heals first:
-// missing bootstrap files are recreated from embedded defaults so the
-// physical files always exist, then bootstrap and skill catalog are loaded.
-// The policy gates skill injection (off suppresses every skill section,
-// custom restricts to the allowlist).
-func Get(memory string, summary string, workspacePath string, policy workspace.SkillsPolicy) (string, error) {
+// Get renders the system prompt with the workspace path and the memory file.
+// It self-heals first: missing bootstrap files are recreated from embedded
+// defaults so the physical files always exist, then bootstrap and skill
+// catalog are loaded. The policy gates skill injection (off suppresses every
+// skill section, custom restricts to the allowlist). Conversation checkpoints
+// are injected as user messages by the agent/history layer, never into the
+// system prompt.
+func Get(memory string, workspacePath string, policy workspace.SkillsPolicy) (string, error) {
 	return Build(Request{
 		Workspace: workspacePath,
 		Memory:    memory,
-		Summary:   summary,
 		Policy:    policy,
 	})
 }
@@ -889,16 +797,12 @@ func slotPriority(slot PromptSlot) int {
 		return 790
 	case PromptSlotSkillCatalog:
 		return 780
-	case PromptSlotActiveSkill:
-		return 770
 	case PromptSlotMemory:
 		return 700
 	case PromptSlotOutput:
 		return 695
 	case PromptSlotRuntime:
 		return 690
-	case PromptSlotSummary:
-		return 680
 	case PromptSlotMessage:
 		return 600
 	case PromptSlotSteering:

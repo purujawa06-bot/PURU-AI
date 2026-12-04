@@ -74,17 +74,27 @@ func main() {
 			continue
 		}
 		res, runErr := t.Run(ctx, c.args)
-		var body string
 		if runErr != nil {
-			body = "GO ERROR: " + runErr.Error()
-		} else if s, ok := res.(string); ok {
-			body = s
-		} else {
-			b, _ := json.MarshalIndent(res, "", "  ")
-			body = string(b)
+			res = map[string]any{"ok": false, "tool": c.tool, "error": runErr.Error()}
 		}
+		// Normalize like langTool.Call would: ensure object with ok/tool.
+		b, err := json.Marshal(res)
+		if err != nil {
+			b = []byte(fmt.Sprintf(`{"ok":false,"tool":%q,"error":"marshal: %v"}`, c.tool, err))
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(b, &obj); err != nil {
+			log.Fatalf("%s: output is not JSON object: %v", c.tool, err)
+		}
+		if _, ok := obj["ok"]; !ok {
+			log.Fatalf("%s: missing ok", c.tool)
+		}
+		if _, ok := obj["tool"]; !ok {
+			log.Fatalf("%s: missing tool", c.tool)
+		}
+		pretty, _ := json.MarshalIndent(obj, "", "  ")
 		argsJSON, _ := json.MarshalIndent(c.args, "", "  ")
-		md := fmt.Sprintf("# %s output\n\n> %s\n\n## args\n\n```json\n%s\n```\n\n## output\n\n```\n%s\n```\n", c.tool, t.Description, argsJSON, body)
+		md := fmt.Sprintf("# %s output\n\n> %s\n\n## args\n\n```json\n%s\n```\n\n## output\n\n```json\n%s\n```\n", c.tool, t.Description, argsJSON, pretty)
 		fp := filepath.Join(*outDir, c.tool+"-output.md")
 		if err := os.WriteFile(fp, []byte(md), 0o644); err != nil {
 			log.Fatalf("write %s: %v", fp, err)

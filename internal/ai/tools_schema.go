@@ -40,7 +40,6 @@ var allParamsDesc = map[string]string{
 	"days":          "How many days the job stays active. Default 0 means no end.",
 	"max_runs":      "Maximum number of runs before the job is removed. Default 0 means unlimited.",
 	"job_id":        "ID of the scheduled job, as returned by action \"list\" or \"add\".",
-	"always_active": "Keep the skill active across turns until explicitly stopped. Default false.",
 }
 
 // allToolsDesc is the single source of truth for every tool description.
@@ -58,8 +57,6 @@ var allToolsDesc = map[string]string{
 	"web_fetch":         "Fetch a public http/https URL and return its content as text or HTML, optionally sliced by start_line/length. For discovery use web_search first; this fetches one known URL.",
 	"web_search":        "Search the web and return ranked results. Use to find URLs or current information, then call web_fetch on the most relevant link. Requires web search to be configured (opt-in).",
 	"manage_schedule":   "Create, list, update, remove, and enable/disable scheduled agent jobs. A job runs its prompt on its schedule (once, every N seconds, daily at a time, or cron). Use job_id from action=list/add for get/update/remove/enable/disable. Maximum duration and run limits are set via days/max_runs; both default to no limit.",
-	"use_skill":         "Activate a skill by name, loading its instructions into the conversation. Use this before performing a task covered by an installed skill. Set always_active to keep it active across turns.",
-	"stop_skill":        "Deactivate a previously activated skill by name, removing its instructions from the conversation.",
 }
 
 // allOutputs is the single source of truth for every message a tool returns:
@@ -193,25 +190,6 @@ var allOutputs = map[string]string{
 	"manage_schedule.days_max":           "days must be under 366",
 	"manage_schedule.max_runs_negative":  "max_runs cannot be negative",
 	"manage_schedule.max_runs_max":       "max_runs must be under 10000",
-
-	// use_skill / stop_skill.
-	"use_skill.name_required":  "name is required (exact <name> from the <skills> catalog)",
-	"use_skill.unavailable":    "use_skill unavailable: workspace not configured",
-	"use_skill.unknown":        "unknown skill %q (check the <skills> catalog)",
-	"use_skill.blocked":        "skill %q is blocked by skills policy",
-	"use_skill.no_body":        "skill %q has no readable SKILL.md",
-	"use_skill.empty_body":     "(No extended instructions in SKILL.md; name and description from the catalog apply.)",
-	"use_skill.persist_failed": "persist active skill: %w",
-	"use_skill.loaded_once":    "Skill %q loaded for this turn only (idle after final answer; pass always_active=true to persist).\n\n%s",
-	"use_skill.loaded_no_chat": "Skill %q loaded for this turn only (no chat scope to persist).\n\n%s",
-	"use_skill.loaded_plain":   "Skill %q loaded for this turn only.\n\n%s",
-	"use_skill.already_active": "Skill %q is already active.\n\n%s",
-	"use_skill.activated":      "Skill %q activated (always_active). Its full body is now injected as Active Skills and stays active until stop_skill.\n\n%s",
-	"stop_skill.name_required": "name is required",
-	"stop_skill.no_chat_scope": "stop_skill unavailable without chat scope",
-	"stop_skill.unavailable":   "stop_skill unavailable: workspace not configured",
-	"stop_skill.not_active":    "Skill %q is not runtime-active (frontmatter defaults, if any, stay active).",
-	"stop_skill.deactivated":   "Skill %q deactivated. It returns to the <skills> catalog and is no longer injected.",
 }
 
 // outputText returns the message template for key. A missing or empty key
@@ -368,21 +346,6 @@ var toolSchemas = map[string]toolSchemaEntry{
 			"days":          map[string]any{"type": "integer", "description": allParamsDesc["days"], "default": 0, "minimum": 0, "maximum": 366},
 			"max_runs":      map[string]any{"type": "integer", "description": allParamsDesc["max_runs"], "default": 0, "minimum": 0, "maximum": 10000},
 			"job_id":        strParam("job_id"),
-		},
-	},
-	"use_skill": {
-		Description: allToolsDesc["use_skill"],
-		Required:    []string{"name"},
-		Properties: map[string]any{
-			"name":          strParam("name"),
-			"always_active": map[string]any{"type": "boolean", "description": allParamsDesc["always_active"], "default": false},
-		},
-	},
-	"stop_skill": {
-		Description: allToolsDesc["stop_skill"],
-		Required:    []string{"name"},
-		Properties: map[string]any{
-			"name": strParam("name"),
 		},
 	},
 }

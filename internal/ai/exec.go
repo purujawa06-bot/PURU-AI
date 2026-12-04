@@ -96,7 +96,7 @@ func (s *execSession) requestTerminate(pid int) {
 }
 
 type execResult struct {
-	Success       bool   `json:"success"`
+	Ok            bool   `json:"ok"`
 	ExitCode      int    `json:"exit_code"`
 	Output        string `json:"output"`
 	TimedOut      bool   `json:"timed_out,omitempty"`
@@ -197,7 +197,7 @@ func (s *execSession) finish(timedOut bool, memLimited bool) {
 // the shell — children can't leak RAM.
 func runExec(parent context.Context, dir, command string, timeoutSec, memMB int, background bool, owner ExecOwner) (any, error) {
 	if strings.TrimSpace(command) == "" {
-		return execResult{Success: false, ExitCode: -1, Output: outputText("run_shell_command.empty_command")}, nil
+		return execResult{Ok: false, ExitCode: -1, Output: outputText("run_shell_command.empty_command")}, nil
 	}
 	if parent == nil {
 		parent = context.Background()
@@ -227,7 +227,7 @@ func runExec(parent context.Context, dir, command string, timeoutSec, memMB int,
 	err := cmd.Start()
 	if err != nil {
 		cancel()
-		return execResult{Success: false, ExitCode: -1, Output: err.Error()}, nil
+		return execResult{Ok: false, ExitCode: -1, Output: err.Error()}, nil
 	}
 
 	sessionID := fmt.Sprintf("sess_%d", time.Now().UnixNano())
@@ -287,14 +287,14 @@ func runExec(parent context.Context, dir, command string, timeoutSec, memMB int,
 				success := false
 				if cmd.ProcessState != nil {
 					exitCode = cmd.ProcessState.ExitCode()
-					success = cmd.ProcessState.Success() && !timedOut && !memLimited
+					success = cmd.ProcessState.Ok() && !timedOut && !memLimited
 				}
 				emitBackgroundExecCompletion(ExecCompletionEvent{
 					SessionID:     sessionID,
 					Command:       commandText,
 					Owner:         owner,
 					ExitCode:      exitCode,
-					Success:       success,
+					Ok:            success,
 					TimedOut:      timedOut,
 					MemoryLimited: memLimited,
 					Output:        outW.String(),
@@ -330,7 +330,7 @@ func runExec(parent context.Context, dir, command string, timeoutSec, memMB int,
 
 	running, timedOut, memLimited, _ := sess.snapshot()
 	res := execResult{
-		Success:       sess.Cmd.ProcessState != nil && sess.Cmd.ProcessState.Success() && !running,
+		Ok:            sess.Cmd.ProcessState != nil && sess.Cmd.ProcessState.Ok() && !running,
 		ExitCode:      -1,
 		Output:        sess.Output.String(),
 		TimedOut:      timedOut,
@@ -453,7 +453,7 @@ func listSessions() any {
 		})
 	}
 	if len(list) == 0 {
-		return outputText("run_shell_command.no_sessions")
+		return []map[string]any{}
 	}
 	sort.Slice(list, func(i, j int) bool {
 		si, _ := list[i]["sessionId"].(string)

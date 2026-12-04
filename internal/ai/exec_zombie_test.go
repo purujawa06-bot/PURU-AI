@@ -136,7 +136,7 @@ func TestRunExecTimeoutTreeReportsTimedOut(t *testing.T) {
 	if !res.TimedOut {
 		t.Fatalf("expected timed_out=true: %+v", res)
 	}
-	if res.Success {
+	if res.Ok {
 		t.Fatalf("timed-out run must fail: %+v", res)
 	}
 	if elapsed := time.Since(start); elapsed > 20*time.Second {

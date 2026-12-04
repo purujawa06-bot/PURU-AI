@@ -22,7 +22,7 @@ type ExecCompletionEvent struct {
 	Command       string
 	Owner         ExecOwner
 	ExitCode      int
-	Success       bool
+	Ok            bool
 	TimedOut      bool
 	MemoryLimited bool
 	Output        string
@@ -119,7 +119,7 @@ func emitBackgroundExecCompletion(evt ExecCompletionEvent) {
 		log.Printf("[exec] background completion dropped: missing owner chat key session=%s cmd=%q", evt.SessionID, evt.Command)
 		return
 	}
-	log.Printf("[exec] background completion session=%s chat=%d exit=%d success=%v timed_out=%v mem=%v", evt.SessionID, evt.Owner.ChatKey, evt.ExitCode, evt.Success, evt.TimedOut, evt.MemoryLimited)
+	log.Printf("[exec] background completion session=%s chat=%d exit=%d success=%v timed_out=%v mem=%v", evt.SessionID, evt.Owner.ChatKey, evt.ExitCode, evt.Ok, evt.TimedOut, evt.MemoryLimited)
 	if fn := getBackgroundExecHandler(); fn != nil {
 		fn(evt)
 		return
@@ -152,7 +152,7 @@ func FormatBackgroundExecNotices(evts []ExecCompletionEvent) string {
 		if evt.MemoryLimited {
 			status = "memory limited"
 		}
-		if !evt.Success && !evt.TimedOut && !evt.MemoryLimited {
+		if !evt.Ok && !evt.TimedOut && !evt.MemoryLimited {
 			status = "failed"
 		}
 		b.WriteString("- sessionId: ")

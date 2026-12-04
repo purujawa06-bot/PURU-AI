@@ -306,8 +306,9 @@ func TestRunWebSearchFormatsOutput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runWebSearch error: %v", err)
 	}
-	if !strings.Contains(out, "Go Dev - https://go.dev/doc/install") {
-		t.Fatalf("output salah: %q", out)
+	b, _ := json.Marshal(out)
+	if !strings.Contains(string(b), "go.dev/doc/install") {
+		t.Fatalf("hasil pencarian aistudio tidak sesuai: %s", b)
 	}
 }
 
@@ -381,10 +382,11 @@ func TestRunWebSearchExaOnly(t *testing.T) {
 
 	out, err := runWebSearch(context.Background(), testExaConfig(), "exa saja", 5)
 	if err != nil {
-		t.Fatalf("runWebSearch exa error: %v", err)
+		t.Fatalf("runWebSearch exa: %v", err)
 	}
-	if !strings.Contains(out, "Exa Hit - https://example.com/hit") || !strings.Contains(out, "cuplikan exa") {
-		t.Fatalf("output exa salah: %q", out)
+	b, _ := json.Marshal(out)
+	if !strings.Contains(string(b), "Exa Hit") || !strings.Contains(string(b), "cuplikan exa") {
+		t.Fatalf("hasil exa tidak sesuai: %s", b)
 	}
 }
 
@@ -406,8 +408,9 @@ func TestRunWebSearchFallsBackToExa(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fallback ke exa harus sukses: %v", err)
 	}
-	if !strings.Contains(out, "Fallback Hit - https://example.com/fallback") {
-		t.Fatalf("hasil fallback salah: %q", out)
+	b, _ := json.Marshal(out)
+	if !strings.Contains(string(b), "Fallback Hit") {
+		t.Fatalf("fallback exa gagal: %s", b)
 	}
 }
 

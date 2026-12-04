@@ -28,7 +28,7 @@ func TestRunExecParentCancelStopsBlocking(t *testing.T) {
 		t.Fatalf("cancel did not stop blocking run: %v", elapsed)
 	}
 	m, _ := res.(execResult)
-	if m.Success {
+	if m.Ok {
 		t.Fatalf("cancelled run should fail: %+v", res)
 	}
 	if m.TimedOut {

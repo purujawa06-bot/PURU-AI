@@ -546,9 +546,9 @@ func fetchExaSearch(ctx context.Context, cfg config.ExaSearchConfig, query strin
 // runWebSearch tries each ready provider in fixed order: aistudio (0),
 // exa (1). First success wins; first error falls through to the next
 // ready provider. Only the last error is returned when all fail.
-func runWebSearch(ctx context.Context, cfg config.WebSearchConfig, query string, count int) (string, error) {
+func runWebSearch(ctx context.Context, cfg config.WebSearchConfig, query string, count int) (map[string]any, error) {
 	if err := validateSearchQuery(query); err != nil {
-		return "", err
+		return nil, err
 	}
 	if count <= 0 {
 		count = defaultSearchN
@@ -557,13 +557,13 @@ func runWebSearch(ctx context.Context, cfg config.WebSearchConfig, query string,
 		count = 10
 	}
 	if !cfg.AIStudio.Ready() && !cfg.Exa.Ready() {
-		return "", outputErr("web_search.disabled")
+		return nil, outputErr("web_search.disabled")
 	}
 	var errs []string
 	if cfg.AIStudio.Ready() {
 		res, err := fetchAIStudioSearch(ctx, cfg.AIStudio, query, count)
 		if err == nil && len(res) > 0 {
-			return formatWebResults(res), nil
+			return formatWebResults(query, "aistudio", res), nil
 		}
 		if err == nil {
 			err = outputErr("web_search.no_results")
@@ -573,32 +573,32 @@ func runWebSearch(ctx context.Context, cfg config.WebSearchConfig, query string,
 	if cfg.Exa.Ready() {
 		res, err := fetchExaSearch(ctx, cfg.Exa, query, count)
 		if err == nil && len(res) > 0 {
-			return formatWebResults(res), nil
+			return formatWebResults(query, "exa", res), nil
 		}
 		if err == nil {
 			err = outputErr("web_search.no_results")
 		}
 		errs = append(errs, outputf("web_search.exa_prefix", err.Error()))
 	}
-	return "", outputErr("web_search.failed", strings.Join(errs, "; "))
+	return nil, outputErr("web_search.failed", strings.Join(errs, "; "))
 }
 
-func formatWebResults(res []webResult) string {
-	var sb strings.Builder
+func formatWebResults(query, provider string, res []webResult) map[string]any {
+	results := make([]map[string]any, 0, len(res))
+	answer := ""
 	for i, r := range res {
-		if i > 0 {
-			sb.WriteString("\n\n")
-		}
-		if strings.TrimSpace(r.URL) == "" {
-			fmt.Fprintf(&sb, "%d. %s", i+1, r.Title)
-		} else {
-			fmt.Fprintf(&sb, "%d. %s - %s", i+1, r.Title, r.URL)
-		}
-		if strings.TrimSpace(r.Snippet) != "" {
-			sb.WriteString("\n" + r.Snippet)
+		item := map[string]any{"title": r.Title, "url": r.URL, "snippet": r.Snippet}
+		results = append(results, item)
+		if i == 0 && strings.TrimSpace(r.URL) == "" && strings.TrimSpace(r.Snippet) != "" {
+			answer = r.Snippet
 		}
 	}
-	return sb.String()
+	return map[string]any{
+		"query":    query,
+		"provider": provider,
+		"answer":   answer,
+		"results":  results,
+	}
 }
 
 // normalizeFetchSection defaults to "text", accepts "html"/"text".
@@ -613,10 +613,10 @@ func normalizeFetchSection(s string) string {
 // fetchDirectFetch fetches URL directly (no external API) and returns
 // paginated content. section "text" strips HTML to plain text,
 // section "html" returns raw HTML. startLine/length operate on lines.
-func fetchDirectFetch(ctx context.Context, rawURL, section string, startLine, length int) (string, error) {
+func fetchDirectFetch(ctx context.Context, rawURL, section string, startLine, length int) (map[string]any, error) {
 	clean, err := validateFetchURL(rawURL)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	startLine = clampFetchStartLine(int64(startLine))
 	length = clampFetchLength(int64(length))
@@ -626,7 +626,7 @@ func fetchDirectFetch(ctx context.Context, rawURL, section string, startLine, le
 	defer cancel()
 	req, err := http.NewRequestWithContext(ectx, "GET", clean, nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	req.Header.Set("User-Agent", webBrowserUA)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
@@ -644,20 +644,20 @@ func fetchDirectFetch(ctx context.Context, rawURL, section string, startLine, le
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024))
-		return "", outputErr("web_fetch.http_error", resp.StatusCode, strings.TrimSpace(decodeToUTF8(b, resp.Header.Get("Content-Type"))))
+		return nil, outputErr("web_fetch.http_error", resp.StatusCode, strings.TrimSpace(decodeToUTF8(b, resp.Header.Get("Content-Type"))))
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	raw := strings.TrimSpace(decodeToUTF8(b, resp.Header.Get("Content-Type")))
 	if raw == "" {
-		return "", outputErr("web_fetch.page_empty")
+		return nil, outputErr("web_fetch.page_empty")
 	}
 	var full string
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
@@ -670,13 +670,13 @@ func fetchDirectFetch(ctx context.Context, rawURL, section string, startLine, le
 			full = normalizeFetchLines(raw)
 		}
 		if full == "" {
-			return "", outputErr("web_fetch.page_empty")
+			return nil, outputErr("web_fetch.page_empty")
 		}
 	}
 	lines := strings.Split(full, "\n")
 	total := len(lines)
 	if startLine > total {
-		return "", outputErr("web_fetch.start_beyond", startLine, total)
+		return nil, outputErr("web_fetch.start_beyond", startLine, total)
 	}
 	startIdx := startLine - 1
 	endIdx := startIdx + length
@@ -685,15 +685,28 @@ func fetchDirectFetch(ctx context.Context, rawURL, section string, startLine, le
 	}
 	page := strings.TrimSpace(strings.Join(lines[startIdx:endIdx], "\n"))
 	if page == "" {
-		return "", outputErr("web_fetch.page_empty")
+		return nil, outputErr("web_fetch.page_empty")
 	}
-	if endIdx < total {
-		page += outputf("web_fetch.more_pages", total, startLine, section, endIdx+1, length)
+	truncated := endIdx < total
+	var next any
+	if truncated {
+		next = endIdx + 1
 	}
-	return page, nil
+	return map[string]any{
+		"url":             clean,
+		"status_code":     resp.StatusCode,
+		"content_type":    resp.Header.Get("Content-Type"),
+		"section":         section,
+		"start_line":      startIdx + 1,
+		"end_line":        endIdx,
+		"total_lines":     total,
+		"truncated":       truncated,
+		"next_start_line": next,
+		"content":         page,
+	}, nil
 }
 
 // runWebFetch fetches paginated text/html directly (stdlib only).
-func runWebFetch(ctx context.Context, rawURL, section string, startLine, length int) (string, error) {
+func runWebFetch(ctx context.Context, rawURL, section string, startLine, length int) (map[string]any, error) {
 	return fetchDirectFetch(ctx, rawURL, section, clampFetchStartLine(int64(startLine)), clampFetchLength(int64(length)))
 }

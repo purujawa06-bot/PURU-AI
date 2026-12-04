@@ -87,9 +87,7 @@ type Messages struct {
 
 	SkillsUnavailable func(err string) string
 	SkillsNone        string
-	SkillsTitle       func(installed, active int) string
-	SkillsActive      func(names string) string
-	SkillsNoActive    string
+	SkillsTitle       func(installed int) string
 
 	ScheduleEmptyOutput string
 	ScheduleFileCaption string
@@ -206,11 +204,9 @@ var english = Messages{
 
 	SkillsUnavailable: func(err string) string { return "Skills unavailable: <code>" + htmlEscape(err) + "</code>" },
 	SkillsNone:        "No skills installed. Ask me to find one, e.g. <i>\"find a skill for PDF\"</i>.",
-	SkillsTitle: func(installed, active int) string {
-		return fmt.Sprintf("🧩 <b>Skills</b> (%d installed, %d active)", installed, active)
+	SkillsTitle: func(installed int) string {
+		return fmt.Sprintf("🧩 <b>Skills</b> (%d installed)", installed)
 	},
-	SkillsActive:   func(names string) string { return "<b>Active:</b> " + htmlEscape(names) },
-	SkillsNoActive: "No active skills. Use <code>use_skill</code> or list skills in <code>AGENTS.md</code> frontmatter.",
 
 	ScheduleEmptyOutput: "Scheduled task finished with no output.",
 	ScheduleFileCaption: "Scheduled task output.",
@@ -319,11 +315,9 @@ var indonesian = Messages{
 
 	SkillsUnavailable: func(err string) string { return "Skill tidak tersedia: <code>" + htmlEscape(err) + "</code>" },
 	SkillsNone:        "Belum ada skill terpasang. Minta saya mencari, misalnya <i>\"cari skill untuk PDF\"</i>.",
-	SkillsTitle: func(installed, active int) string {
-		return fmt.Sprintf("🧩 <b>Skill</b> (%d terpasang, %d aktif)", installed, active)
+	SkillsTitle: func(installed int) string {
+		return fmt.Sprintf("🧩 <b>Skill</b> (%d terpasang)", installed)
 	},
-	SkillsActive:   func(names string) string { return "<b>Aktif:</b> " + htmlEscape(names) },
-	SkillsNoActive: "Tidak ada skill aktif. Gunakan <code>use_skill</code> atau daftarkan di frontmatter <code>AGENTS.md</code>.",
 
 	ScheduleEmptyOutput: "Tugas terjadwal selesai tanpa output.",
 	ScheduleFileCaption: "Output tugas terjadwal.",

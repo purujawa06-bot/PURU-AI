@@ -24,7 +24,7 @@ func (a *App) handleBackgroundExecCompletion(evt ai.ExecCompletionEvent) {
 		log.Printf("[notify] drop completion session=%s: missing chat key", evt.SessionID)
 		return
 	}
-	log.Printf("[notify] background exec finished session=%s chat=%d status_ok=%v exit=%d", evt.SessionID, evt.Owner.ChatKey, evt.Success, evt.ExitCode)
+	log.Printf("[notify] background exec finished session=%s chat=%d status_ok=%v exit=%d", evt.SessionID, evt.Owner.ChatKey, evt.Ok, evt.ExitCode)
 	// If the agent is still running for this chat, inject into the active loop.
 	if ai.HasActiveAgentRun(evt.Owner.ChatKey) {
 		ai.EnqueueBackgroundExecNotice(evt.Owner.ChatKey, evt)

@@ -215,17 +215,17 @@ func editLocalFileByLine(workspace string, restrict bool, p string, startLine, e
 	return os.WriteFile(abs, []byte(out), 0o644)
 }
 
-// readLocalFile reads path with line pagination.
-func readLocalFile(workspace string, restrict bool, p string, startLine, length int64) (string, error) {
+// readLocalFile reads path with line pagination and returns structured content.
+func readLocalFile(workspace string, restrict bool, p string, startLine, length int64) (map[string]any, error) {
 	abs, err := resolvePath(workspace, restrict, p)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if startLine <= 0 {
 		startLine = 1
 	}
 	if length <= 0 {
-		return "", outputErr("read_file.length_min")
+		return nil, outputErr("read_file.length_min")
 	}
 	if length > maxReadFileLines {
 		length = maxReadFileLines
@@ -233,20 +233,20 @@ func readLocalFile(workspace string, restrict bool, p string, startLine, length 
 	f, err := os.Open(abs)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", outputErr("read_file.not_found", p)
+			return nil, outputErr("read_file.not_found", p)
 		}
 		if os.IsPermission(err) {
-			return "", outputErr("read_file.access_denied", p)
+			return nil, outputErr("read_file.access_denied", p)
 		}
-		return "", outputErr("read_file.open_failed", err)
+		return nil, outputErr("read_file.open_failed", err)
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return "", outputErr("read_file.stat_failed", err)
+		return nil, outputErr("read_file.stat_failed", err)
 	}
 	if st.IsDir() {
-		return "", outputErr("read_file.is_dir", p)
+		return nil, outputErr("read_file.is_dir", p)
 	}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 256*1024)
@@ -254,16 +254,19 @@ func readLocalFile(workspace string, restrict bool, p string, startLine, length 
 	for sc.Scan() {
 		line := sc.Text()
 		if strings.ContainsRune(line, 0) {
-			return "", outputErr("read_file.binary")
+			return nil, outputErr("read_file.binary")
 		}
 		all = append(all, line)
 	}
 	if err := sc.Err(); err != nil {
-		return "", outputErr("read_file.read_failed", err)
+		return nil, outputErr("read_file.read_failed", err)
 	}
 	total := len(all)
 	if total == 0 || startLine > int64(total) {
-		return "", nil
+		return map[string]any{
+			"path": p, "start_line": startLine, "end_line": int64(0), "total_lines": total,
+			"truncated": false, "next_start_line": nil, "content": "",
+		}, nil
 	}
 	startIdx := int(startLine - 1)
 	endIdx := startIdx + int(length)
@@ -275,29 +278,49 @@ func readLocalFile(workspace string, restrict bool, p string, startLine, length 
 	for i, line := range page {
 		numbered[i] = fmt.Sprintf("%d|%s", startIdx+i+1, line)
 	}
-	return strings.Join(numbered, "\n"), nil
+	truncated := endIdx < total
+	var next any
+	if truncated {
+		next = endIdx + 1
+	}
+	return map[string]any{
+		"path":            p,
+		"start_line":      startIdx + 1,
+		"end_line":        endIdx,
+		"total_lines":     total,
+		"truncated":       truncated,
+		"next_start_line": next,
+		"content":         strings.Join(numbered, "\n"),
+	}, nil
 }
 
-// writeLocalFile writes content, replacing any existing file (picoclaw
-// write_file parity). Without overwrite=true an existing file is refused with
-// a hint to use append_file/edit_file instead.
-func writeLocalFile(workspace string, restrict bool, p, content string, overwrite bool) error {
+// writeLocalFile writes content, replacing any existing file. Without
+// overwrite=true an existing file is refused with a hint to use
+// append_file/edit_file instead. It returns whether the file was newly created.
+func writeLocalFile(workspace string, restrict bool, p, content string, overwrite bool) (bool, error) {
 	abs, err := resolvePath(workspace, restrict, p)
 	if err != nil {
-		return err
+		return false, err
 	}
+	created := true
 	if info, err := os.Stat(abs); err == nil {
 		if info.IsDir() {
-			return outputErr("write_file.is_dir", p)
+			return false, outputErr("write_file.is_dir", p)
 		}
 		if !overwrite {
-			return outputErr("write_file.exists", p)
+			return false, outputErr("write_file.exists", p)
 		}
+		created = false
+	} else if !os.IsNotExist(err) {
+		return false, err
 	}
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-		return err
+		return false, err
 	}
-	return os.WriteFile(abs, []byte(content), 0o644)
+	if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+		return false, err
+	}
+	return created, nil
 }
 
 // appendLocalFile appends content to the end of a file, creating it when
@@ -319,19 +342,18 @@ func appendLocalFile(workspace string, restrict bool, p, content string) error {
 	return err
 }
 
-// listLocalDir lists files/dirs (picoclaw list_dir parity): "DIR: x" /
-// "FILE: y" lines. Empty path = workspace root.
-func listLocalDir(workspace string, restrict bool, p string) (string, error) {
+// listLocalDir lists files/dirs. Empty path = workspace root.
+func listLocalDir(workspace string, restrict bool, p string) (map[string]any, error) {
 	if strings.TrimSpace(p) == "" {
 		p = "."
 	}
 	abs, err := resolvePath(workspace, restrict, p)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	entries, err := os.ReadDir(abs)
 	if err != nil {
-		return "", outputErr("list_dir.read_failed", err)
+		return nil, outputErr("list_dir.read_failed", err)
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].IsDir() && !entries[j].IsDir() {
@@ -342,28 +364,35 @@ func listLocalDir(workspace string, restrict bool, p string) (string, error) {
 		}
 		return strings.ToLower(entries[i].Name()) < strings.ToLower(entries[j].Name())
 	})
-	var sb strings.Builder
 	maxEntries := 1000
+	truncated := len(entries) > maxEntries
+	outEntries := make([]map[string]any, 0, min(len(entries), maxEntries))
 	for i, e := range entries {
 		if i >= maxEntries {
-			sb.WriteString(outputf("list_dir.truncated", len(entries)-maxEntries))
 			break
 		}
+		entry := map[string]any{"name": e.Name()}
 		if e.IsDir() {
-			sb.WriteString("DIR:  " + e.Name() + "\n")
+			entry["type"] = "dir"
 		} else {
+			entry["type"] = "file"
 			info, err := e.Info()
-			sizeStr := outputText("list_dir.unknown_size")
 			if err == nil {
-				sizeStr = formatSize(info.Size())
+				entry["size"] = info.Size()
+				entry["size_text"] = formatSize(info.Size())
+			} else {
+				entry["size"] = nil
+				entry["size_text"] = outputText("list_dir.unknown_size")
 			}
-			sb.WriteString(fmt.Sprintf("FILE: %s (%s)\n", e.Name(), sizeStr))
 		}
+		outEntries = append(outEntries, entry)
 	}
-	if sb.Len() == 0 {
-		return outputText("list_dir.empty"), nil
-	}
-	return sb.String(), nil
+	return map[string]any{
+		"path":      p,
+		"entries":   outEntries,
+		"total":     len(entries),
+		"truncated": truncated,
+	}, nil
 }
 
 func defaultShell() (string, []string) {

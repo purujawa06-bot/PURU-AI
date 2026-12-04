@@ -1,10 +1,9 @@
 // Package ai implements the lightweight local tool-calling agent.
 //
-// Single model from config.json, 14 tools by default (read_file, write_file,
-// list_dir, edit_file, edit_file_by_line, append_file, exec, telegram_sendfile,
-// telegram_getuser, get_env, web_fetch, schedule, use_skill,
-// stop_skill)
-// plus opt-in web_search (15th, only when at least one web_search provider
+// Single model from config.json, 12 tools by default (read_file, write_file,
+// list_dir, edit_file, edit_file_by_line, append_file, run_shell_command,
+// telegram_sendfile, telegram_getuser, get_env, web_fetch, manage_schedule)
+// plus opt-in web_search (13th, only when at least one web_search provider
 // is ready in config.json), no
 // fallback: one executor run per request, max iterations from config (default
 // 500), pause between iterations from config (loop_delay_seconds, default 3s).
@@ -257,11 +256,12 @@ func (t *langTool) Call(ctx context.Context, input string) (string, error) {
 	}
 	val, runErr := t.run(ctx, args)
 	if runErr != nil {
-		val = map[string]any{"error": runErr.Error()}
+		val = errorResult(t.name, runErr)
 	}
+	val = normalizeToolOutput(t.name, val)
 	b, err := json.Marshal(val)
 	if err != nil {
-		return `{"error":"failed to serialize tool output"}`, nil
+		return `{"ok":false,"tool":"` + t.name + `","error":"failed to serialize tool output"}`, nil
 	}
 	return string(b), nil
 }
@@ -871,7 +871,6 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			ChatID:            processChatID(opts),
 			SenderID:          processSenderID(opts),
 			SenderDisplayName: processSenderName(opts),
-			ActiveSkills:      ActiveSkillsFor(a, opts),
 			ToolProtocol:      protocol.SystemPrompt(),
 			Policy:            a.Config.SkillsPolicy(),
 		})

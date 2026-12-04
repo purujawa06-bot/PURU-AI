@@ -31,13 +31,46 @@ func scheduleDefaultTimezone(a *Agent) string {
 	return schedule.DefaultTimezone
 }
 
+func scheduleJobMap(j schedule.Job) map[string]any {
+	m := map[string]any{
+		"id":            j.ID,
+		"name":          j.Name,
+		"prompt":        j.Prompt,
+		"chat_id":       j.ChatID,
+		"user_id":       j.UserID,
+		"timezone":      j.Timezone,
+		"type":          j.Type,
+		"enabled":       j.Enabled,
+		"run_count":     j.RunCount,
+		"description":   j.Describe(),
+		"created_at":    j.CreatedAt.UTC().Format(time.RFC3339),
+		"updated_at":    j.UpdatedAt.UTC().Format(time.RFC3339),
+		"next_run_at":   j.NextRunAt.UTC().Format(time.RFC3339),
+		"every_seconds": j.EverySeconds,
+		"daily_time":    j.DailyTime,
+		"weekdays":      j.Weekdays,
+		"cron_expr":     j.CronExpr,
+		"max_runs":      j.MaxRuns,
+	}
+	if !j.At.IsZero() {
+		m["at"] = j.At.UTC().Format(time.RFC3339)
+	}
+	if j.EndAt != nil {
+		m["end_at"] = j.EndAt.UTC().Format(time.RFC3339)
+	}
+	if j.LastRunAt != nil {
+		m["last_run_at"] = j.LastRunAt.UTC().Format(time.RFC3339)
+	}
+	return m
+}
+
 // buildScheduleTool returns the agent-facing schedule tool.
-func buildScheduleTool(a *Agent, opts *ProcessOptions, mk func(string, func(context.Context, map[string]any) (any, error)) *Tool, errVal func(error) (any, error)) *Tool {
+func buildScheduleTool(a *Agent, opts *ProcessOptions, mk func(string, func(context.Context, map[string]any) (any, error)) *Tool, errVal func(string, error) (any, error)) *Tool {
 	return mk("manage_schedule",
 		func(ctx context.Context, args map[string]any) (any, error) {
 			store := scheduleStoreFor(a)
 			if store == nil {
-				return errVal(outputErr("manage_schedule.unavailable"))
+				return errVal("manage_schedule", outputErr("manage_schedule.unavailable"))
 			}
 			action := strings.ToLower(strings.TrimSpace(argStr(args, "action")))
 			now := time.Now().UTC()
@@ -53,75 +86,72 @@ func buildScheduleTool(a *Agent, opts *ProcessOptions, mk func(string, func(cont
 			case "list":
 				jobs, err := store.List(chatID)
 				if err != nil {
-					return errVal(err)
+					return errVal("manage_schedule", err)
 				}
-				if len(jobs) == 0 {
-					return outputText("manage_schedule.no_jobs"), nil
-				}
-				lines := make([]string, 0, len(jobs))
+				items := make([]map[string]any, 0, len(jobs))
 				for _, j := range jobs {
-					lines = append(lines, j.Describe())
+					items = append(items, scheduleJobMap(j))
 				}
-				return strings.Join(lines, "\n"), nil
+				return okResult("manage_schedule", map[string]any{"action": "list", "jobs": items, "count": len(items)}), nil
 			case "get":
 				id := argStr(args, "job_id")
 				if id == "" {
-					return errVal(outputErr("manage_schedule.job_id_required", "get"))
+					return errVal("manage_schedule", outputErr("manage_schedule.job_id_required", "get"))
 				}
 				job, err := store.Get(id)
 				if err != nil {
-					return errVal(err)
+					return errVal("manage_schedule", err)
 				}
-				return outputf("manage_schedule.get", job.Describe(), job.Prompt), nil
+				return okResult("manage_schedule", map[string]any{"action": "get", "job": scheduleJobMap(job)}), nil
 			case "remove":
 				id := argStr(args, "job_id")
 				if id == "" {
-					return errVal(outputErr("manage_schedule.job_id_required", "remove"))
+					return errVal("manage_schedule", outputErr("manage_schedule.job_id_required", "remove"))
 				}
 				if err := store.Remove(id); err != nil {
-					return errVal(err)
+					return errVal("manage_schedule", err)
 				}
-				return outputf("manage_schedule.removed", id), nil
+				return okResult("manage_schedule", map[string]any{"action": "remove", "job_id": id, "removed": true}), nil
 			case "enable", "disable":
 				id := argStr(args, "job_id")
 				if id == "" {
-					return errVal(outputErr("manage_schedule.job_id_required", action))
+					return errVal("manage_schedule", outputErr("manage_schedule.job_id_required", action))
 				}
 				job, err := store.SetEnabled(id, action == "enable", now)
 				if err != nil {
-					return errVal(err)
+					return errVal("manage_schedule", err)
 				}
-				return outputf("manage_schedule.toggled", job.ID, action, job.Describe()), nil
+				return okResult("manage_schedule", map[string]any{"action": action, "job": scheduleJobMap(job)}), nil
 			case "add":
 				job, err := scheduleJobFromArgs(a, args, chatID, userID, now)
 				if err != nil {
-					return errVal(err)
+					return errVal("manage_schedule", err)
 				}
 				saved, err := store.Add(job, now)
 				if err != nil {
-					return errVal(err)
+					return errVal("manage_schedule", err)
 				}
-				return outputf("manage_schedule.scheduled", saved.Describe()), nil
+				return okResult("manage_schedule", map[string]any{"action": "add", "job": scheduleJobMap(saved)}), nil
 			case "update":
 				id := argStr(args, "job_id")
 				if id == "" {
-					return errVal(outputErr("manage_schedule.job_id_required", "update"))
+					return errVal("manage_schedule", outputErr("manage_schedule.job_id_required", "update"))
 				}
 				existing, err := store.Get(id)
 				if err != nil {
-					return errVal(err)
+					return errVal("manage_schedule", err)
 				}
 				updated, err := applyScheduleUpdate(a, existing, args, now)
 				if err != nil {
-					return errVal(err)
+					return errVal("manage_schedule", err)
 				}
 				saved, err := store.Update(updated, now)
 				if err != nil {
-					return errVal(err)
+					return errVal("manage_schedule", err)
 				}
-				return outputf("manage_schedule.updated", saved.Describe()), nil
+				return okResult("manage_schedule", map[string]any{"action": "update", "job": scheduleJobMap(saved)}), nil
 			default:
-				return errVal(outputErr("manage_schedule.unsupported_action", action))
+				return errVal("manage_schedule", outputErr("manage_schedule.unsupported_action", action))
 			}
 		})
 }

@@ -260,14 +260,14 @@ func TestFormatSkillsList(t *testing.T) {
 		{Name: "find-skills", Description: "Discover skills"},
 		{Name: "skill-creator", Description: "Author skills"},
 	}
-	got := FormatSkillsList(i18n.M(i18n.EN), installed, []string{"find-skills"})
-	if !strings.Contains(got, "●") || !strings.Contains(got, "find-skills") || !strings.Contains(got, "○") || !strings.Contains(got, "skill-creator") {
-		t.Fatalf("marks wrong: %q", got)
+	got := FormatSkillsList(i18n.M(i18n.EN), installed)
+	if !strings.Contains(got, "find-skills") || !strings.Contains(got, "skill-creator") {
+		t.Fatalf("skills missing: %q", got)
 	}
-	if !strings.Contains(got, "Active") || !strings.Contains(got, "find-skills") {
-		t.Fatalf("active missing: %q", got)
+	if strings.Contains(got, "Active") {
+		t.Fatalf("active must not be shown: %q", got)
 	}
-	if got := FormatSkillsList(i18n.M(i18n.EN), nil, nil); !strings.Contains(got, "No skills installed") {
+	if got := FormatSkillsList(i18n.M(i18n.EN), nil); !strings.Contains(got, "No skills installed") {
 		t.Fatalf("empty must hint install: %q", got)
 	}
 }

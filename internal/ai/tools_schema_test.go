@@ -26,7 +26,6 @@ func TestToolSchemaJSONSingleSource(t *testing.T) {
 	// Every entry must be consumed by a real tool (no stale entries).
 	for name := range all {
 		if tools[name] == nil {
-			// web_search is opt-in; allow it to exist without a default tool.
 			if name == "web_search" {
 				continue
 			}

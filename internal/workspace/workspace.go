@@ -178,25 +178,21 @@ type Definition struct {
 	AgentsLabel string
 	// AgentsBody is the agent definition without YAML frontmatter.
 	AgentsBody string
-	// FrontmatterSkills lists active skills from the agent definition
-	// frontmatter (skills: [...]), picoclaw-like SkillsFilter.
-	FrontmatterSkills []string
-	Soul              string
-	User              string
+	Soul       string
+	User       string
 }
 
 // Load reads AGENTS.md (or AGENT.md fallback), SOUL.md, and USER.md.
 // Missing files yield empty strings so callers can fall back to defaults.
 // A leading YAML frontmatter block in the agent file is stripped from
-// AgentsBody and its skills: list is exposed via FrontmatterSkills.
+// AgentsBody.
 func Load(workspace string) Definition {
 	var def Definition
 	agentsPath := AgentsPath(workspace)
 	if data, err := os.ReadFile(agentsPath); err == nil {
 		def.AgentsLabel = filepath.Base(agentsPath)
-		frontmatter, body := splitFrontmatter(string(data))
+		_, body := splitFrontmatter(string(data))
 		def.AgentsBody = body
-		def.FrontmatterSkills = parseSkillsList(frontmatter)
 	}
 	if data, err := os.ReadFile(SoulPath(workspace)); err == nil {
 		def.Soul = string(data)
@@ -300,111 +296,6 @@ func seedBuiltinSkills(workspace string) error {
 	return nil
 }
 
-// MergeActiveSkills merges frontmatter and runtime skill lists,
-// deduping case-insensitively while preserving first-seen order.
-func MergeActiveSkills(lists ...[]string) []string {
-	seen := map[string]struct{}{}
-	var out []string
-	for _, list := range lists {
-		for _, name := range list {
-			trimmed := strings.TrimSpace(name)
-			if trimmed == "" {
-				continue
-			}
-			folded := strings.ToLower(trimmed)
-			if _, ok := seen[folded]; ok {
-				continue
-			}
-			seen[folded] = struct{}{}
-			out = append(out, trimmed)
-		}
-	}
-	return out
-}
-
-// SkillNameFromPath extracts the skill name when p points inside
-// <workspace>/skills/<name>/... (or the relative skills/<name>/... form).
-// It reports false for paths outside the skills tree.
-func SkillNameFromPath(workspacePath, p string) (string, bool) {
-	trimmed := strings.TrimSpace(p)
-	if trimmed == "" {
-		return "", false
-	}
-	cleaned := filepath.Clean(filepath.FromSlash(trimmed))
-	if filepath.IsAbs(cleaned) && strings.TrimSpace(workspacePath) != "" {
-		rel, err := filepath.Rel(strings.TrimSpace(workspacePath), cleaned)
-		if err != nil {
-			return "", false
-		}
-		cleaned = rel
-	}
-	parts := strings.Split(cleaned, string(os.PathSeparator))
-	if len(parts) < 2 || parts[0] != DirSkills {
-		return "", false
-	}
-	name := strings.TrimSpace(parts[1])
-	if name == "" || name == "." || name == ".." {
-		return "", false
-	}
-	return name, true
-}
-
-// SkillInfo describes one installed skill (picoclaw-like).
-type SkillInfo struct {
-	Name        string
-	Path        string
-	Source      string
-	Description string
-}
-
-// ListSkills returns installed skills in <workspace>/skills/*/SKILL.md.
-func ListSkills(workspace string) []SkillInfo {
-	entries, err := os.ReadDir(SkillsDir(workspace))
-	if err != nil {
-		return nil
-	}
-	var out []SkillInfo
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		path := SkillFile(workspace, entry.Name())
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		name, description := skillMetadata(entry.Name(), string(data))
-		if !skillNamePattern.MatchString(name) || len(name) > 64 {
-			continue
-		}
-		if len(description) > 1024 {
-			description = description[:1024]
-		}
-		out = append(out, SkillInfo{
-			Name:        name,
-			Path:        path,
-			Source:      "workspace",
-			Description: description,
-		})
-	}
-	return out
-}
-
-// ResolveSkillName returns the canonical installed skill name,
-// matching case-insensitively (picoclaw-like).
-func ResolveSkillName(workspace, name string) (string, bool) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return "", false
-	}
-	for _, skill := range ListSkills(workspace) {
-		if strings.EqualFold(skill.Name, name) {
-			return skill.Name, true
-		}
-	}
-	return "", false
-}
-
 // LoadSkill returns the SKILL.md body for one installed skill with the
 // YAML frontmatter stripped, or false when the skill is not installed.
 func LoadSkill(workspace, name string) (string, bool) {
@@ -420,54 +311,11 @@ func LoadSkill(workspace, name string) (string, bool) {
 	return body, true
 }
 
-// LoadSkillsForContext renders full skill bodies for active skills
-// (picoclaw-like LoadSkillsForContext), skipping policy-blocked and
-// unknown names.
-func LoadSkillsForContext(workspace string, names []string, policy SkillsPolicy) string {
-	if len(names) == 0 {
-		return ""
-	}
-	var parts []string
-	for _, name := range names {
-		if !policy.Allows(name) {
-			continue
-		}
-		content, ok := LoadSkill(workspace, name)
-		if ok {
-			parts = append(parts, "### Skill: "+name+"\n\n"+content)
-		}
-	}
-	return strings.Join(parts, "\n\n---\n\n")
-}
-
-// BuildSkillsSummary renders the installed skill catalog like picoclaw
-// BuildSkillsSummary (empty string when no skills are installed or the
-// policy blocks them all).
+// BuildSkillsSummary renders the installed skill catalog (empty string when
+// no skills are installed or the policy blocks them all). The catalog stays
+// cheap: name + description only, never skill bodies.
 func BuildSkillsSummary(workspace string, policy SkillsPolicy) string {
-	return BuildSkillsSummaryExcluding(workspace, policy, nil)
-}
-
-// BuildSkillsSummaryExcluding renders the catalog without the excluded
-// (already active) skills so the model is not told to load them twice.
-// The catalog stays cheap: name + description only, never skill bodies.
-func BuildSkillsSummaryExcluding(workspace string, policy SkillsPolicy, exclude []string) string {
 	installed := FilterSkills(ListSkills(workspace), policy)
-	if len(exclude) > 0 {
-		skip := map[string]struct{}{}
-		for _, name := range exclude {
-			trimmed := strings.TrimSpace(name)
-			if trimmed != "" {
-				skip[strings.ToLower(trimmed)] = struct{}{}
-			}
-		}
-		kept := make([]SkillInfo, 0, len(installed))
-		for _, skill := range installed {
-			if _, ok := skip[strings.ToLower(skill.Name)]; !ok {
-				kept = append(kept, skill)
-			}
-		}
-		installed = kept
-	}
 	if len(installed) == 0 {
 		return ""
 	}
@@ -602,64 +450,6 @@ func splitFrontmatter(content string) (frontmatter, body string) {
 		return "", content
 	}
 	return strings.Join(lines[1:end], "\n"), strings.TrimLeft(strings.Join(lines[end+1:], "\n"), "\n")
-}
-
-// parseSkillsList parses a skills: list from YAML frontmatter, supporting
-// flow style (skills: [a, b]) and block style (- a). Unknown or missing
-// keys yield nil.
-func parseSkillsList(frontmatter string) []string {
-	var out []string
-	inBlock := false
-	flush := func(items []string) {
-		for _, item := range items {
-			item = strings.Trim(strings.TrimSpace(item), `"'`)
-			if item == "" {
-				continue
-			}
-			dup := false
-			for _, existing := range out {
-				if strings.EqualFold(existing, item) {
-					dup = true
-					break
-				}
-			}
-			if !dup {
-				out = append(out, item)
-			}
-		}
-	}
-	for _, line := range strings.Split(frontmatter, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if !inBlock {
-			rest, ok := cutPrefixFold(trimmed, "skills:")
-			if !ok {
-				continue
-			}
-			rest = strings.TrimSpace(rest)
-			if strings.HasPrefix(rest, "[") {
-				flush(strings.Split(strings.Trim(rest, "[]"), ","))
-				continue
-			}
-			if rest != "" {
-				flush([]string{rest})
-				continue
-			}
-			inBlock = true
-			continue
-		}
-		if strings.HasPrefix(trimmed, "- ") || trimmed == "-" {
-			flush([]string{strings.TrimSpace(strings.TrimPrefix(trimmed, "-"))})
-			continue
-		}
-		if trimmed == "" {
-			continue
-		}
-		inBlock = false
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
 
 func cutPrefixFold(s, prefix string) (string, bool) {

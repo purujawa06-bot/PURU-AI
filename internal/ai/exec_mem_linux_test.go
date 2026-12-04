@@ -32,7 +32,7 @@ func TestMemBudgetKillsHog(t *testing.T) {
 	}
 	resAny, _ := runExec(context.Background(), t.TempDir(), `python3 -c "import time; a=bytearray(300_000_000); time.sleep(30)"`, 60, 64, false, ExecOwner{})
 	res, _ := resAny.(execResult)
-	if !res.MemoryLimited || res.Success {
+	if !res.MemoryLimited || res.Ok {
 		t.Fatalf("300MB hog over 64MB budget should be killed: %+v", res)
 	}
 }

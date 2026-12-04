@@ -383,7 +383,6 @@ func (a *App) renderedSystemFor(chatID int64) string {
 	s, err := prompt.Build(prompt.Request{
 		Workspace:    workspace,
 		Memory:       mem,
-		ActiveSkills: ai.ActiveSkillsFor(a.agent, opts),
 		ToolProtocol: toolProto,
 		Policy:       a.cfg.SkillsPolicy(),
 	})
@@ -790,8 +789,6 @@ func toolArgPreview(name string, args map[string]any) string {
 	switch name {
 	case "read_file", "write_file", "list_dir", "edit_file", "edit_file_by_line", "append_file", "telegram_sendfile":
 		return previewStr(args["path"])
-	case "use_skill", "stop_skill":
-		return previewStr(args["name"])
 	case "run_shell_command":
 		return previewStr(args["command"])
 	case "web_search":
@@ -1230,7 +1227,8 @@ func (a *App) handleSchedCommand(ctx context.Context, msg *telegram.Message) err
 }
 
 // handleSkillsCommand implements /skills: list installed skills plus
-// which ones are active for this chat (frontmatter + runtime use_skill).
+// installed skills for this chat.
+// handleSkillsCommand lists installed skills.
 func (a *App) handleSkillsCommand(ctx context.Context, msg *telegram.Message) error {
 	mm := a.msg()
 	ws := ""
@@ -1246,63 +1244,28 @@ func (a *App) handleSkillsCommand(ctx context.Context, msg *telegram.Message) er
 		policy = a.cfg.SkillsPolicy()
 	}
 	installed = workspace.FilterSkills(installed, policy)
-	active := []string{}
-	if a != nil && a.agent != nil {
-		opts := &ai.ProcessOptions{ChatID: msg.From.ID}
-		frontmatter := workspace.Load(ws).FrontmatterSkills
-		active = workspace.MergeActiveSkills(frontmatter, ai.ActiveSkillsFor(a.agent, opts))
-		allowed := map[string]struct{}{}
-		for _, s := range installed {
-			allowed[strings.ToLower(s.Name)] = struct{}{}
-		}
-		kept := active[:0]
-		for _, name := range active {
-			if _, ok := allowed[strings.ToLower(strings.TrimSpace(name))]; !ok {
-				continue
-			}
-			if !policy.Allows(name) {
-				continue
-			}
-			kept = append(kept, name)
-		}
-		active = kept
-	}
-	return a.safeReplyHTML(ctx, msg, FormatSkillsList(mm, installed, active), true)
+	return a.safeReplyHTML(ctx, msg, FormatSkillsList(mm, installed), true)
 }
 
-// FormatSkillsList renders installed + active skills for /skills output.
-func FormatSkillsList(mm i18n.Messages, installed []workspace.SkillInfo, active []string) string {
+// FormatSkillsList renders installed skills for /skills output.
+func FormatSkillsList(mm i18n.Messages, installed []workspace.SkillInfo) string {
 	if len(installed) == 0 {
 		return mm.SkillsNone
 	}
-	isActive := map[string]bool{}
-	for _, name := range active {
-		isActive[strings.ToLower(strings.TrimSpace(name))] = true
-	}
 	lines := make([]string, 0, len(installed))
 	for _, s := range installed {
-		mark := "○"
-		if isActive[strings.ToLower(s.Name)] {
-			mark = "●"
-		}
 		desc := strings.TrimSpace(s.Description)
 		if len(desc) > 100 {
 			desc = desc[:100] + "…"
 		}
 		name := htmlEscape(s.Name)
 		if desc != "" {
-			lines = append(lines, mark+" <code>"+name+"</code> — "+htmlEscape(desc))
+			lines = append(lines, "• <code>"+name+"</code> — "+htmlEscape(desc))
 		} else {
-			lines = append(lines, mark+" <code>"+name+"</code>")
+			lines = append(lines, "• <code>"+name+"</code>")
 		}
 	}
-	out := mm.SkillsTitle(len(installed), len(active)) + "\n" + strings.Join(lines, "\n")
-	if len(active) > 0 {
-		out += "\n\n" + mm.SkillsActive(strings.Join(active, ", "))
-	} else {
-		out += "\n\n" + mm.SkillsNoActive
-	}
-	return out
+	return mm.SkillsTitle(len(installed)) + "\n" + strings.Join(lines, "\n")
 }
 
 func (a *App) flushPendingInjectedPrompts(owner ai.ExecOwner) {

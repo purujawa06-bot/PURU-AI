@@ -19,7 +19,7 @@
 - **Context management** — Long-term memory in `memory/MEMORY.md`, automatic compaction summaries in `memory/context/`; summaries are injected as conversation checkpoint messages (not system prompt).
 - **LLM goal loop** — Detects user goals with an LLM classifier, judges completion after each turn, and continues until done/paused/blocked.
 - **Bilingual UI** — Bot command/menu messages in English (`lang: "en"`) or Indonesian (`lang: "id"`).
-- **Skills** — `skills/*/SKILL.md` catalog with runtime activation.
+- **Skills** — `skills/*/SKILL.md` catalog loaded on demand via `read_file`.
 - **Security controls** — Workspace restriction, allowed Telegram users, exec memory cap.
 
 ### Architecture
@@ -90,7 +90,7 @@ go build -o puru-ai ./cmd/puru
 | `/model` | List or switch AI model (`/model <name>`, `/model default`) |
 | `/goal` | Show/set/pause/resume/clear goal |
 | `/sched` | List scheduled jobs (`/sched remove <id>`) |
-| `/skills` | List installed/active skills |
+| `/skills` | List installed skills |
 
 In groups, use `/ai <question>`.
 
@@ -168,7 +168,7 @@ go build ./...
 - **Manajemen konteks** — Memori jangka panjang di `memory/MEMORY.md`, ringkasan compaction otomatis di `memory/context/`; ringkasan disuntikkan sebagai pesan checkpoint percakapan (bukan system prompt).
 - **Goal loop berbasis LLM** — Mendeteksi goal user lewat classifier LLM, menilai selesai/tidak setelah tiap turn, dan melanjutkan otomatis sampai selesai/paused/blocked.
 - **UI bilingual** — Pesan command/menu bot bisa English (`lang: "en"`) atau Indonesia (`lang: "id"`).
-- **Skills** — Katalog `skills/*/SKILL.md` dengan aktivasi runtime.
+- **Skills** — Katalog `skills/*/SKILL.md` dimuat on demand via `read_file`.
 - **Kontrol keamanan** — Pembatasan workspace, allowlist user Telegram, batas RAM exec.
 
 ### Arsitektur
@@ -239,7 +239,7 @@ go build -o puru-ai ./cmd/puru
 | `/model` | Lihat atau ganti model AI (`/model <nama>`, `/model default`) |
 | `/goal` | Lihat/atur/jeda/lanjutkan/hapus goal |
 | `/sched` | Daftar jadwal (`/sched remove <id>`) |
-| `/skills` | Daftar skill terpasang/aktif |
+| `/skills` | Daftar skill terpasang |
 
 Di grup, gunakan `/ai <pertanyaan>`.
 
