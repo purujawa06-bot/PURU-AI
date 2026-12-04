@@ -420,6 +420,26 @@ func (s ExaSearchConfig) Ready() bool {
 	return strings.TrimSpace(s.APIKey) != ""
 }
 
+// TelegramConfig holds Telegram-specific options.
+type TelegramConfig struct {
+	// LinkPreview controls link previews in bot messages (default false).
+	LinkPreview *bool `json:"link_preview,omitempty"`
+}
+
+func (c *Config) OnboardingEnabled() bool {
+	if c == nil || c.Onboarding == nil {
+		return true
+	}
+	return *c.Onboarding
+}
+
+func (c *Config) TelegramLinkPreviewEnabled() bool {
+	if c == nil || c.Telegram.LinkPreview == nil {
+		return false
+	}
+	return *c.Telegram.LinkPreview
+}
+
 // WebSearchConfig groups web_search providers. Order is fixed:
 // aistudio (0), exa (1). When both are active, aistudio is tried first
 // and exa is the fallback if aistudio errors (and vice versa — first
@@ -518,6 +538,10 @@ type Config struct {
 	// ToolsPreviewMode controls tool preview rendering: live|summary|off.
 	// When empty, falls back to ToolsPreview bool (true->live, false->off).
 	ToolsPreviewMode string `json:"tools_preview_mode,omitempty"`
+	// Onboarding enables first-contact welcome/profile flow.
+	Onboarding *bool `json:"onboarding,omitempty"`
+	// Telegram holds Telegram-specific options.
+	Telegram TelegramConfig `json:"telegram,omitempty"`
 	// LoopDelaySeconds: pause between agent loop iterations (default 3, max 60).
 	LoopDelaySeconds int `json:"loop_delay_seconds"`
 	// ExecMemoryMB: RAM budget per exec command (default = min 64).

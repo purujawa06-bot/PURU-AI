@@ -979,7 +979,7 @@ func (a *App) replyToOpts(msg *telegram.Message, replyTo bool) map[string]any {
 	if replyTo && msg != nil && msg.MessageID > 0 {
 		opts["reply_to_message_id"] = msg.MessageID
 	}
-	opts["link_preview_options"] = map[string]any{"is_disabled": true}
+	opts["link_preview_options"] = map[string]any{"is_disabled": !(a != nil && a.cfg != nil && a.cfg.TelegramLinkPreviewEnabled())}
 	return opts
 }
 
@@ -1000,7 +1000,7 @@ func (a *App) sendHTML(ctx context.Context, chatID int64, html string, opts map[
 		sendOpts := opts
 		if i > 0 {
 			// only first message replies
-			sendOpts = map[string]any{"link_preview_options": map[string]any{"is_disabled": true}}
+			sendOpts = map[string]any{"link_preview_options": map[string]any{"is_disabled": !(a != nil && a.cfg != nil && a.cfg.TelegramLinkPreviewEnabled())}}
 		}
 		if err := a.sendHTMLPart(ctx, chatID, p, sendOpts); err != nil {
 			return err

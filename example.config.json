@@ -59,5 +59,9 @@
       "api_key": ""
     }
   },
-  "tools_preview_mode": "live"
+  "tools_preview_mode": "live",
+  "onboarding": true,
+  "telegram": {
+    "link_preview": false
+  }
 }
