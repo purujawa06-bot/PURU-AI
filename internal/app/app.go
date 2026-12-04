@@ -315,17 +315,39 @@ func tokenInfo(m i18n.Messages, used, limit, window int, assumed bool, compactAt
 		used = 0
 	}
 	pct := float64(used) / float64(limit) * 100
+	if pct > 100 {
+		pct = 100
+	}
 	left := limit - used
 	if left < 0 {
 		left = 0
 	}
+	bar := progressBar(pct, 10)
 	return strings.Join([]string{
 		m.TokenTitle,
+		"",
+		"<code>" + bar + "</code> " + fmtPct(pct),
 		m.TokenUsage(fmtInt(used), fmtInt(limit), fmtPct(pct), fmtInt(left)),
 		m.TokenWindow(fmtInt(window), assumed),
 		m.TokenPolicy(fmtInt(limit), strconv.Itoa(compactAt), fmtInt(keepBudget), strconv.Itoa(keep)),
 		m.TokenRemaining(fmtInt(left)),
+		"",
+		"<i>/clear to reset history</i>",
 	}, "\n")
+}
+
+func progressBar(pct float64, width int) string {
+	if width <= 0 {
+		width = 10
+	}
+	filled := int(pct / 100 * float64(width))
+	if filled < 0 {
+		filled = 0
+	}
+	if filled > width {
+		filled = width
+	}
+	return strings.Repeat("▓", filled) + strings.Repeat("░", width-filled)
 }
 
 // fmtInt formats n with ',' thousands separator: 30000 -> "30,000".

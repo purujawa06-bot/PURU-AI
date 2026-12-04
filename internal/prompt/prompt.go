@@ -786,6 +786,25 @@ func Build(req Request) (string, error) {
 	}
 
 	add(PromptPart{
+		ID:     "context.output_style",
+		Layer:  PromptLayerContext,
+		Slot:   PromptSlotOutput,
+		Source: PromptSource{ID: PromptSourceOutputPolicy, Name: "runtime.output"},
+		Title:  "output style",
+		Content: strings.Join([]string{
+			"## Output Style",
+			"- Tulis Markdown ringan: **tebal**, _miring_, `kode`, daftar \"- \", judul \"##\" seperlunya.",
+			"- Jangan pakai tabel; gunakan daftar. Jangan pakai HTML.",
+			"- Jawaban chat: pendek dulu (1–3 kalimat), detail hanya jika diminta.",
+			"- Kode selalu di dalam ``` dengan nama bahasa.",
+			"- Hindari satu paragraf >6 baris; pecah dengan baris kosong.",
+			"- Batasi emoji: 0–2 per jawaban, relevan dengan isi.",
+		}, "\n"),
+		Stable: true,
+		Cache:  PromptCacheEphemeral,
+	})
+
+	add(PromptPart{
 		ID:      "context.runtime",
 		Layer:   PromptLayerContext,
 		Slot:    PromptSlotRuntime,

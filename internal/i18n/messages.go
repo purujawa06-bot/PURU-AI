@@ -1,4 +1,4 @@
-// Package i18n provides UI/command message catalogs for PURU-AI.
+// Package i18n provides UI/command message catalogs for PuruClaw.
 package i18n
 
 import (
@@ -109,9 +109,9 @@ var english = Messages{
 	GroupAIHint:    "Use <code>/ai &lt;question&gt;</code> to ask me in this group.",
 	Busy:           "⏳ I’m still processing your previous message. Please wait a moment.",
 	Queued:         "📝 Message received. I’ll include it in the current task.",
-	StopStopped:    "⏹️ <b>Stopped.</b>\nThe running task has been cancelled.",
-	StopNone:       "No task is currently running.",
-	HistoryCleared: "✅ <b>History cleared.</b>",
+	StopStopped:    "⏹️ <b>Stopped</b>\n\nThe running task has been cancelled.",
+	StopNone:       "⏹️ <b>Stop</b>\n\nNo task is currently running.",
+	HistoryCleared: "🧹 <b>History cleared</b>\n\nConversation history and goal have been reset.",
 	DownloadFailed: func(err string) string {
 		return "⛔ <b>Failed to download the uploaded file.</b>\n<code>" + htmlEscape(err) + "</code>"
 	},
@@ -122,21 +122,23 @@ var english = Messages{
 	MenuCommand:           "menu",
 	HelpCommand:           "help",
 	Help: strings.Join([]string{
-		"<b>PURU-AI</b>",
-		"Send any message to start a conversation.",
+		"🧭 <b>PuruClaw</b>",
+		"<i>Your personal Telegram assistant</i>",
 		"",
 		"<b>Commands</b>",
-		"<code>/menu</code> — Show this menu",
-		"<code>/clear</code> — Clear history and goal",
-		"<code>/token</code> — Show token usage",
-		"<code>/stop</code> — Stop the running task",
-		"<code>/model</code> — List or switch AI model",
-		"<code>/goal</code> — Show, set, pause, resume, or clear goal",
-		"<code>/sched</code> — List scheduled jobs",
-		"<code>/skills</code> — List installed skills",
+		"• <code>/menu</code> — Show this menu",
+		"• <code>/clear</code> — Clear history and goal",
+		"• <code>/token</code> — Show token usage",
+		"• <code>/stop</code> — Stop the running task",
+		"• <code>/model</code> — List or switch AI model",
+		"• <code>/goal</code> — Show, set, pause, resume, or clear goal",
+		"• <code>/sched</code> — List scheduled jobs",
+		"• <code>/skills</code> — List installed skills",
 		"",
 		"<b>Groups</b>",
-		"Use <code>/ai &lt;question&gt;</code> to ask a question.",
+		"• Use <code>/ai &lt;question&gt;</code> to ask a question.",
+		"",
+		"<i>Tip: send any message to start chatting.</i>",
 	}, "\n"),
 	TokenTitle: "📊 <b>Token Usage</b>",
 	TokenUsage: func(used, limit, pct, left string) string {
@@ -155,7 +157,7 @@ var english = Messages{
 	TokenRemaining: func(left string) string { return "<b>Remaining before compaction:</b> <code>" + left + "</code>" },
 	TokenAssumed:   "assumed",
 
-	GoalNone: "No goal is currently set. Use <code>/goal &lt;text&gt;</code> to set one.",
+	GoalNone: "🎯 <b>Goal</b>\n\nNo goal is currently set.\n\n<i>Use /goal &lt;text&gt; to set one.</i>",
 	GoalShow: func(objective, status, reason string, rounds, maxRounds int) string {
 		b := strings.Builder{}
 		b.WriteString("🎯 <b>Goal</b>\n")
@@ -190,7 +192,7 @@ var english = Messages{
 	GoalDisabled: "Goal automation is disabled in config (<code>goal.enabled=false</code>).",
 
 	ModelNotConfigured: "Model registry is not configured.",
-	ModelListTitle:     "<b>Models</b>",
+	ModelListTitle:     "🤖 <b>Models</b>",
 	ModelListHint:      "Use <code>/model &lt;name&gt;</code> to switch. Use <code>/model default</code> to reset.",
 	ModelReset:         func(name string) string { return "✅ Model reset to default: <code>" + htmlEscape(name) + "</code>" },
 	ModelUnknown:       func(name string) string { return "Unknown model: <code>" + htmlEscape(name) + "</code>" },
@@ -222,9 +224,9 @@ var indonesian = Messages{
 	GroupAIHint:    "Gunakan <code>/ai &lt;pertanyaan&gt;</code> untuk bertanya di grup ini.",
 	Busy:           "⏳ Saya masih memproses pesan sebelumnya. Mohon tunggu sebentar.",
 	Queued:         "📝 Pesan diterima. Saya akan memasukkannya ke tugas yang sedang berjalan.",
-	StopStopped:    "⏹️ <b>Dihentikan.</b>\nTugas yang sedang berjalan telah dibatalkan.",
-	StopNone:       "Tidak ada tugas yang sedang berjalan.",
-	HistoryCleared: "✅ <b>Riwayat dibersihkan.</b>",
+	StopStopped:    "⏹️ <b>Dihentikan</b>\n\nTugas yang sedang berjalan telah dibatalkan.",
+	StopNone:       "⏹️ <b>Stop</b>\n\nTidak ada tugas yang sedang berjalan.",
+	HistoryCleared: "🧹 <b>Riwayat dibersihkan</b>\n\nRiwayat percakapan dan goal sudah direset.",
 	DownloadFailed: func(err string) string {
 		return "⛔ <b>Gagal mengunduh file.</b>\n<code>" + htmlEscape(err) + "</code>"
 	},
@@ -235,21 +237,23 @@ var indonesian = Messages{
 	MenuCommand:           "menu",
 	HelpCommand:           "help",
 	Help: strings.Join([]string{
-		"<b>PURU-AI</b>",
-		"Kirim pesan apa saja untuk mulai percakapan.",
+		"🧭 <b>PuruClaw</b>",
+		"<i>Asisten pribadi Telegram kamu</i>",
 		"",
 		"<b>Perintah</b>",
-		"<code>/menu</code> — Tampilkan menu ini",
-		"<code>/clear</code> — Bersihkan riwayat dan goal",
-		"<code>/token</code> — Lihat penggunaan token",
-		"<code>/stop</code> — Hentikan tugas yang berjalan",
-		"<code>/model</code> — Lihat atau ganti model AI",
-		"<code>/goal</code> — Lihat, atur, jeda, lanjutkan, atau hapus goal",
-		"<code>/sched</code> — Daftar jadwal",
-		"<code>/skills</code> — Daftar skill terpasang",
+		"• <code>/menu</code> — Tampilkan menu ini",
+		"• <code>/clear</code> — Bersihkan riwayat dan goal",
+		"• <code>/token</code> — Lihat penggunaan token",
+		"• <code>/stop</code> — Hentikan tugas yang berjalan",
+		"• <code>/model</code> — Lihat atau ganti model AI",
+		"• <code>/goal</code> — Lihat, atur, jeda, lanjutkan, atau hapus goal",
+		"• <code>/sched</code> — Daftar jadwal",
+		"• <code>/skills</code> — Daftar skill terpasang",
 		"",
 		"<b>Grup</b>",
-		"Gunakan <code>/ai &lt;pertanyaan&gt;</code> untuk bertanya.",
+		"• Gunakan <code>/ai &lt;pertanyaan&gt;</code> untuk bertanya.",
+		"",
+		"<i>Tips: kirim pesan apa saja untuk mulai ngobrol.</i>",
 	}, "\n"),
 	TokenTitle: "📊 <b>Penggunaan Token</b>",
 	TokenUsage: func(used, limit, pct, left string) string {
@@ -268,7 +272,7 @@ var indonesian = Messages{
 	TokenRemaining: func(left string) string { return "<b>Sisa sebelum ringkas:</b> <code>" + left + "</code>" },
 	TokenAssumed:   "asumsi",
 
-	GoalNone: "Belum ada goal. Gunakan <code>/goal &lt;teks&gt;</code> untuk mengatur.",
+	GoalNone: "🎯 <b>Goal</b>\n\nBelum ada goal.\n\n<i>Gunakan /goal &lt;teks&gt; untuk mengatur.</i>",
 	GoalShow: func(objective, status, reason string, rounds, maxRounds int) string {
 		b := strings.Builder{}
 		b.WriteString("🎯 <b>Goal</b>\n")
@@ -303,7 +307,7 @@ var indonesian = Messages{
 	GoalDisabled: "Otomasi goal dinonaktifkan di config (<code>goal.enabled=false</code>).",
 
 	ModelNotConfigured: "Registri model belum dikonfigurasi.",
-	ModelListTitle:     "<b>Model</b>",
+	ModelListTitle:     "🤖 <b>Model</b>",
 	ModelListHint:      "Gunakan <code>/model &lt;nama&gt;</code> untuk mengganti. Gunakan <code>/model default</code> untuk reset.",
 	ModelReset:         func(name string) string { return "✅ Model direset ke default: <code>" + htmlEscape(name) + "</code>" },
 	ModelUnknown:       func(name string) string { return "Model tidak dikenal: <code>" + htmlEscape(name) + "</code>" },
