@@ -489,10 +489,11 @@ func TestFetchDirectText(t *testing.T) {
 	allowPrivateFetchHost = true
 	defer func() { allowPrivateFetchHost = old }()
 
-	text, err := fetchDirectFetch(context.Background(), srv.URL, "text", 1, 100)
+	out, err := fetchDirectFetch(context.Background(), srv.URL, "text", 1, 100)
 	if err != nil {
 		t.Fatalf("fetchDirectFetch error: %v", err)
 	}
+	text, _ := out["content"].(string)
 	if !strings.Contains(text, "Halo & Hai") || !strings.Contains(text, "foo bar") {
 		t.Fatalf("content salah: %q", text)
 	}
@@ -662,10 +663,11 @@ func TestFetchDirectDecodesNonUTF8Page(t *testing.T) {
 	allowPrivateFetchHost = true
 	defer func() { allowPrivateFetchHost = old }()
 
-	text, err := fetchDirectFetch(context.Background(), srv.URL, "text", 1, 100)
+	out, err := fetchDirectFetch(context.Background(), srv.URL, "text", 1, 100)
 	if err != nil {
 		t.Fatalf("fetchDirectFetch error: %v", err)
 	}
+	text, _ := out["content"].(string)
 	if !strings.Contains(text, "Café Kecil") {
 		t.Fatalf("halaman non-UTF8 salah decode: %q", text)
 	}
