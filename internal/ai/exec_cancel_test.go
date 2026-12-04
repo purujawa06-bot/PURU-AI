@@ -44,7 +44,7 @@ func TestRunExecBackgroundSurvivesParentCancel(t *testing.T) {
 	out, _ := runExec(ctx, t.TempDir(), sleepCmd(), 120, 64, true, ExecOwner{})
 	m, _ := out.(map[string]any)
 	sid, _ := m["sessionId"].(string)
-	if m["success"] != true || sid == "" {
+	if m["ok"] != true || sid == "" {
 		t.Fatalf("background with parent cancel should still run: %v", out)
 	}
 	defer killExec(sid)

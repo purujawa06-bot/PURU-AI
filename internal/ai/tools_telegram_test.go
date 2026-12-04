@@ -91,7 +91,7 @@ func TestTelegramSendFile(t *testing.T) {
 	opts := &ProcessOptions{ChatID: 9}
 	tools := BuildTools(a, opts)
 	r, _ := tools["telegram_sendfile"].Run(context.Background(), map[string]any{"path": filepath.Join(ws, "doc.txt"), "caption": "nih"})
-	if m, _ := r.(map[string]any); m["success"] != true {
+	if m, _ := r.(map[string]any); m["ok"] != true {
 		t.Fatalf("sendfile failed: %v", r)
 	}
 	if sender.chatID != 9 || sender.filename != "doc.txt" || string(sender.data) != "isi file" || sender.caption != "nih" {

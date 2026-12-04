@@ -59,7 +59,7 @@ func TestWebSearchRejectsEmptyQuery(t *testing.T) {
 	tools := BuildTools(testSearchAgent(t.TempDir()), nil)
 	out, _ := tools["web_search"].Run(context.Background(), map[string]any{"query": ""})
 	m, _ := out.(map[string]any)
-	if m["success"] != false {
+	if m["ok"] != false {
 		t.Fatalf("web_search query kosong harus success=false: %v", out)
 	}
 }
@@ -81,7 +81,7 @@ func TestWebFetchRejectsNonHTTP(t *testing.T) {
 	tools := BuildTools(testAgent(t.TempDir()), nil)
 	out, _ := tools["web_fetch"].Run(context.Background(), map[string]any{"url": "file:///etc/passwd"})
 	m, _ := out.(map[string]any)
-	if m["success"] != false {
+	if m["ok"] != false {
 		t.Fatalf("web_fetch file:// should be success=false: %v", out)
 	}
 }
@@ -165,15 +165,15 @@ func TestWebSearchDisabledByDefault(t *testing.T) {
 	if def["web_fetch"] == nil {
 		t.Fatalf("web_fetch harus tetap ada")
 	}
-	if len(def) != 14 {
-		t.Fatalf("default tools = %d, want 14 (web_search opt-in)", len(def))
+	if len(def) != 12 {
+		t.Fatalf("default tools = %d, want 12 (web_search opt-in)", len(def))
 	}
 	en := BuildTools(testSearchAgent(t.TempDir()), nil)
 	if en["web_search"] == nil {
 		t.Fatalf("web_search harus ada saat aistudio active")
 	}
-	if len(en) != 15 {
-		t.Fatalf("enabled tools = %d, want 15", len(en))
+	if len(en) != 13 {
+		t.Fatalf("enabled tools = %d, want 13", len(en))
 	}
 	off := testAgent(t.TempDir())
 	off.Config.WebSearch.AIStudio = config.AIStudioSearchConfig{Active: true, Model: "gemini-2.5-flash"}
@@ -459,7 +459,7 @@ func TestWebSearchSchemaHasNoLang(t *testing.T) {
 	// Legacy lang arg is ignored — empty query still fails on query validation.
 	out, _ := ws.Run(context.Background(), map[string]any{"query": "", "lang": "en"})
 	m, _ := out.(map[string]any)
-	if m["success"] != false {
+	if m["ok"] != false {
 		t.Fatalf("query kosong harus tetap success=false walau lang diisi: %v", out)
 	}
 }
@@ -538,8 +538,10 @@ func TestFetchDirectPagination(t *testing.T) {
 		t.Fatalf("runWebFetch error: %v", err)
 	}
 	text, _ := out["content"].(string)
-	if !strings.Contains(text, "call web_fetch again with section text start_line 101") {
-		t.Fatalf("penanda paginasi salah: %q", text[len(text)-200:])
+	truncated, _ := out["truncated"].(bool)
+	nextStart, _ := out["next_start_line"].(int)
+	if !truncated || nextStart != 101 {
+		t.Fatalf("penanda paginasi salah: truncated=%v next=%v text_tail=%q", truncated, nextStart, text[len(text)-200:])
 	}
 	out2, err := runWebFetch(context.Background(), srv.URL, "text", 101, 100)
 	if err != nil {
