@@ -615,9 +615,29 @@ func effectiveSkillsPolicy(req Request) workspace.SkillsPolicy {
 }
 
 func resolveActiveSkills(req Request, frontmatter []string) []string {
-	names := workspace.MergeActiveSkills(frontmatter, req.ActiveSkills)
+	ws := strings.TrimSpace(req.Workspace)
+	names, _ := workspace.ReadActiveSkillsFile(ws)
+	// Merge with frontmatter for backward compatibility, then dedupe.
+	names = workspace.MergeActiveSkills(frontmatter, names)
 	if len(req.AllowedSkills) > 0 {
-		names = filterNamesByAllowed(names, req.AllowedSkills)
+		filtered := make([]string, 0, len(names))
+		allowed := map[string]struct{}{}
+		for _, n := range req.AllowedSkills {
+			n = strings.TrimSpace(n)
+			if n != "" {
+				allowed[strings.ToLower(n)] = struct{}{}
+			}
+		}
+		for _, n := range names {
+			if _, ok := allowed[strings.ToLower(strings.TrimSpace(n))]; ok {
+				filtered = append(filtered, n)
+			}
+		}
+		names = filtered
+	}
+	// Best-effort: keep indicator file in sync with resolved active skills.
+	if ws != "" {
+		_ = workspace.WriteActiveSkillsFile(ws, names)
 	}
 	return names
 }
@@ -720,14 +740,32 @@ func Build(req Request) (string, error) {
 				Cache:   PromptCacheEphemeral,
 			})
 		}
-		if bodies := workspace.LoadSkillsForContext(req.Workspace, activeNames, policy); bodies != "" {
+		activeEntries := workspace.ActiveSkillEntries(req.Workspace, activeNames, policy)
+		if len(activeEntries) > 0 {
+			activeFile := workspace.ActiveSkillsFile(req.Workspace)
+			var sb strings.Builder
+			sb.WriteString("# Active Skills\n\n")
+			sb.WriteString("Active skills file: ")
+			sb.WriteString(activeFile)
+			sb.WriteString("\n\nActive skills for this workspace:\n")
+			for _, e := range activeEntries {
+				sb.WriteString("- ")
+				sb.WriteString(e.Name)
+				sb.WriteString(": ")
+				sb.WriteString(e.Path)
+				sb.WriteString("\n")
+			}
+			sb.WriteString("\nFollow active skill instructions when relevant.\n")
+			sb.WriteString("If you do not know the skill instructions yet, read its SKILL.md with `read_file` before applying it.\n")
+			sb.WriteString("If a skill is irrelevant to the current task, remove it from the active skills file using `edit_file` or `write_file` so it does not stay active.\n")
+			sb.WriteString("To keep a skill always active, add its name to the active skills file.\n")
 			add(PromptPart{
 				ID:      "capability.active_skills",
 				Layer:   PromptLayerCapability,
 				Slot:    PromptSlotActiveSkill,
 				Source:  PromptSource{ID: PromptSourceActiveSkills, Name: "skill:active"},
 				Title:   "active skills",
-				Content: "# Active Skills\n\nThe following skills are active for this request. Follow them when relevant.\n\n" + bodies,
+				Content: sb.String(),
 				Stable:  false,
 				Cache:   PromptCacheNone,
 			})

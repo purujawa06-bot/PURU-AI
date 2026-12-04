@@ -883,7 +883,6 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			ChatID:            processChatID(opts),
 			SenderID:          processSenderID(opts),
 			SenderDisplayName: processSenderName(opts),
-			ActiveSkills:      ActiveSkillsFor(a, opts),
 			ToolProtocol:      protocol.SystemPrompt(),
 			Policy:            a.Config.SkillsPolicy(),
 		})

@@ -2,12 +2,10 @@ package ai
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -266,65 +264,6 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 		return NewToolResult(res), nil
 	})
 
-	tools["message"] = mk("message", func(ctx context.Context, args map[string]any) (any, error) {
-		content := argStr(args, "content")
-		channel := argStr(args, "channel")
-		chatID := argStr(args, "chat_id")
-		if a == nil || a.Telegram == nil {
-			return ErrorResult("message tool unavailable: no channel configured"), nil
-		}
-		if channel == "" && opts != nil {
-			channel = "telegram"
-		}
-		_ = channel
-		if chatID == "" && opts != nil && opts.ChatID != 0 {
-			chatID = fmt.Sprint(opts.ChatID)
-		}
-		if chatID == "" {
-			return ErrorResult("chat_id is required"), nil
-		}
-		id, _ := strconv.ParseInt(chatID, 10, 64)
-		if media, ok := args["media"].([]any); ok && len(media) > 0 {
-			for _, m := range media {
-				mm, _ := m.(map[string]any)
-				p := argStr(mm, "path")
-				if p == "" {
-					continue
-				}
-				abs, err := resolvePath(ws, restrict, p)
-				if err != nil {
-					return ErrorResult(err.Error()), nil
-				}
-				b, err := os.ReadFile(abs)
-				if err != nil {
-					return ErrorResult(err.Error()), nil
-				}
-				fn := argStr(mm, "filename")
-				if fn == "" {
-					fn = filepath.Base(abs)
-				}
-				if err := a.Telegram.SendFile(ctx, id, fn, b, content); err != nil {
-					return ErrorResult(err.Error()), nil
-				}
-				content = ""
-			}
-			return SilentResult("Message sent"), nil
-		}
-		if content == "" {
-			return ErrorResult("content or media is required"), nil
-		}
-		type textSender interface {
-			SendMessage(ctx context.Context, chatID int64, text string) (int, error)
-		}
-		if ts, ok := a.Telegram.(textSender); ok {
-			if _, err := ts.SendMessage(ctx, id, content); err != nil {
-				return ErrorResult(err.Error()), nil
-			}
-			return SilentResult("Message sent"), nil
-		}
-		return ErrorResult("text send not supported by this channel"), nil
-	})
-
 	tools["send_file"] = mk("send_file", func(ctx context.Context, args map[string]any) (any, error) {
 		if a == nil || a.Telegram == nil || opts == nil || opts.ChatID == 0 {
 			return ErrorResult("send_file unavailable: no channel"), nil
@@ -345,44 +284,6 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 			return ErrorResult(err.Error()), nil
 		}
 		return NewToolResult("File sent: " + fn).WithResponseHandled(), nil
-	})
-
-	tools["spawn"] = mk("spawn", func(ctx context.Context, args map[string]any) (any, error) {
-		task := argStr(args, "task")
-		if task == "" {
-			return ErrorResult("task is required"), nil
-		}
-		label := argStr(args, "label")
-		if label == "" {
-			label = "subagent"
-		}
-		if a == nil {
-			return ErrorResult("spawn unavailable"), nil
-		}
-		go func() {
-			bg := context.Background()
-			_ = a.ProcessMessage(bg, task, nil, &ProcessOptions{ChatID: 0, Channel: "subagent"})
-		}()
-		return AsyncResult(fmt.Sprintf("Spawned subagent %q for task: %s", label, task)), nil
-	})
-
-	tools["spawn_status"] = mk("spawn_status", func(ctx context.Context, args map[string]any) (any, error) {
-		return NewToolResult("No subagent tasks tracked in this runtime."), nil
-	})
-
-	tools["subagent"] = mk("subagent", func(ctx context.Context, args map[string]any) (any, error) {
-		task := argStr(args, "task")
-		if task == "" {
-			return ErrorResult("task is required"), nil
-		}
-		if a == nil {
-			return ErrorResult("subagent unavailable"), nil
-		}
-		res := a.ProcessMessage(ctx, task, nil, &ProcessOptions{ChatID: 0, Channel: "subagent"})
-		if res == nil {
-			return ErrorResult("subagent returned no result"), nil
-		}
-		return NewToolResult(res.Text), nil
 	})
 
 	tools["cron"] = mk("cron", func(ctx context.Context, args map[string]any) (any, error) {
@@ -471,99 +372,6 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 		}
 	})
 
-	tools["find_skills"] = mk("find_skills", func(ctx context.Context, args map[string]any) (any, error) {
-		q := argStr(args, "query")
-		if q == "" {
-			return ErrorResult("query is required"), nil
-		}
-		return NewToolResult("No external skill registry configured; search local skills in workspace/skills."), nil
-	})
-
-	tools["install_skill"] = mk("install_skill", func(ctx context.Context, args map[string]any) (any, error) {
-		slug := argStr(args, "slug")
-		if slug == "" {
-			return ErrorResult("slug is required"), nil
-		}
-		return ErrorResult("install_skill not configured: no skill registry available"), nil
-	})
-
-	tools["load_image"] = mk("load_image", func(ctx context.Context, args map[string]any) (any, error) {
-		path := argStr(args, "path")
-		abs, err := resolvePath(ws, restrict, path)
-		if err != nil {
-			return ErrorResult(err.Error()), nil
-		}
-		b, err := os.ReadFile(abs)
-		if err != nil {
-			return ErrorResult(err.Error()), nil
-		}
-		mime := "image/png"
-		lower := strings.ToLower(abs)
-		switch {
-		case strings.HasSuffix(lower, ".jpg"), strings.HasSuffix(lower, ".jpeg"):
-			mime = "image/jpeg"
-		case strings.HasSuffix(lower, ".gif"):
-			mime = "image/gif"
-		case strings.HasSuffix(lower, ".webp"):
-			mime = "image/webp"
-		case strings.HasSuffix(lower, ".bmp"):
-			mime = "image/bmp"
-		}
-		data := base64.StdEncoding.EncodeToString(b)
-		return NewToolResult(fmt.Sprintf("Image loaded: %s (%s, %d bytes)\ndata:%s;base64,%s", filepath.Base(abs), mime, len(b), mime, data)), nil
-	})
-
-	tools["send_tts"] = mk("send_tts", func(ctx context.Context, args map[string]any) (any, error) {
-		text := argStr(args, "text")
-		if text == "" {
-			return ErrorResult("text is required"), nil
-		}
-		return ErrorResult("send_tts not configured: no TTS provider available"), nil
-	})
-
-	tools["reaction"] = mk("reaction", func(ctx context.Context, args map[string]any) (any, error) {
-		if a == nil || a.Telegram == nil {
-			return ErrorResult("reaction unavailable: no channel configured"), nil
-		}
-		return ErrorResult("reaction not supported by this channel/runtime"), nil
-	})
-
-	tools["delegate"] = mk("delegate", func(ctx context.Context, args map[string]any) (any, error) {
-		agentID := argStr(args, "agent_id")
-		task := argStr(args, "task")
-		if agentID == "" || task == "" {
-			return ErrorResult("agent_id and task are required"), nil
-		}
-		return ErrorResult(fmt.Sprintf("delegate unavailable: agent %q not found", agentID)), nil
-	})
-
-	tools["i2c"] = mk("i2c", func(ctx context.Context, args map[string]any) (any, error) {
-		return ErrorResult("i2c is only supported on Linux with hardware access"), nil
-	})
-	tools["spi"] = mk("spi", func(ctx context.Context, args map[string]any) (any, error) {
-		return ErrorResult("spi is only supported on Linux with hardware access"), nil
-	})
-	tools["serial"] = mk("serial", func(ctx context.Context, args map[string]any) (any, error) {
-		return ErrorResult("serial hardware access not configured in this runtime"), nil
-	})
-
-	tools["tool_search_tool_regex"] = mk("tool_search_tool_regex", func(ctx context.Context, args map[string]any) (any, error) {
-		pattern := argStr(args, "pattern")
-		if pattern == "" {
-			return ErrorResult("pattern is required"), nil
-		}
-		return NewToolResult("[]"), nil
-	})
-	tools["tool_search_tool_bm25"] = mk("tool_search_tool_bm25", func(ctx context.Context, args map[string]any) (any, error) {
-		q := argStr(args, "query")
-		if q == "" {
-			return ErrorResult("query is required"), nil
-		}
-		return NewToolResult("[]"), nil
-	})
-
-	_ = runtime.GOOS
-	_ = time.Now
 	return tools
 }
 

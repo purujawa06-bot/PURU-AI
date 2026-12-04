@@ -1,56 +1,35 @@
 package ai
 
 import (
-	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/config"
 	"github.com/purujawa06-bot/PURU-AI/internal/workspace"
 )
 
-func skillTestAgent(ws string) *Agent {
-	return &Agent{Config: &config.Config{Workspace: ws}}
-}
-
-func TestSkillToolsRegistered(t *testing.T) {
+func TestActiveSkillsForReadsFile(t *testing.T) {
 	ws := t.TempDir()
-	if err := workspace.Ensure(ws); err != nil {
+	if err := os.MkdirAll(filepath.Join(ws, "skills"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	tools := BuildTools(skillTestAgent(ws), nil)
-	for _, name := range []string{"find_skills", "install_skill"} {
-		tool := tools[name]
-		if tool == nil {
-			t.Fatalf("tool %s missing", name)
-		}
-		if tool.Description == "" {
-			t.Fatalf("tool %s missing description", name)
-		}
+	if err := os.WriteFile(filepath.Join(ws, "skills", "active-skills.txt"), []byte("# Active Skills\nfind-skills\n\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{Config: &config.Config{Workspace: ws}}
+	got := ActiveSkillsFor(a, nil)
+	if len(got) != 1 || got[0] != "find-skills" {
+		t.Fatalf("ActiveSkillsFor = %v", got)
 	}
 }
 
-func TestFindSkillsRequiresQuery(t *testing.T) {
+func TestActiveSkillsForMissingFile(t *testing.T) {
 	ws := t.TempDir()
-	if err := workspace.Ensure(ws); err != nil {
-		t.Fatal(err)
+	a := &Agent{Config: &config.Config{Workspace: ws}}
+	got := ActiveSkillsFor(a, nil)
+	if len(got) != 0 {
+		t.Fatalf("expected empty, got %v", got)
 	}
-	tools := BuildTools(skillTestAgent(ws), nil)
-	out, _ := tools["find_skills"].Run(context.Background(), map[string]any{})
-	tr, ok := out.(*ToolResult)
-	if !ok || !tr.IsError {
-		t.Fatalf("expected error ToolResult, got %#v", out)
-	}
-}
-
-func TestInstallSkillRequiresSlug(t *testing.T) {
-	ws := t.TempDir()
-	if err := workspace.Ensure(ws); err != nil {
-		t.Fatal(err)
-	}
-	tools := BuildTools(skillTestAgent(ws), nil)
-	out, _ := tools["install_skill"].Run(context.Background(), map[string]any{})
-	tr, ok := out.(*ToolResult)
-	if !ok || !tr.IsError {
-		t.Fatalf("expected error ToolResult, got %#v", out)
-	}
+	_ = workspace.ActiveSkillsFile(ws)
 }

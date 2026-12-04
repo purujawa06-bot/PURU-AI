@@ -300,8 +300,99 @@ func seedBuiltinSkills(workspace string) error {
 	return nil
 }
 
-// MergeActiveSkills merges frontmatter and runtime skill lists,
-// deduping case-insensitively while preserving first-seen order.
+// ActiveSkillsFile returns the workspace-global active skills indicator file.
+// Path is resolved from the configured workspace.
+func ActiveSkillsFile(workspace string) string {
+	return filepath.Join(strings.TrimSpace(workspace), DirSkills, "active-skills.txt")
+}
+
+// ParseActiveSkillsFile parses active skill names from active-skills.txt content.
+// It ignores blank lines and comments (#...), trims, and dedupes case-insensitively.
+func ParseActiveSkillsFile(content string) []string {
+	seen := map[string]struct{}{}
+	var out []string
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.EqualFold(trimmed, "(none)") {
+			continue
+		}
+		folded := strings.ToLower(trimmed)
+		if _, ok := seen[folded]; ok {
+			continue
+		}
+		seen[folded] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+// ReadActiveSkillsFile reads <workspace>/skills/active-skills.txt.
+// Missing file returns nil, nil.
+func ReadActiveSkillsFile(workspace string) ([]string, error) {
+	data, err := os.ReadFile(ActiveSkillsFile(workspace))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return ParseActiveSkillsFile(string(data)), nil
+}
+
+// WriteActiveSkillsFile writes the active skills indicator file atomically.
+// When names is empty, it writes a stable "(none)" indicator.
+func WriteActiveSkillsFile(workspace string, names []string) error {
+	path := ActiveSkillsFile(workspace)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	normalized := MergeActiveSkills(names)
+	var b strings.Builder
+	b.WriteString("# Active Skills\n")
+	if len(normalized) == 0 {
+		b.WriteString("(none)\n")
+	} else {
+		for _, name := range normalized {
+			b.WriteString(name)
+			b.WriteString("\n")
+		}
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(b.String()), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// ActiveSkillEntries resolves active skill names to existing, policy-allowed
+// skills with full SKILL.md paths under the configured workspace.
+func ActiveSkillEntries(workspace string, names []string, policy SkillsPolicy) []SkillInfo {
+	if len(names) == 0 {
+		return nil
+	}
+	out := make([]SkillInfo, 0, len(names))
+	for _, name := range MergeActiveSkills(names) {
+		if !policy.Allows(name) {
+			continue
+		}
+		canonical, ok := ResolveSkillName(workspace, name)
+		if !ok {
+			continue
+		}
+		info, ok := GetSkillInfo(workspace, canonical)
+		if !ok {
+			continue
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
+// MergeActiveSkills merges skill name lists, deduping case-insensitively while
+// preserving first-seen order.
 func MergeActiveSkills(lists ...[]string) []string {
 	seen := map[string]struct{}{}
 	var out []string
@@ -403,6 +494,20 @@ func ResolveSkillName(workspace, name string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// GetSkillInfo returns metadata for one installed skill.
+func GetSkillInfo(workspace, name string) (SkillInfo, bool) {
+	canonical, ok := ResolveSkillName(workspace, name)
+	if !ok {
+		return SkillInfo{}, false
+	}
+	for _, skill := range ListSkills(workspace) {
+		if strings.EqualFold(skill.Name, canonical) {
+			return skill, true
+		}
+	}
+	return SkillInfo{}, false
 }
 
 // LoadSkill returns the SKILL.md body for one installed skill with the

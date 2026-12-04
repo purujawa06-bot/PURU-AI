@@ -100,13 +100,18 @@ func TestGetRendersActiveSkills(t *testing.T) {
 	}
 	for _, section := range []string{
 		"# Active Skills",
-		"active for this request",
-		"### Skill: find-skills",
-		"skills.sh",
+		"Active skills file:",
+		"find-skills",
+		"SKILL.md",
+		"read its SKILL.md with `read_file`",
+		"remove it from the active skills file",
 	} {
 		if !strings.Contains(out, section) {
 			t.Fatalf("active section %q missing in prompt", section)
 		}
+	}
+	if strings.Contains(out, "### Skill: find-skills") {
+		t.Fatalf("active skill body must not be injected")
 	}
 	if strings.Contains(out, "skills: [find-skills]") {
 		t.Fatalf("frontmatter must not leak into prompt")
@@ -147,8 +152,11 @@ func TestGetSkillsCustomAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("template error: %v", err)
 	}
-	if !strings.Contains(out, "### Skill: find-skills") {
+	if !strings.Contains(out, "find-skills") || !strings.Contains(out, "SKILL.md") {
 		t.Fatalf("allowlisted active skill must stay")
+	}
+	if strings.Contains(out, "### Skill: find-skills") {
+		t.Fatalf("active skill body must not be injected")
 	}
 	if strings.Contains(out, "skill-creator") {
 		t.Fatalf("blocked skill must not appear")

@@ -46,9 +46,7 @@ func TestToolCount(t *testing.T) {
 	tools := BuildTools(testAgent(t.TempDir()), nil)
 	want := []string{
 		"read_file", "write_file", "list_dir", "edit_file", "append_file", "exec",
-		"web_search", "web_fetch", "message", "send_file", "spawn", "spawn_status",
-		"subagent", "cron", "find_skills", "install_skill", "load_image", "send_tts",
-		"reaction", "delegate", "i2c", "spi", "serial", "tool_search_tool_regex", "tool_search_tool_bm25",
+		"web_search", "web_fetch", "send_file", "cron",
 	}
 	if len(tools) != len(want) {
 		t.Fatalf("tools = %d, want %d", len(tools), len(want))
