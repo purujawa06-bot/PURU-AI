@@ -287,7 +287,7 @@ func runExec(parent context.Context, dir, command string, timeoutSec, memMB int,
 				success := false
 				if cmd.ProcessState != nil {
 					exitCode = cmd.ProcessState.ExitCode()
-					success = cmd.ProcessState.Ok() && !timedOut && !memLimited
+					success = cmd.ProcessState.Success() && !timedOut && !memLimited
 				}
 				emitBackgroundExecCompletion(ExecCompletionEvent{
 					SessionID:     sessionID,
@@ -330,7 +330,7 @@ func runExec(parent context.Context, dir, command string, timeoutSec, memMB int,
 
 	running, timedOut, memLimited, _ := sess.snapshot()
 	res := execResult{
-		Ok:            sess.Cmd.ProcessState != nil && sess.Cmd.ProcessState.Ok() && !running,
+		Ok:            sess.Cmd.ProcessState != nil && sess.Cmd.ProcessState.Success() && !running,
 		ExitCode:      -1,
 		Output:        sess.Output.String(),
 		TimedOut:      timedOut,
