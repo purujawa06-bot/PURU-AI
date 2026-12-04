@@ -117,6 +117,37 @@ func loadToolSchemas() (map[string]toolSchemaEntry, error) {
 	return toolSchemas, nil
 }
 
+func mustEntry(name string) toolSchemaEntry {
+	e, ok := toolSchemas[name]
+	if !ok {
+		panic(fmt.Sprintf("tool %q missing in toolSchemas", name))
+	}
+	if e.Description == "" {
+		panic(fmt.Sprintf("tool %q has empty description", name))
+	}
+	return e
+}
+
+func toolDescription(name string) string { return mustEntry(name).Description }
+
+func toolParameters(name string) map[string]any {
+	e := mustEntry(name)
+	props := make(map[string]any, len(e.Properties))
+	for k, v := range e.Properties {
+		props[k] = v
+	}
+	out := map[string]any{"type": "object", "properties": props}
+	if len(e.Required) > 0 {
+		req := make([]string, len(e.Required))
+		copy(req, e.Required)
+		out["required"] = req
+	}
+	if len(e.AnyOf) > 0 {
+		out["anyOf"] = e.AnyOf
+	}
+	return out
+}
+
 var allOutputs = map[string]string{}
 
 func outputText(key string) string {
