@@ -39,7 +39,7 @@ func TestBackgroundExecNotifyFlushesWhenBusyClears(t *testing.T) {
 		Command:   "sleep 1",
 		Owner:     ai.ExecOwner{ChatKey: userID, DeliveryChatID: userID, UserID: userID, Channel: "telegram"},
 		ExitCode:  0,
-		Success:   true,
+		Ok:        true,
 	}
 	a.handleBackgroundExecCompletion(evt)
 
@@ -89,7 +89,7 @@ func TestBackgroundExecNotifyRetriesWhenBusy(t *testing.T) {
 		Command:   "echo hi",
 		Owner:     ai.ExecOwner{ChatKey: userID, DeliveryChatID: userID, UserID: userID, Channel: "telegram"},
 		ExitCode:  0,
-		Success:   true,
+		Ok:        true,
 	}
 
 	// Force spawn path: not active run, but busy. handle enqueues; then we manually spawn.

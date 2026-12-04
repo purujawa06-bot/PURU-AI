@@ -133,13 +133,15 @@ func TestFormatWebResults(t *testing.T) {
 		{Title: "Contoh Judul A", URL: "https://example.com/a", Snippet: "Snippet contoh."},
 		{Title: "Judul B Kedua", URL: "https://example.com/b"},
 	}
-	if !strings.Contains(formatWebResults(res), "Contoh Judul A - https://example.com/a") {
-		t.Fatalf("format salah: %q", formatWebResults(res))
+	got := formatWebResults("q", "exa", res)
+	results, _ := got["results"].([]map[string]any)
+	if len(results) != 2 || results[0]["url"] != "https://example.com/a" {
+		t.Fatalf("format salah: %#v", got)
 	}
-	// URL-empty answer result renders without dash.
 	single := []webResult{{Title: "AI Studio answer", Snippet: "Jawaban."}}
-	if got := formatWebResults(single); !strings.Contains(got, "1. AI Studio answer") || !strings.Contains(got, "Jawaban.") {
-		t.Fatalf("format answer-only salah: %q", got)
+	got2 := formatWebResults("q", "aistudio", single)
+	if got2["answer"] != "Jawaban." {
+		t.Fatalf("fallback answer salah: %#v", got2)
 	}
 }
 
