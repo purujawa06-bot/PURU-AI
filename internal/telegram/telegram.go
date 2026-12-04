@@ -53,38 +53,29 @@ func newWithServer(token string, hc *http.Client, serverURL string) (*API, error
 
 // TelegramError is a non-OK response from the Bot API.
 type TelegramError struct {
-	Code       int
-	Message    string
-	Method     string
-	RetryAfter int
+	Code    int
+	Message string
+	Method  string
 }
 
 func (e *TelegramError) Error() string {
-	s := "telegram " + e.Method + ": " + strconv.Itoa(e.Code) + " " + e.Message
-	if e.RetryAfter > 0 {
-		s += " (retry_after=" + strconv.Itoa(e.RetryAfter) + "s)"
-	}
-	return s
+	return "telegram " + e.Method + ": " + strconv.Itoa(e.Code) + " " + e.Message
 }
 
-// IsConflict matches the old conflict detection.
+// IsConflict matches the old conflict detection in index.ts.
 func (e *TelegramError) IsConflict() bool {
 	return e.Code == 409 || strings.Contains(strings.ToLower(e.Message), "conflict")
 }
 
-// wrapErr converts a telego API error into TelegramError, preserving Code and retry_after.
-// Non-API errors pass through.
+// wrapErr converts a telego API error into TelegramError, preserving Code for
+// conflict (409) and parse-entities (400) checks. Non-API errors pass through.
 func wrapErr(method string, err error) error {
 	if err == nil {
 		return nil
 	}
 	var terr *telegoapi.Error
 	if errors.As(err, &terr) {
-		te := &TelegramError{Code: terr.ErrorCode, Message: terr.Description, Method: method}
-		if terr.Parameters != nil {
-			te.RetryAfter = terr.Parameters.RetryAfter
-		}
-		return te
+		return &TelegramError{Code: terr.ErrorCode, Message: terr.Description, Method: method}
 	}
 	return err
 }
@@ -203,12 +194,10 @@ func (a *API) DeleteWebhook(ctx context.Context, dropPending bool) error {
 func botCommands(lang string) []telego.BotCommand {
 	if strings.ToLower(strings.TrimSpace(lang)) == "id" {
 		return []telego.BotCommand{
-			{Command: "start", Description: "Mulai percakapan"},
 			{Command: "menu", Description: "Tampilkan menu"},
 			{Command: "clear", Description: "Bersihkan riwayat dan goal"},
 			{Command: "token", Description: "Lihat penggunaan token"},
 			{Command: "stop", Description: "Hentikan tugas yang berjalan"},
-			{Command: "status", Description: "Lihat status bot"},
 			{Command: "model", Description: "Lihat atau ganti model AI"},
 			{Command: "goal", Description: "Lihat, atur, jeda, atau hapus goal"},
 			{Command: "sched", Description: "Daftar jadwal"},
@@ -216,12 +205,10 @@ func botCommands(lang string) []telego.BotCommand {
 		}
 	}
 	return []telego.BotCommand{
-		{Command: "start", Description: "Start conversation"},
 		{Command: "menu", Description: "Show menu"},
 		{Command: "clear", Description: "Clear history and goal"},
 		{Command: "token", Description: "Show token usage"},
 		{Command: "stop", Description: "Stop the running task"},
-		{Command: "status", Description: "Show bot status"},
 		{Command: "model", Description: "List or switch AI model"},
 		{Command: "goal", Description: "Show, set, pause, resume, or clear goal"},
 		{Command: "sched", Description: "List scheduled jobs"},
@@ -269,9 +256,8 @@ func (a *API) GetUpdates(ctx context.Context, offset int64, timeout int) ([]Upda
 	return out, nil
 }
 
-// SendMessage sends text; opts supports "parse_mode" (string),
-// "reply_to_message_id" (int/int64), and "link_preview_options" (map or *telego.LinkPreviewOptions).
-// Returns the sent message id.
+// SendMessage sends text; opts supports "parse_mode" (string) and
+// "reply_to_message_id" (int/int64). Returns the sent message id.
 func (a *API) SendMessage(ctx context.Context, chatID int64, text string, opts map[string]any) (int64, error) {
 	p := &telego.SendMessageParams{
 		ChatID: telego.ChatID{ID: chatID},
@@ -283,23 +269,11 @@ func (a *API) SendMessage(ctx context.Context, chatID int64, text string, opts m
 	if id := optInt(opts["reply_to_message_id"]); id > 0 {
 		p.ReplyParameters = &telego.ReplyParameters{MessageID: int(id)}
 	}
-	if lp, ok := opts["link_preview_options"].(*telego.LinkPreviewOptions); ok {
-		p.LinkPreviewOptions = lp
-	} else if m, ok := opts["link_preview_options"].(map[string]any); ok {
-		p.LinkPreviewOptions = &telego.LinkPreviewOptions{IsDisabled: optBool(m["is_disabled"])}
-	} else if dis, ok := opts["disable_web_page_preview"].(bool); ok && dis {
-		p.LinkPreviewOptions = &telego.LinkPreviewOptions{IsDisabled: true}
-	}
 	m, err := a.bot.SendMessage(ctx, p)
 	if err != nil {
 		return 0, wrapErr("sendMessage", err)
 	}
 	return int64(m.MessageID), nil
-}
-
-func optBool(v any) bool {
-	b, _ := v.(bool)
-	return b
 }
 
 func (a *API) DeleteMessage(ctx context.Context, chatID int64, messageID int64) error {
@@ -309,29 +283,14 @@ func (a *API) DeleteMessage(ctx context.Context, chatID int64, messageID int64) 
 	}))
 }
 
-// EditMessage replaces a sent message's text. parseMode is optional ("HTML", etc.).
-func (a *API) EditMessage(ctx context.Context, chatID int64, messageID int64, text string, parseMode ...string) error {
-	p := &telego.EditMessageTextParams{
+// EditMessage replaces a sent message's text (live tool-call preview).
+func (a *API) EditMessage(ctx context.Context, chatID int64, messageID int64, text string) error {
+	_, err := a.bot.EditMessageText(ctx, &telego.EditMessageTextParams{
 		ChatID:    telego.ChatID{ID: chatID},
 		MessageID: int(messageID),
 		Text:      sanitizeText(text),
-	}
-	if len(parseMode) > 0 && parseMode[0] != "" {
-		p.ParseMode = parseMode[0]
-	}
-	_, err := a.bot.EditMessageText(ctx, p)
+	})
 	return wrapErr("editMessageText", err)
-}
-
-// SendChatAction sends a chat action like "typing".
-func (a *API) SendChatAction(ctx context.Context, chatID int64, action string) error {
-	if strings.TrimSpace(action) == "" {
-		action = telego.ChatActionTyping
-	}
-	return wrapErr("sendChatAction", a.bot.SendChatAction(ctx, &telego.SendChatActionParams{
-		ChatID: telego.ChatID{ID: chatID},
-		Action: action,
-	}))
 }
 
 // SendFile sends data as a document with a caption.

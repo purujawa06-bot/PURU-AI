@@ -113,8 +113,8 @@ func TestLoadBootstrap(t *testing.T) {
 	if !strings.Contains(def.Soul, "PuruClaw") {
 		t.Fatalf("Soul must load, got %q", def.Soul)
 	}
-	if !strings.Contains(def.User, "belum diketahui") {
-		t.Fatalf("User template must contain default placeholder fields, got %q", def.User)
+	if !strings.Contains(def.User, "PLACEHOLDER") {
+		t.Fatalf("User template must use PLACEHOLDER token, got %q", def.User)
 	}
 	memoryData, err := os.ReadFile(MemoryPath(ws))
 	if err != nil {

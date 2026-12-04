@@ -99,10 +99,8 @@ func process(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *mem
 	}
 	opts := &ai.ProcessOptions{ChatID: chatID, Channel: "cli"}
 	if cfg.ShowToolsPreview() {
-		opts.OnTool = func(ev ai.ToolEvent) {
-			if ev.Phase == ai.ToolPhaseStart {
-				fmt.Printf("?? %s\n", ev.Name)
-			}
+		opts.OnTool = func(name string, args map[string]any) {
+			fmt.Printf("?? %s\n", name)
 		}
 	}
 	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {

@@ -56,9 +56,9 @@ func main() {
 		{"write_file", map[string]any{"path": filepath.Join(ws, "written.txt"), "content": "hi\nthere\n", "overwrite": true}},
 		{"list_dir", map[string]any{"path": ws}},
 		{"edit_file", map[string]any{"path": filepath.Join(ws, "editme.txt"), "old_string": "world", "new_string": "Puru"}},
-		{"edit_file_range", map[string]any{"path": filepath.Join(ws, "hello.txt"), "start_line": 2, "content": "LINE-DUA"}},
+		{"edit_file_by_line", map[string]any{"path": filepath.Join(ws, "hello.txt"), "start_line": 2, "content": "LINE-DUA"}},
 		{"append_file", map[string]any{"path": filepath.Join(ws, "appendme.txt"), "content": "\nappended"}},
-		{"exec", map[string]any{"action": "run", "command": "echo hi", "timeout": 30}},
+		{"run_shell_command", map[string]any{"action": "run", "command": "echo hi", "timeout": 30}},
 		{"get_env", map[string]any{}},
 		{"manage_schedule", map[string]any{"action": "list"}},
 	}

@@ -1,14 +1,21 @@
 # User
 
-Information about the user. Update this when the user shares durable preferences.
+Information about the user goes here.
 
-## Profile
+## Preferences
 
-- Name: (belum diketahui)
-- Preferred style: (belum diketahui)
-- Language: (belum diketahui)
-- Timezone: (belum diketahui)
+- Communication style: PLACEHOLDER (e.g. casual/formal)
+- Timezone: PLACEHOLDER (e.g. Asia/Jakarta)
+- Language: PLACEHOLDER (e.g. Indonesian/English)
 
-## Notes
+## Personal Information
 
-- (add durable facts the user wants remembered)
+- Name: PLACEHOLDER (optional)
+- Location: PLACEHOLDER (optional)
+- Occupation: PLACEHOLDER (optional)
+
+## Learning Goals
+
+- PLACEHOLDER (e.g. what the user wants to learn from AI)
+- PLACEHOLDER (e.g. preferred interaction style)
+- PLACEHOLDER (e.g. areas of interest)

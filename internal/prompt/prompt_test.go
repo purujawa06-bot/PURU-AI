@@ -27,19 +27,19 @@ func TestGetRendersMemory(t *testing.T) {
 	if !strings.Contains(out, ws) {
 		t.Fatalf("workspace not injected")
 	}
-	for _, tool := range []string{"read_file", "write_file", "list_dir", "edit_file", "append_file", "exec", "send_file", "telegram_user"} {
+	for _, tool := range []string{"read_file", "write_file", "list_dir", "edit_file", "append_file", "run_shell_command", "telegram_sendfile", "telegram_getuser"} {
 		_ = tool
 	}
 	// Picoclaw 1:1 — tools are declared via native function calls only and
 	// must not be embedded as a list in the system prompt.
-	for _, banned := range []string{"## Tools", "web_search —", "web_fetch —", "send_file —", "telegram_user —", "edit_file —"} {
+	for _, banned := range []string{"## Tools", "web_search —", "web_fetch —", "telegram_sendfile —", "telegram_getuser —", "edit_file —"} {
 		if strings.Contains(out, banned) {
 			t.Fatalf("tool list %q must not be in prompt", banned)
 		}
 	}
 	// puruClaw identity (picoclaw personality, renamed): no leftover
 	// picoclaw/Pico references allowed.
-	for _, name := range []string{"PuruClaw", "You are PuruClaw🦞, a helpful AI assistant."} {
+	for _, name := range []string{"PuruClaw", "You are a personal assistant running inside PuruClaw."} {
 		if !strings.Contains(out, name) {
 			t.Fatalf("identity %q missing in prompt", name)
 		}
@@ -51,9 +51,11 @@ func TestGetRendersMemory(t *testing.T) {
 	}
 	for _, section := range []string{
 		"Always use tools",
-		"## Important Rules",
+		"## Execution Bias",
 		"## Tool Call Style",
-		"## Memory",
+		"## Care",
+		"## Context Summaries",
+		"## Memory Updates",
 		"# Skills",
 		"The following skills extend your capabilities.",
 		"To use a skill, read its SKILL.md file using the read_file tool.",
@@ -100,18 +102,13 @@ func TestGetRendersActiveSkills(t *testing.T) {
 	}
 	for _, section := range []string{
 		"# Active Skills",
-		"Active skills file:",
-		"find-skills",
-		"SKILL.md",
-		"read its SKILL.md with `read_file`",
-		"remove it from the active skills file",
+		"active for this request",
+		"### Skill: find-skills",
+		"skills.sh",
 	} {
 		if !strings.Contains(out, section) {
 			t.Fatalf("active section %q missing in prompt", section)
 		}
-	}
-	if strings.Contains(out, "### Skill: find-skills") {
-		t.Fatalf("active skill body must not be injected")
 	}
 	if strings.Contains(out, "skills: [find-skills]") {
 		t.Fatalf("frontmatter must not leak into prompt")
@@ -152,11 +149,8 @@ func TestGetSkillsCustomAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("template error: %v", err)
 	}
-	if !strings.Contains(out, "find-skills") || !strings.Contains(out, "SKILL.md") {
+	if !strings.Contains(out, "### Skill: find-skills") {
 		t.Fatalf("allowlisted active skill must stay")
-	}
-	if strings.Contains(out, "### Skill: find-skills") {
-		t.Fatalf("active skill body must not be injected")
 	}
 	if strings.Contains(out, "skill-creator") {
 		t.Fatalf("blocked skill must not appear")
@@ -234,7 +228,7 @@ func TestBuildOrdersLayersLikePicoclaw(t *testing.T) {
 		t.Fatalf("build error: %v", err)
 	}
 	order := []string{
-		"You are PuruClaw🦞, a helpful AI assistant.",
+		"You are a personal assistant running inside PuruClaw.",
 		"## " + workspace.FileAgents,
 		"# Skills",
 		"\n# Memory\n",
@@ -290,7 +284,7 @@ func TestBuildSuppressFlags(t *testing.T) {
 	if !strings.Contains(out, "follow the subturn profile") {
 		t.Fatalf("overlay must survive suppressed system prompt")
 	}
-	if strings.Contains(out, "You are PuruClaw🦞, a helpful AI assistant.") {
+	if strings.Contains(out, "You are a personal assistant running inside PuruClaw.") {
 		t.Fatalf("kernel identity must be suppressed")
 	}
 	out, err = Build(Request{SuppressDefaultSystemPrompt: true, ToolUseFallback: true})

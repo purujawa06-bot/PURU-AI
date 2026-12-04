@@ -4,11 +4,11 @@
 // Config.RestrictWorkspace is true) — declarations mirror picoclaw:
 //   - read_file (path, start_line, length), write_file (path, content, overwrite),
 //     list_dir (path), edit_file (path, old_string, new_string),
-//     edit_file_range (path, start_line, end_line, content),
-//     exec (action
+//     edit_file_by_line (path, start_line, end_line, content),
+//     run_shell_command (action
 //     wajib: run/list/poll/read/kill; command, sessionId, background, cwd,
 //     timeout opsional)
-//   - send_file, telegram_user (need a Telegram request context)
+//   - telegram_sendfile, telegram_getuser (need a Telegram request context)
 //   - get_env (environment info)
 //
 // No VFS, no sandbox, no web, no fallback, no skills.
@@ -191,16 +191,16 @@ func editLocalFileByLine(workspace string, restrict bool, p string, startLine, e
 		lines = strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 	}
 	if startLine <= 0 {
-		return outputErr("edit_file_range.start_min")
+		return outputErr("edit_file_by_line.start_min")
 	}
 	if endLine == 0 {
 		endLine = startLine
 	}
 	if endLine < startLine {
-		return outputErr("edit_file_range.end_first", endLine, startLine)
+		return outputErr("edit_file_by_line.end_first", endLine, startLine)
 	}
 	if startLine > int64(len(lines)) || endLine > int64(len(lines)) {
-		return outputErr("edit_file_range.out_of_bounds", startLine, endLine, len(lines))
+		return outputErr("edit_file_by_line.out_of_bounds", startLine, endLine, len(lines))
 	}
 	var rep []string
 	if content != "" {

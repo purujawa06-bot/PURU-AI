@@ -403,7 +403,7 @@ func TestModelCredentialInheritance(t *testing.T) {
 
 func TestToolsMethodNormalization(t *testing.T) {
 	cases := map[string]ToolsMethod{
-		"": ToolsNative, "native": ToolsNative, "NATIVE": ToolsNative,
+		"": ToolsPuru, "native": ToolsNative, "NATIVE": ToolsNative,
 		"puru": ToolsPuru, "PuruTools": ToolsPuru,
 		"morph": ToolsMorph, "morphxml": ToolsMorph,
 	}

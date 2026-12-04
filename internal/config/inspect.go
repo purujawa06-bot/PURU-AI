@@ -138,9 +138,6 @@ var knownRootKeys = map[string]bool{
 	"host":                   true,
 	"port":                   true,
 	"tools_preview":          true,
-	"tools_preview_mode":     true,
-	"onboarding":             true,
-	"telegram":               true,
 	"loop_delay_seconds":     true,
 	"exec_memory_mb":         true,
 	"skills_mode":            true,
@@ -224,9 +221,6 @@ func inspectRoot(root map[string]json.RawMessage, r *Report) {
 	}
 	if raw, ok := root["goal"]; ok {
 		inspectGoal(raw, r)
-	}
-	if raw, ok := root["telegram"]; ok {
-		inspectTelegram(raw, r)
 	}
 	inspectHistoryBudget(root, r)
 }
@@ -363,17 +357,6 @@ func inspectModels(raw json.RawMessage, r *Report) {
 	}
 }
 
-func inspectTelegram(raw json.RawMessage, r *Report) {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return
-	}
-	for k := range m {
-		if !knownTelegramKeys[k] {
-			r.Unknown = append(r.Unknown, "telegram."+k)
-		}
-	}
-}
 func inspectWebSearch(raw json.RawMessage, r *Report) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &m); err != nil {

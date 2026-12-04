@@ -24,7 +24,6 @@ import (
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/purujawa06-bot/PURU-AI/internal/prompt"
 	"github.com/purujawa06-bot/PURU-AI/internal/telegram"
-	"github.com/purujawa06-bot/PURU-AI/internal/tgfmt"
 	"github.com/purujawa06-bot/PURU-AI/internal/workspace"
 )
 
@@ -266,7 +265,7 @@ func isCommandChar(c byte) bool {
 
 func isCommand(s string) bool {
 	switch commandName(s) {
-	case "/help", "/menu", "/start", "/clear", "/token", "/stop", "/status", "/sched", "/skills", "/model", "/goal":
+	case "/help", "/menu", "/clear", "/token", "/stop", "/sched", "/skills", "/model", "/goal":
 		return true
 	}
 	return false
@@ -275,10 +274,6 @@ func isCommand(s string) bool {
 func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 	m := a.msg()
 	switch commandName(msg.Text) {
-	case "/start":
-		return a.handleStartCommand(ctx, msg)
-	case "/status":
-		return a.handleStatusCommand(ctx, msg)
 	case "/stop":
 		if a.stopUser(msg.From.ID) {
 			return a.safeReplyHTML(ctx, msg, m.StopStopped, true)
@@ -319,39 +314,17 @@ func tokenInfo(m i18n.Messages, used, limit, window int, assumed bool, compactAt
 		used = 0
 	}
 	pct := float64(used) / float64(limit) * 100
-	if pct > 100 {
-		pct = 100
-	}
 	left := limit - used
 	if left < 0 {
 		left = 0
 	}
-	bar := progressBar(pct, 10)
 	return strings.Join([]string{
 		m.TokenTitle,
-		"",
-		"<code>" + bar + "</code> " + fmtPct(pct),
 		m.TokenUsage(fmtInt(used), fmtInt(limit), fmtPct(pct), fmtInt(left)),
 		m.TokenWindow(fmtInt(window), assumed),
 		m.TokenPolicy(fmtInt(limit), strconv.Itoa(compactAt), fmtInt(keepBudget), strconv.Itoa(keep)),
 		m.TokenRemaining(fmtInt(left)),
-		"",
-		"<i>/clear to reset history</i>",
 	}, "\n")
-}
-
-func progressBar(pct float64, width int) string {
-	if width <= 0 {
-		width = 10
-	}
-	filled := int(pct / 100 * float64(width))
-	if filled < 0 {
-		filled = 0
-	}
-	if filled > width {
-		filled = width
-	}
-	return strings.Repeat("▓", filled) + strings.Repeat("░", width-filled)
 }
 
 // fmtInt formats n with ',' thousands separator: 30000 -> "30,000".
@@ -410,6 +383,7 @@ func (a *App) renderedSystemFor(chatID int64) string {
 	s, err := prompt.Build(prompt.Request{
 		Workspace:    workspace,
 		Memory:       mem,
+		ActiveSkills: ai.ActiveSkillsFor(a.agent, opts),
 		ToolProtocol: toolProto,
 		Policy:       a.cfg.SkillsPolicy(),
 	})
@@ -569,9 +543,6 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 	if err != nil {
 		return err
 	}
-	typingCtx, stopTyping := context.WithCancel(ctx)
-	go a.typingLoop(typingCtx, msg.Chat.ID)
-	defer stopTyping()
 
 	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", Model: loadModelName(userID)}
 	if msg.From != nil {
@@ -580,7 +551,7 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 			FirstName: msg.From.FirstName, LastName: msg.From.LastName,
 		}
 	}
-	if a.cfg != nil && a.cfg.ToolsPreviewModeValue() != "off" {
+	if a.cfg != nil && a.cfg.ShowToolsPreview() {
 		opts.OnTool = a.previewHook(ctx, msg.Chat.ID, thID)
 	}
 	opts.OnCompacting = func(start bool) {
@@ -788,366 +759,141 @@ func (a *App) sendThinking(ctx context.Context, msg *telegram.Message) (int64, e
 	return a.tg.SendMessage(ctx, msg.Chat.ID, a.msg().Thinking, opts)
 }
 
-func (a *App) typingLoop(ctx context.Context, chatID int64) {
-	if a == nil || a.tg == nil || chatID == 0 {
-		return
-	}
-	ticker := time.NewTicker(4 * time.Second)
-	defer ticker.Stop()
-	_ = a.tg.SendChatAction(ctx, chatID, "typing")
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			_ = a.tg.SendChatAction(ctx, chatID, "typing")
-		}
-	}
-}
-
 // previewHook returns an OnTool callback that live-edits the thinking message
-// with tool start/end status (throttled: max ~1 edit per 1.2s).
-func (a *App) previewHook(ctx context.Context, chatID, msgID int64) func(ai.ToolEvent) {
+// with the tools being used (throttled: max ~1 edit per 1.2s).
+func (a *App) previewHook(ctx context.Context, chatID, msgID int64) func(string, map[string]any) {
 	var mu sync.Mutex
-	type step struct {
-		id     string
-		name   string
-		args   map[string]any
-		status string
-		detail string
-		dur    time.Duration
-	}
-	steps := []step{}
+	lines := []string{}
 	var last time.Time
-	render := func() string {
-		lines := make([]string, 0, len(steps)+1)
-		lines = append(lines, "⏳ <b>Bekerja…</b>")
-		start := 0
-		if len(steps) > 8 {
-			start = len(steps) - 8
-			lines = append(lines, fmt.Sprintf("<i>…dan %d langkah sebelumnya</i>", start))
+	return func(name string, args map[string]any) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines = append(lines, "🔧 "+name+" "+truncPreview(toolArgPreview(name, args)))
+		if len(lines) > 6 {
+			lines = lines[len(lines)-6:]
 		}
-		for _, s := range steps[start:] {
-			icon, desc := describeToolPreview(s.name, s.args)
-			status := s.status
-			if status == "" {
-				status = "🔄"
-			}
-			line := status + " " + icon + " " + desc
-			if s.dur > time.Second {
-				line += fmt.Sprintf(" <i>(%.1fs)</i>", s.dur.Seconds())
-			}
-			lines = append(lines, line)
-		}
-		return strings.Join(lines, "\n")
-	}
-	flush := func(force bool) {
-		if a.tg == nil || msgID == 0 {
-			return
-		}
-		if !force && time.Since(last) < 1200*time.Millisecond {
+		if time.Since(last) < 1200*time.Millisecond {
 			return
 		}
 		last = time.Now()
-		text := render()
-		if err := a.tg.EditMessage(ctx, chatID, msgID, text, "HTML"); err != nil {
-			if !isMessageNotModified(err) {
-				log.Printf("[app] preview edit: %v", err)
-			}
+		if a.tg == nil {
+			return
 		}
-	}
-	return func(ev ai.ToolEvent) {
-		mu.Lock()
-		defer mu.Unlock()
-		switch ev.Phase {
-		case ai.ToolPhaseStart:
-			steps = append(steps, step{id: ev.ID, name: ev.Name, args: ev.Args, status: "🔄"})
-		case ai.ToolPhaseEnd:
-			found := false
-			for i := len(steps) - 1; i >= 0; i-- {
-				if steps[i].id == ev.ID {
-					if ev.Err != nil {
-						steps[i].status = "❌"
-					} else {
-						steps[i].status = "✅"
-					}
-					steps[i].dur = ev.Duration
-					found = true
-					break
-				}
-			}
-			if !found {
-				st := "✅"
-				if ev.Err != nil {
-					st = "❌"
-				}
-				steps = append(steps, step{id: ev.ID, name: ev.Name, args: ev.Args, status: st, dur: ev.Duration})
-			}
-		default:
-			steps = append(steps, step{id: ev.ID, name: ev.Name, args: ev.Args, status: "🔄"})
+		if err := a.tg.EditMessage(ctx, chatID, msgID, strings.Join(lines, "\n")); err != nil {
+			log.Printf("[app] preview edit: %v", err)
 		}
-		flush(ev.Phase == ai.ToolPhaseEnd)
 	}
 }
 
-func isMessageNotModified(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "message is not modified")
-}
-
-func describeToolPreview(name string, args map[string]any) (icon, desc string) {
-	path := func() string {
-		s, _ := args["path"].(string)
-		return tgfmt.Trunc(strings.TrimSpace(s), 60)
-	}
+// toolArgPreview shows the most relevant arg for a tool call.
+func toolArgPreview(name string, args map[string]any) string {
 	switch name {
-	case "read_file":
-		return "📖", "Membaca <code>" + htmlEscape(path()) + "</code>"
-	case "write_file":
-		content, _ := args["content"].(string)
-		return "📝", fmt.Sprintf("Menulis <code>%s</code> <i>(%s)</i>", htmlEscape(path()), humanBytes(len(content)))
-	case "edit_file":
-		return "✏️", "Mengubah <code>" + htmlEscape(path()) + "</code>"
-	case "append_file":
-		content, _ := args["content"].(string)
-		return "➕", fmt.Sprintf("Menambah ke <code>%s</code> <i>(%s)</i>", htmlEscape(path()), humanBytes(len(content)))
-	case "list_dir":
-		return "📂", "Melihat folder <code>" + htmlEscape(path()) + "</code>"
-	case "exec":
-		action, _ := args["action"].(string)
-		action = strings.ToLower(strings.TrimSpace(action))
-		switch action {
-		case "poll", "read":
-			sid, _ := args["sessionId"].(string)
-			return "📟", "Memeriksa proses <code>" + htmlEscape(tgfmt.Trunc(sid, 30)) + "</code>"
-		case "write", "send-keys":
-			sid, _ := args["sessionId"].(string)
-			return "⌨️", "Mengirim input ke <code>" + htmlEscape(tgfmt.Trunc(sid, 30)) + "</code>"
-		case "kill":
-			sid, _ := args["sessionId"].(string)
-			return "🛑", "Menghentikan proses <code>" + htmlEscape(tgfmt.Trunc(sid, 30)) + "</code>"
-		case "list":
-			return "📋", "Daftar proses"
-		default:
-			cmd, _ := args["command"].(string)
-			cmd = tgfmt.Trunc(strings.TrimSpace(cmd), 80)
-			if cmd == "" {
-				cmd = "(command)"
-			}
-			return "⚙️", "Menjalankan: <code>" + htmlEscape(cmd) + "</code>"
-		}
+	case "read_file", "write_file", "list_dir", "edit_file", "edit_file_by_line", "append_file", "telegram_sendfile":
+		return previewStr(args["path"])
+	case "use_skill", "stop_skill":
+		return previewStr(args["name"])
+	case "run_shell_command":
+		return previewStr(args["command"])
 	case "web_search":
-		q, _ := args["query"].(string)
-		return "🔎", "Mencari: <i>" + htmlEscape(tgfmt.Trunc(strings.TrimSpace(q), 80)) + "</i>"
+		return previewStr(args["query"])
 	case "web_fetch":
-		u, _ := args["url"].(string)
-		return "🌐", "Membuka <code>" + htmlEscape(tgfmt.Trunc(strings.TrimSpace(u), 80)) + "</code>"
-	case "send_file":
-		return "📤", "Mengirim file <code>" + htmlEscape(path()) + "</code>"
-	case "cron":
-		action, _ := args["action"].(string)
-		expr, _ := args["cron_expr"].(string)
-		msg, _ := args["message"].(string)
-		detail := strings.TrimSpace(action)
-		if expr != "" {
-			detail += " " + tgfmt.Trunc(expr, 30)
-		} else if msg != "" {
-			detail += " " + tgfmt.Trunc(msg, 30)
-		}
-		return "⏰", "Jadwal: " + htmlEscape(strings.TrimSpace(detail))
+		return previewStr(args["url"])
 	default:
-		return "🔧", htmlEscape(name)
+		return ""
 	}
 }
 
-func humanBytes(n int) string {
-	if n < 1024 {
-		return fmt.Sprintf("%d B", n)
-	}
-	kb := float64(n) / 1024
-	if kb < 1024 {
-		return fmt.Sprintf("%.1f KB", kb)
-	}
-	return fmt.Sprintf("%.1f MB", kb/1024)
+func previewStr(v any) string {
+	s, _ := v.(string)
+	return strings.TrimSpace(s)
 }
 
-func (a *App) replyToOpts(msg *telegram.Message, replyTo bool) map[string]any {
+func truncPreview(s string) string {
+	s = strings.ReplaceAll(s, "\n", " ")
+	if len(s) > 60 {
+		return s[:60] + "…"
+	}
+	return s
+}
+
+func (a *App) safeReply(ctx context.Context, msg *telegram.Message, text string, replyTo bool) error {
 	opts := map[string]any{}
-	if replyTo && msg != nil && msg.MessageID > 0 {
+	if replyTo && msg.MessageID > 0 {
 		opts["reply_to_message_id"] = msg.MessageID
 	}
-	opts["link_preview_options"] = map[string]any{"is_disabled": !(a != nil && a.cfg != nil && a.cfg.TelegramLinkPreviewEnabled())}
-	return opts
-}
-
-func (a *App) sendHTML(ctx context.Context, chatID int64, html string, opts map[string]any) error {
-	parts := tgfmt.Split(html, 3900)
-	if len(parts) > 8 {
-		summary := parts[0]
-		if tgfmt.UTF16Len(summary) > 3500 {
-			summary = tgfmt.Escape(tgfmt.Trunc(tgfmt.ToPlain(html), 3000))
-		}
-		summary += "\n\n<i>Respons terlalu panjang, dikirim sebagai file.</i>"
-		if err := a.sendHTMLPart(ctx, chatID, summary, opts); err != nil {
-			return err
-		}
-		return a.tg.SendFile(ctx, chatID, "response.md", []byte(tgfmt.ToPlain(html)), "Full response.")
-	}
-	for i, p := range parts {
-		sendOpts := opts
-		if i > 0 {
-			// only first message replies
-			sendOpts = map[string]any{"link_preview_options": map[string]any{"is_disabled": !(a != nil && a.cfg != nil && a.cfg.TelegramLinkPreviewEnabled())}}
-		}
-		if err := a.sendHTMLPart(ctx, chatID, p, sendOpts); err != nil {
-			return err
-		}
-		if i < len(parts)-1 {
-			time.Sleep(300 * time.Millisecond)
-		}
-	}
-	return nil
-}
-
-func (a *App) sendHTMLPart(ctx context.Context, chatID int64, html string, opts map[string]any) error {
-	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
+	return a.withMarkdownFallback(func(pm string) error {
 		o := map[string]any{}
 		for k, v := range opts {
 			o[k] = v
 		}
-		o["parse_mode"] = "HTML"
-		_, err := a.tg.SendMessage(ctx, chatID, html, o)
-		if err == nil {
-			return nil
+		if pm != "" {
+			o["parse_mode"] = pm
 		}
-		lastErr = err
-		var te *telegram.TelegramError
-		if errors.As(err, &te) {
-			if te.Code == 429 {
-				wait := te.RetryAfter
-				if wait <= 0 {
-					wait = 1
-				}
-				if wait > 30 {
-					wait = 30
-				}
-				time.Sleep(time.Duration(wait) * time.Second)
-				continue
-			}
-			if te.Code == 400 && strings.Contains(strings.ToLower(te.Message), "can't parse") {
-				plain := tgfmt.ToPlain(html)
-				o2 := map[string]any{}
-				for k, v := range opts {
-					o2[k] = v
-				}
-				delete(o2, "parse_mode")
-				_, err2 := a.tg.SendMessage(ctx, chatID, plain, o2)
-				if err2 == nil {
-					return nil
-				}
-				return err2
-			}
-		}
+		_, err := a.tg.SendMessage(ctx, msg.Chat.ID, text, o)
 		return err
-	}
-	return lastErr
+	})
 }
 
 func (a *App) safeReplyHTML(ctx context.Context, msg *telegram.Message, text string, replyTo bool) error {
-	if msg == nil || msg.Chat == nil {
-		return errors.New("missing message chat")
+	opts := map[string]any{}
+	if replyTo && msg.MessageID > 0 {
+		opts["reply_to_message_id"] = msg.MessageID
 	}
-	return a.sendHTML(ctx, msg.Chat.ID, text, a.replyToOpts(msg, replyTo))
+	o := map[string]any{}
+	for k, v := range opts {
+		o[k] = v
+	}
+	o["parse_mode"] = "HTML"
+	_, err := a.tg.SendMessage(ctx, msg.Chat.ID, text, o)
+	if err == nil {
+		return nil
+	}
+	// Fallback to plain text if HTML parse fails.
+	o2 := map[string]any{}
+	for k, v := range opts {
+		o2[k] = v
+	}
+	_, err2 := a.tg.SendMessage(ctx, msg.Chat.ID, stripHTMLTags(text), o2)
+	if err2 != nil {
+		return err
+	}
+	return nil
 }
 
-func (a *App) safeSend(ctx context.Context, msg *telegram.Message, text string) error {
-	if msg == nil || msg.Chat == nil {
-		return errors.New("missing message chat")
-	}
-	html := tgfmt.MarkdownToHTML(text)
-	parts := tgfmt.Split(html, 3900)
-	if len(parts) > 8 {
-		summary := tgfmt.Escape(tgfmt.Trunc(tgfmt.ToPlain(html), 3000))
-		summary += "\n\n<i>Respons terlalu panjang, dikirim sebagai file.</i>"
-		if err := a.sendHTMLPart(ctx, msg.Chat.ID, summary, a.replyToOpts(msg, true)); err != nil {
-			return err
-		}
-		return a.tg.SendFile(ctx, msg.Chat.ID, "response.md", []byte(text), "Full response.")
-	}
-	return a.sendHTML(ctx, msg.Chat.ID, html, a.replyToOpts(msg, true))
+func stripHTMLTags(s string) string {
+	r := strings.NewReplacer(
+		"<b>", "", "</b>", "",
+		"<i>", "", "</i>", "",
+		"<code>", "", "</code>", "",
+		"<pre>", "", "</pre>", "",
+		"&lt;", "<", "&gt;", ">", "&amp;", "&",
+	)
+	return r.Replace(s)
 }
 
 func htmlEscape(s string) string {
-	return tgfmt.Escape(s)
+	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+	return r.Replace(s)
 }
 
-func (a *App) handleStatusCommand(ctx context.Context, msg *telegram.Message) error {
-	model := "default"
-	if a != nil && a.cfg != nil {
-		if m, err := a.cfg.Model.DefaultModelName(); err == nil && m != "" {
-			model = m
-		}
+func (a *App) safeSend(ctx context.Context, msg *telegram.Message, text string) error {
+	if len(text) > maxMessageLength {
+		_ = a.safeReply(ctx, msg, "⚠️ Response too long, sent as a file.", false)
+		return a.tg.SendFile(ctx, msg.Chat.ID, "response.md", []byte(text), "Full response.")
 	}
-	if msg != nil && msg.From != nil {
-		if u := strings.TrimSpace(loadModelName(msg.From.ID)); u != "" {
-			model = u
-		}
-	}
-	activeSkills := []string{}
-	if a != nil && a.cfg != nil {
-		names, _ := workspace.ReadActiveSkillsFile(a.cfg.Workspace)
-		activeSkills = workspace.MergeActiveSkills(names)
-	}
-	goal := "none"
-	if msg != nil && msg.From != nil {
-		if st := loadGoalState(msg.From.ID); st != nil && strings.TrimSpace(st.Objective) != "" {
-			goal = st.Status + " (" + fmt.Sprintf("%d/%d", st.Rounds, st.MaxRounds) + ")"
-		}
-	}
-	schedCount := 0
-	if store := a.ScheduleStore(); store != nil && msg != nil && msg.Chat != nil {
-		if jobs, err := store.List(msg.Chat.ID); err == nil {
-			schedCount = len(jobs)
-		}
-	}
-	lines := []string{
-		"📌 <b>Status</b>",
-		"",
-		"<b>Model:</b> <code>" + htmlEscape(model) + "</code>",
-		"<b>Active skills:</b> <code>" + htmlEscape(fmt.Sprintf("%d", len(activeSkills))) + "</code>",
-		"<b>Goal:</b> <code>" + htmlEscape(goal) + "</code>",
-		"<b>Schedules:</b> <code>" + fmt.Sprintf("%d", schedCount) + "</code>",
-	}
-	if len(activeSkills) > 0 {
-		lines = append(lines, "<b>Skills:</b> "+htmlEscape(strings.Join(activeSkills, ", ")))
-	}
-	return a.safeReplyHTML(ctx, msg, strings.Join(lines, "\n"), true)
+	return a.safeReply(ctx, msg, text, true)
 }
-func (a *App) handleStartCommand(ctx context.Context, msg *telegram.Message) error {
-	name := ""
-	if msg != nil && msg.From != nil {
-		name = strings.TrimSpace(msg.From.FirstName)
+
+func (a *App) withMarkdownFallback(fn func(parseMode string) error) error {
+	if err := fn("Markdown"); err == nil {
+		return nil
+	} else {
+		var te *telegram.TelegramError
+		if errors.As(err, &te) && te.Code == 400 && strings.Contains(te.Message, "parse entities") {
+			return fn("")
+		}
+		return err
 	}
-	if name == "" {
-		name = "there"
-	}
-	name = htmlEscape(name)
-	welcome := strings.Join([]string{
-		"Halo, <b>" + name + "</b>! 👋",
-		"Aku <b>PuruClaw</b> 🦞 — asisten pribadimu di Telegram.",
-		"",
-		"Aku bisa bantu cari info di web, kelola file, jalankan perintah,",
-		"bikin pengingat, dan ingat hal-hal penting tentangmu.",
-		"",
-		"Biar kenal lebih dekat: <b>mau dipanggil apa?</b>",
-		"Dan kamu lebih nyaman ngobrol santai atau formal?",
-		"<i>(Ketik /help kapan saja untuk lihat menu.)</i>",
-	}, "\n")
-	return a.safeReplyHTML(ctx, msg, welcome, true)
 }
 
 // handleGoalCommand implements /goal: show, set, or clear the pinned task goal.
@@ -1258,14 +1004,11 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 	if err != nil {
 		return err
 	}
-	typingCtx, stopTyping := context.WithCancel(ctx)
-	go a.typingLoop(typingCtx, msg.Chat.ID)
-	defer stopTyping()
 	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", Model: loadModelName(userID), TaskGoal: st.Objective}
 	if msg.From != nil {
 		opts.User = &ai.TelegramUser{ID: msg.From.ID, Username: msg.From.Username, FirstName: msg.From.FirstName, LastName: msg.From.LastName}
 	}
-	if a.cfg != nil && a.cfg.ToolsPreviewModeValue() != "off" {
+	if a.cfg != nil && a.cfg.ShowToolsPreview() {
 		opts.OnTool = a.previewHook(ctx, msg.Chat.ID, thID)
 	}
 	opts.OnCompacting = func(start bool) {
@@ -1486,7 +1229,8 @@ func (a *App) handleSchedCommand(ctx context.Context, msg *telegram.Message) err
 	return a.safeReplyHTML(ctx, msg, FormatScheduleList(mm, jobs), true)
 }
 
-// handleSkillsCommand implements /skills: list and manage workspace active skills.
+// handleSkillsCommand implements /skills: list installed skills plus
+// which ones are active for this chat (frontmatter + runtime use_skill).
 func (a *App) handleSkillsCommand(ctx context.Context, msg *telegram.Message) error {
 	mm := a.msg()
 	ws := ""
@@ -1496,92 +1240,32 @@ func (a *App) handleSkillsCommand(ctx context.Context, msg *telegram.Message) er
 	if strings.TrimSpace(ws) == "" {
 		return a.safeReplyHTML(ctx, msg, mm.SkillsUnavailable("workspace not configured"), true)
 	}
+	installed := workspace.ListSkills(ws)
 	policy := workspace.SkillsPolicy{}
 	if a != nil && a.cfg != nil {
 		policy = a.cfg.SkillsPolicy()
 	}
-	installed := workspace.FilterSkills(workspace.ListSkills(ws), policy)
-
-	arg := strings.TrimSpace(commandArg(msg.Text))
-	if arg != "" {
-		fields := strings.Fields(arg)
-		sub := strings.ToLower(fields[0])
-		name := ""
-		if len(fields) > 1 {
-			name = strings.TrimSpace(strings.Join(fields[1:], " "))
+	installed = workspace.FilterSkills(installed, policy)
+	active := []string{}
+	if a != nil && a.agent != nil {
+		opts := &ai.ProcessOptions{ChatID: msg.From.ID}
+		frontmatter := workspace.Load(ws).FrontmatterSkills
+		active = workspace.MergeActiveSkills(frontmatter, ai.ActiveSkillsFor(a.agent, opts))
+		allowed := map[string]struct{}{}
+		for _, s := range installed {
+			allowed[strings.ToLower(s.Name)] = struct{}{}
 		}
-		switch sub {
-		case "on", "enable":
-			if name == "" {
-				return a.safeReplyHTML(ctx, msg, "🧩 <b>Skills</b>\n\nUsage: <code>/skills on &lt;name&gt;</code>", true)
+		kept := active[:0]
+		for _, name := range active {
+			if _, ok := allowed[strings.ToLower(strings.TrimSpace(name))]; !ok {
+				continue
 			}
-			info, ok := workspace.GetSkillInfo(ws, name)
-			if !ok {
-				return a.safeReplyHTML(ctx, msg, "🧩 <b>Skills</b>\n\nSkill not found: <code>"+htmlEscape(name)+"</code>", true)
+			if !policy.Allows(name) {
+				continue
 			}
-			if !policy.Allows(info.Name) {
-				return a.safeReplyHTML(ctx, msg, "🧩 <b>Skills</b>\n\nSkill is blocked by policy: <code>"+htmlEscape(info.Name)+"</code>", true)
-			}
-			active, _ := workspace.ReadActiveSkillsFile(ws)
-			active = workspace.MergeActiveSkills(active, []string{info.Name})
-			if err := workspace.WriteActiveSkillsFile(ws, active); err != nil {
-				return a.safeReplyHTML(ctx, msg, mm.SkillsUnavailable(err.Error()), true)
-			}
-			return a.safeReplyHTML(ctx, msg, "🧩 <b>Skill activated</b>\n\n<code>"+htmlEscape(info.Name)+"</code> is now active (global workspace).", true)
-		case "off", "disable":
-			if name == "" {
-				return a.safeReplyHTML(ctx, msg, "🧩 <b>Skills</b>\n\nUsage: <code>/skills off &lt;name&gt;</code>", true)
-			}
-			active, _ := workspace.ReadActiveSkillsFile(ws)
-			next := make([]string, 0, len(active))
-			removed := false
-			for _, n := range active {
-				if strings.EqualFold(strings.TrimSpace(n), name) {
-					removed = true
-					continue
-				}
-				next = append(next, n)
-			}
-			if err := workspace.WriteActiveSkillsFile(ws, next); err != nil {
-				return a.safeReplyHTML(ctx, msg, mm.SkillsUnavailable(err.Error()), true)
-			}
-			if !removed {
-				return a.safeReplyHTML(ctx, msg, "🧩 <b>Skills</b>\n\nSkill was not active: <code>"+htmlEscape(name)+"</code>", true)
-			}
-			return a.safeReplyHTML(ctx, msg, "🧩 <b>Skill deactivated</b>\n\n<code>"+htmlEscape(name)+"</code> removed from active skills (global workspace).", true)
-		case "info":
-			if name == "" {
-				return a.safeReplyHTML(ctx, msg, "🧩 <b>Skills</b>\n\nUsage: <code>/skills info &lt;name&gt;</code>", true)
-			}
-			info, ok := workspace.GetSkillInfo(ws, name)
-			if !ok {
-				return a.safeReplyHTML(ctx, msg, "🧩 <b>Skills</b>\n\nSkill not found: <code>"+htmlEscape(name)+"</code>", true)
-			}
-			body, _ := workspace.LoadSkill(ws, info.Name)
-			body = strings.TrimSpace(body)
-			if len([]rune(body)) > 500 {
-				body = string([]rune(body)[:500]) + "…"
-			}
-			card := "🧩 <b>Skill</b>\n\n<b>Name:</b> <code>" + htmlEscape(info.Name) + "</code>"
-			if strings.TrimSpace(info.Description) != "" {
-				card += "\n<b>Description:</b> " + htmlEscape(info.Description)
-			}
-			if body != "" {
-				card += "\n\n<pre>" + htmlEscape(body) + "</pre>"
-			}
-			return a.safeReplyHTML(ctx, msg, card, true)
-		default:
-			// fall through to list
+			kept = append(kept, name)
 		}
-	}
-
-	activeNames, _ := workspace.ReadActiveSkillsFile(ws)
-	activeNames = workspace.MergeActiveSkills(activeNames)
-	active := make([]string, 0, len(activeNames))
-	for _, name := range activeNames {
-		if info, ok := workspace.GetSkillInfo(ws, name); ok && policy.Allows(info.Name) {
-			active = append(active, info.Name)
-		}
+		active = kept
 	}
 	return a.safeReplyHTML(ctx, msg, FormatSkillsList(mm, installed, active), true)
 }

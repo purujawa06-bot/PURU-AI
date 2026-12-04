@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/config"
@@ -13,6 +15,8 @@ func testAgent(ws string) *Agent {
 	return &Agent{Config: &config.Config{Workspace: ws, RestrictWorkspace: true}}
 }
 
+// Every tool must have a valid JSON object as parameters schema (provider
+// OpenAI-compatible strict menolak properties:null / parameters null).
 func TestToolSchemasValid(t *testing.T) {
 	tools := BuildTools(testAgent(t.TempDir()), nil)
 	for name, tool := range tools {
@@ -27,7 +31,7 @@ func TestToolSchemasValid(t *testing.T) {
 			t.Errorf("%s: type = %v, want object", name, tool.Parameters["type"])
 		}
 		if props, _ := tool.Parameters["properties"].(map[string]any); props == nil {
-			t.Errorf("%s: properties nil", name)
+			t.Errorf("%s: properties nil (schema: %v)", name, tool.Parameters)
 		}
 	}
 	for _, fn := range toFunctionDefinitions(tools) {
@@ -44,88 +48,361 @@ func TestToolSchemasValid(t *testing.T) {
 
 func TestToolCount(t *testing.T) {
 	tools := BuildTools(testAgent(t.TempDir()), nil)
-	want := []string{
-		"read_file", "write_file", "list_dir", "edit_file", "append_file", "exec",
-		"web_search", "web_fetch", "send_file", "cron",
+	if len(tools) != 14 {
+		t.Fatalf("tools = %d, want exactly 14 (web_search opt-in)", len(tools))
 	}
-	if len(tools) != len(want) {
-		t.Fatalf("tools = %d, want %d", len(tools), len(want))
-	}
-	for _, n := range want {
+	for _, n := range []string{"read_file", "write_file", "list_dir", "edit_file", "edit_file_by_line", "append_file", "run_shell_command", "telegram_sendfile", "telegram_getuser", "get_env", "web_fetch", "manage_schedule", "use_skill", "stop_skill"} {
 		if tools[n] == nil {
 			t.Fatalf("tool %s missing", n)
 		}
 	}
+	if tools["web_search"] != nil {
+		t.Fatalf("web_search must be absent by default (opt-in via web_search.aistudio)")
+	}
+	if tools["edit_file_replace_string"] != nil || tools["edit_file_replace_line"] != nil || tools["edit_file_apply_patch"] != nil {
+		t.Fatalf("old edit tools must be gone (use single edit_file)")
+	}
+	// Opt-in: active aistudio adds web_search as the 15th tool.
+	searchAgent := testAgent(t.TempDir())
+	searchAgent.Config.WebSearch.AIStudio.Active = true
+	searchAgent.Config.WebSearch.AIStudio.Model = "gemini-2.5-flash"
+	searchAgent.Config.WebSearch.AIStudio.APIKey = "test-key"
+	enabled := BuildTools(searchAgent, nil)
+	if len(enabled) != 15 {
+		t.Fatalf("enabled tools = %d, want 15", len(enabled))
+	}
+	if enabled["web_search"] == nil {
+		t.Fatalf("web_search missing when aistudio active")
+	}
 }
 
+// Deklarasi tools: read_file(path, start_line, length),
+// write_file(path, content, overwrite), list_dir(path),
+// edit_file(path, old_string, new_string),
+// run_shell_command(action wajib; opsional command, sessionId, background, cwd, timeout).
 func TestPicoclawParamDeclarations(t *testing.T) {
 	tools := BuildTools(testAgent(t.TempDir()), nil)
 	want := map[string][]string{
-		"read_file":   {"path", "offset", "length"},
-		"write_file":  {"path", "content", "overwrite"},
-		"list_dir":    {"path"},
-		"edit_file":   {"path", "old_text", "new_text"},
-		"append_file": {"path", "content"},
-		"exec":        {"action", "command", "sessionId", "keys", "data", "background", "pty", "cwd", "timeout"},
-		"web_search":  {"query", "count", "range"},
-		"web_fetch":   {"url", "maxChars"},
+		"read_file":         {"path", "start_line", "length"},
+		"write_file":        {"path", "content", "overwrite"},
+		"list_dir":          {"path"},
+		"edit_file":         {"path", "old_string", "new_string"},
+		"edit_file_by_line": {"path", "start_line", "end_line", "content"},
+		"append_file":       {"path", "content"},
+		"run_shell_command": {"action", "command", "sessionId", "background", "cwd", "timeout"},
+	}
+	wantRequired := map[string][]string{
+		"read_file":         {"path"},
+		"write_file":        {"path", "content"},
+		"list_dir":          {"path"},
+		"edit_file":         {"path", "old_string", "new_string"},
+		"edit_file_by_line": {"path", "start_line", "content"},
+		"append_file":       {"path", "content"},
+		"run_shell_command": {"action"},
 	}
 	for name, props := range want {
-		tool := tools[name]
-		if tool == nil {
-			t.Fatalf("%s missing", name)
-		}
-		params, _ := tool.Parameters["properties"].(map[string]any)
+		params, _ := tools[name].Parameters["properties"].(map[string]any)
 		for _, p := range props {
 			if params[p] == nil {
 				t.Errorf("%s: param %s missing", name, p)
 			}
 		}
+		req, _ := tools[name].Parameters["required"].([]string)
+		gotReq := map[string]bool{}
+		for _, r := range req {
+			gotReq[r] = true
+		}
+		for _, r := range wantRequired[name] {
+			if !gotReq[r] {
+				t.Errorf("%s: required %s missing (got %v)", name, r, req)
+			}
+		}
+		if len(req) != len(wantRequired[name]) {
+			t.Errorf("%s: required = %v, want %v", name, req, wantRequired[name])
+		}
 	}
 }
 
-func TestWriteReadEditAppend(t *testing.T) {
+func TestWorkspaceJail(t *testing.T) {
 	ws := t.TempDir()
 	a := testAgent(ws)
 	tools := BuildTools(a, nil)
 	ctx := context.Background()
-	path := filepath.Join(ws, "sub", "a.txt")
 
-	wr, _ := tools["write_file"].Run(ctx, map[string]any{"path": path, "content": "hello"})
-	if tr, ok := wr.(*ToolResult); !ok || tr.IsError {
-		t.Fatalf("write_file: %#v", wr)
+	if _, err := resolvePath(ws, true, "../escape.txt"); err == nil {
+		t.Errorf("expected ../ escape rejected")
 	}
-	rd, _ := tools["read_file"].Run(ctx, map[string]any{"path": path})
-	if tr, ok := rd.(*ToolResult); !ok || tr.IsError || tr.ForLLM != "hello" {
-		t.Fatalf("read_file: %#v", rd)
+	if _, err := resolvePath(ws, true, "/etc/passwd"); err == nil {
+		// On Windows /etc/passwd is not absolute; only enforce on unix.
+		if runtime.GOOS != "windows" {
+			t.Errorf("expected absolute outside rejected")
+		}
 	}
-	ed, _ := tools["edit_file"].Run(ctx, map[string]any{"path": path, "old_text": "hello", "new_text": "hi"})
-	if tr, ok := ed.(*ToolResult); !ok || tr.IsError {
-		t.Fatalf("edit_file: %#v", ed)
+	// seed file directly, edit via tool, verify from disk
+	if err := os.MkdirAll(filepath.Join(ws, "sub"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	ap, _ := tools["append_file"].Run(ctx, map[string]any{"path": path, "content": "!"})
-	if tr, ok := ap.(*ToolResult); !ok || tr.IsError {
-		t.Fatalf("append_file: %#v", ap)
+	if err := os.WriteFile(filepath.Join(ws, "sub", "a.txt"), []byte("halo"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	b, _ := os.ReadFile(path)
-	if string(b) != "hi!" {
-		t.Fatalf("content = %q", string(b))
+	er, _ := tools["edit_file"].Run(ctx, map[string]any{"path": filepath.Join(ws, "sub", "a.txt"), "old_string": "halo", "new_string": "hai"})
+	if s, _ := er.(string); s != "File edited: "+filepath.Join(ws, "sub", "a.txt") {
+		t.Fatalf("edit failed: %v", er)
+	}
+	if b, _ := os.ReadFile(filepath.Join(ws, "sub", "a.txt")); string(b) != "hai" {
+		t.Fatalf("edit mismatch: %q", b)
+	}
+
+	// fuzzy/line-based match test
+	if err := os.WriteFile(filepath.Join(ws, "fuzzy.txt"), []byte("line1\n  line2  \nline3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Try editing with different spacing/newline
+	er, _ = tools["edit_file"].Run(ctx, map[string]any{
+		"path":       filepath.Join(ws, "fuzzy.txt"),
+		"old_string": "line1\nline2", // missing spaces and different newline handling
+		"new_string": "replaced",
+	})
+	if s, _ := er.(string); s != "File edited: "+filepath.Join(ws, "fuzzy.txt") {
+		t.Fatalf("fuzzy edit failed: %v", er)
+	}
+	if b, _ := os.ReadFile(filepath.Join(ws, "fuzzy.txt")); !strings.HasPrefix(string(b), "replaced\nline3") {
+		t.Fatalf("fuzzy result mismatch: %q", b)
+	}
+
+	// edit outside must fail
+	wo, _ := tools["edit_file"].Run(ctx, map[string]any{"path": filepath.Join(ws, "..", "out.txt"), "old_string": "x", "new_string": "y"})
+	if m, _ := wo.(map[string]any); m["success"] != false {
+		t.Fatalf("escape edit must fail: %v", wo)
+	}
+	// edit unique-ok, ambiguous-fail
+	if err := os.WriteFile(filepath.Join(ws, "b.txt"), []byte("aaa"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	er, _ = tools["edit_file"].Run(ctx, map[string]any{"path": filepath.Join(ws, "b.txt"), "old_string": "aaa", "new_string": "bbb"})
+	if s, _ := er.(string); s != "File edited: "+filepath.Join(ws, "b.txt") {
+		t.Fatalf("edit failed: %v", er)
 	}
 }
 
-func TestWriteFileRejectsExistingUnlessOverwrite(t *testing.T) {
+func TestClampTimeout(t *testing.T) {
+	if got := clampTimeout(nil); got != defaultExecTimeoutSec {
+		t.Errorf("nil -> %d, want %d", got, defaultExecTimeoutSec)
+	}
+	if got := clampTimeout(0); got != defaultExecTimeoutSec {
+		t.Errorf("0 -> %d, want default", got)
+	}
+	if got := clampTimeout(9999); got != maxExecTimeoutSec {
+		t.Errorf("huge -> %d, want max %d", got, maxExecTimeoutSec)
+	}
+	if got := clampTimeout(5); got != 5 {
+		t.Errorf("5 -> %d", got)
+	}
+}
+
+func TestExecSuccess(t *testing.T) {
+	res, _ := runExec(context.Background(), t.TempDir(), "echo hi", 10, 256, false, ExecOwner{})
+	m := res.(execResult)
+	if !m.Success || m.ExitCode != 0 {
+		t.Fatalf("echo failed: %+v", res)
+	}
+}
+
+func TestExecTimeoutKills(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sleep-based timeout test unix-only")
+	}
+	res, _ := runExec(context.Background(), t.TempDir(), "sleep 10", 1, 256, false, ExecOwner{})
+	m := res.(execResult)
+	if !m.TimedOut {
+		t.Fatalf("expected timeout, got %+v", res)
+	}
+}
+
+func TestExecWorkdirJailed(t *testing.T) {
 	ws := t.TempDir()
 	a := testAgent(ws)
 	tools := BuildTools(a, nil)
-	ctx := context.Background()
-	path := filepath.Join(ws, "a.txt")
-	_, _ = tools["write_file"].Run(ctx, map[string]any{"path": path, "content": "one"})
-	out, _ := tools["write_file"].Run(ctx, map[string]any{"path": path, "content": "two"})
-	if tr, ok := out.(*ToolResult); !ok || !tr.IsError {
-		t.Fatalf("expected error, got %#v", out)
+	out, _ := tools["run_shell_command"].Run(context.Background(), map[string]any{"action": "run", "command": "echo hi", "cwd": ".."})
+	if m, _ := out.(map[string]any); m["success"] != false {
+		t.Fatalf("run_shell_command cwd escape must fail: %v", out)
 	}
-	out2, _ := tools["write_file"].Run(ctx, map[string]any{"path": path, "content": "two", "overwrite": true})
-	if tr, ok := out2.(*ToolResult); !ok || tr.IsError {
-		t.Fatalf("overwrite should succeed, got %#v", out2)
+}
+
+func TestExecRejectsUnknownAction(t *testing.T) {
+	tools := BuildTools(testAgent(t.TempDir()), nil)
+	out, _ := tools["run_shell_command"].Run(context.Background(), map[string]any{"action": "invalid"})
+	if m, _ := out.(map[string]any); m["success"] != false {
+		t.Fatalf("run_shell_command unknown action must fail: %v", out)
+	}
+}
+
+func TestExecBackgroundSessions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("background session timing unix-behavior check")
+	}
+	tools := BuildTools(testAgent(t.TempDir()), nil)
+	ctx := context.Background()
+	out, _ := tools["run_shell_command"].Run(ctx, map[string]any{"action": "run", "command": "sleep 5", "background": true, "timeout": 30})
+	m, _ := out.(map[string]any)
+	sid, _ := m["sessionId"].(string)
+	if m["success"] != true || sid == "" {
+		t.Fatalf("background run must return sessionId: %v", out)
+	}
+	lst, _ := tools["run_shell_command"].Run(ctx, map[string]any{"action": "list"})
+	found := false
+	if arr, ok := lst.([]map[string]any); ok {
+		for _, s := range arr {
+			if s["sessionId"] == sid {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("session %s missing from list: %v", sid, lst)
+	}
+	p, _ := tools["run_shell_command"].Run(ctx, map[string]any{"action": "poll", "sessionId": sid})
+	if pm, _ := p.(map[string]any); pm["sessionId"] != sid {
+		t.Fatalf("poll must return session: %v", p)
+	}
+	r, _ := tools["run_shell_command"].Run(ctx, map[string]any{"action": "read", "sessionId": sid})
+	if rm, _ := r.(map[string]any); rm["sessionId"] != sid {
+		t.Fatalf("read must return session output: %v", r)
+	}
+	k, _ := tools["run_shell_command"].Run(ctx, map[string]any{"action": "kill", "sessionId": sid})
+	if km, _ := k.(map[string]any); km["sessionId"] != sid {
+		t.Fatalf("kill must confirm session: %v", k)
+	}
+	if bad, _ := tools["run_shell_command"].Run(ctx, map[string]any{"action": "poll", "sessionId": "nope"}); !hasErrPicoclaw(bad) {
+		t.Fatalf("poll unknown session must error: %v", bad)
+	}
+}
+
+// read_file polos LINE|content, write/edit/append
+// teks ringkas, list_dir baris DIR:/FILE:.
+func TestPicoclawStyleResponses(t *testing.T) {
+	ws := t.TempDir()
+	tools := BuildTools(testAgent(ws), nil)
+	ctx := context.Background()
+	if err := os.WriteFile(filepath.Join(ws, "r.txt"), []byte("abc"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := tools["read_file"].Run(ctx, map[string]any{"path": filepath.Join(ws, "r.txt")})
+	s, _ := r.(string)
+	if s != "1|abc" {
+		t.Fatalf("read_file = %q, want 1|abc", s)
+	}
+	w, _ := tools["write_file"].Run(ctx, map[string]any{"path": filepath.Join(ws, "w.txt"), "content": "x"})
+	if ws2, _ := w.(string); ws2 != "File written: "+filepath.Join(ws, "w.txt") {
+		t.Fatalf("write_file = %q", w)
+	}
+	if r, _ := tools["write_file"].Run(ctx, map[string]any{"path": filepath.Join(ws, "w.txt"), "content": "y"}); hasErrPicoclaw(r) == false {
+		t.Fatalf("write tanpa overwrite harus error: %v", r)
+	}
+	l, _ := tools["list_dir"].Run(ctx, map[string]any{"path": ws})
+	if ls, _ := l.(string); !strings.Contains(ls, "FILE: w.txt") {
+		t.Fatalf("list_dir = %q", l)
+	}
+	le, _ := tools["list_dir"].Run(ctx, map[string]any{"path": filepath.Join(ws, "kosong-sub-test")})
+	if hasErrPicoclaw(le) == false {
+		t.Fatalf("list_dir path tak ada harus error: %v", le)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, "kosong"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	le, _ = tools["list_dir"].Run(ctx, map[string]any{"path": filepath.Join(ws, "kosong")})
+	if les, _ := le.(string); les == "" {
+		t.Fatalf("list_dir dir kosong tidak boleh string kosong (bikin model looping)")
+	}
+	e, _ := tools["edit_file"].Run(ctx, map[string]any{"path": filepath.Join(ws, "w.txt"), "old_string": "x", "new_string": "y"})
+	if es, _ := e.(string); es != "File edited: "+filepath.Join(ws, "w.txt") {
+		t.Fatalf("edit_file = %q", e)
+	}
+	p, _ := tools["append_file"].Run(ctx, map[string]any{"path": filepath.Join(ws, "w.txt"), "content": "z"})
+	if ps, _ := p.(string); ps != "Appended to "+filepath.Join(ws, "w.txt") {
+		t.Fatalf("append_file = %q", p)
+	}
+}
+
+func hasErrPicoclaw(v any) bool {
+	m, _ := v.(map[string]any)
+	if m == nil {
+		return false
+	}
+	e, _ := m["error"].(string)
+	return strings.TrimSpace(e) != ""
+}
+
+// Exec output is truncated at capture: buffer never exceeds cap,
+// kelebihan ditandai ...[truncated, total X].
+func TestCappedWriterTruncates(t *testing.T) {
+	w := &cappedWriter{max: 100}
+	if _, err := w.Write([]byte(strings.Repeat("abcdef", 50))); err != nil {
+		t.Fatal(err)
+	}
+	s := w.String()
+	if len(s) > 100+64 {
+		t.Fatalf("buffer bocor: %d bytes", len(s))
+	}
+	if !strings.Contains(s, "[truncated") {
+		t.Fatalf("kelebihan harus ditandai truncated")
+	}
+	w2 := &cappedWriter{max: 100}
+	if _, err := w2.Write([]byte("ok")); err != nil {
+		t.Fatal(err)
+	}
+	if w2.String() != "ok" {
+		t.Fatalf("output pas tidak boleh ditandai: %q", w2.String())
+	}
+}
+
+func TestClampMemMB(t *testing.T) {
+	if got := clampMemMB(0); got != defaultExecMemMB {
+		t.Errorf("0 -> %d, want default %d", got, defaultExecMemMB)
+	}
+	if got := clampMemMB(-5); got != defaultExecMemMB {
+		t.Errorf("negatif -> %d, want default", got)
+	}
+	if got := clampMemMB(32); got != minExecMemMB {
+		t.Errorf("32 -> %d, want min %d", got, minExecMemMB)
+	}
+	if got := clampMemMB(512); got != 512 {
+		t.Errorf("512 -> %d", got)
+	}
+}
+
+// Single edit_file(path, old_string, new_string): unique-ok, ambiguous-fail,
+// missing-fail, jail-escape-fail.
+func TestEditSingle(t *testing.T) {
+	ws := t.TempDir()
+	tools := BuildTools(testAgent(ws), nil)
+	ctx := context.Background()
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("l1\nl2\nl3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := tools["edit_file"].Run(ctx, map[string]any{"path": filepath.Join(ws, "a.txt"), "old_string": "l2", "new_string": "L2"}); r.(string) != "File edited: "+filepath.Join(ws, "a.txt") {
+		t.Fatalf("edit: %v", r)
+	}
+	if b, _ := os.ReadFile(filepath.Join(ws, "a.txt")); string(b) != "l1\nL2\nl3\n" {
+		t.Fatalf("mismatch: %q", b)
+	}
+	// ambiguous must fail
+	if err := os.WriteFile(filepath.Join(ws, "b.txt"), []byte("x\nx\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := tools["edit_file"].Run(ctx, map[string]any{"path": filepath.Join(ws, "b.txt"), "old_string": "x", "new_string": "y"}); !hasErrPicoclaw(r) {
+		t.Fatalf("ambiguous must fail: %v", r)
+	}
+	// missing must fail
+	if r, _ := tools["edit_file"].Run(ctx, map[string]any{"path": filepath.Join(ws, "a.txt"), "old_string": "nope", "new_string": "y"}); !hasErrPicoclaw(r) {
+		t.Fatalf("missing must fail: %v", r)
+	}
+	// jail escape must fail
+	if r, _ := tools["edit_file"].Run(ctx, map[string]any{"path": filepath.Join(ws, "..", "x.txt"), "old_string": "x", "new_string": "y"}); !hasErrPicoclaw(r) {
+		t.Fatalf("escape must fail: %v", r)
+	}
+	// empty old_string must fail
+	if r, _ := tools["edit_file"].Run(ctx, map[string]any{"path": filepath.Join(ws, "a.txt"), "old_string": "", "new_string": "y"}); !hasErrPicoclaw(r) {
+		t.Fatalf("empty old_string must fail: %v", r)
 	}
 }

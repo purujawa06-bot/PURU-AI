@@ -27,6 +27,8 @@ const sampleMemory = `# Long-Term Memory
 - Timezone: Asia/Jakarta (WIB, UTC+7)
 - Preference: Always apply rules-write-code skill for any code writing/editing/refactoring task`
 
+const sampleSummary = `Prior session: user asked what changed vs what was kept across the last two commits (workspace defaults mirror + layered prompt port). Assistant summarized AGENTS/MEMORY/USER diffs and the prompt builder rewrite.`
+
 func main() {
 	outPath := flag.String("out", "SYSTEMPROMPT.md", "output markdown file for the rendered system prompt")
 	flag.Parse()
@@ -39,6 +41,7 @@ func main() {
 	rendered, err := prompt.Build(prompt.Request{
 		Workspace:         workspaceDir,
 		Memory:            sampleMemory,
+		Summary:           sampleSummary,
 		Channel:           "telegram",
 		ChatID:            "123456",
 		SenderID:          "7",
@@ -58,20 +61,22 @@ func main() {
 	fmt.Printf("out=%s chars=%d parts=%d time=%s\n", *outPath, len(rendered), len(parts), time.Now().Format(time.RFC3339))
 	fmt.Printf("markers:\n")
 	for _, marker := range []string{
-		"You are PuruClaw🦞, a helpful AI assistant.",
+		"You are a personal assistant running inside PuruClaw.",
 		"## " + workspace.FileAgents,
 		"## " + workspace.FileSoul,
 		"## " + workspace.FileUser,
 		"# Skills",
 		"<skills>",
 		"# Active Skills",
-		"Active skills file:",
+		"### Skill: find-skills",
 		"# Memory",
 		"memory/MEMORY.md",
 		"## Current Time",
 		"## Runtime",
 		"## Current Session",
 		"Channel: telegram",
+		"CONTEXT_SUMMARY:",
+		"## Execution Bias",
 	} {
 		fmt.Printf("  has %-28q %v\n", marker, strings.Contains(rendered, marker))
 	}

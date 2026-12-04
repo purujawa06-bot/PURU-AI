@@ -145,7 +145,7 @@ func (a *App) flushPendingBackgroundExecNotices(owner ai.ExecOwner) {
 func buildBackgroundExecPrompt(evts []ai.ExecCompletionEvent) string {
 	var b strings.Builder
 	b.WriteString("Sistem: command background yang kamu jalankan sudah selesai.\n")
-	b.WriteString("Beritahu user dengan singkat, sebutkan statusnya, dan beri tahu log bisa dilihat dengan exec action=\"read\" dan sessionId yang sesuai. Jika perlu, periksa lognya.\n\n")
+	b.WriteString("Beritahu user dengan singkat, sebutkan statusnya, dan beri tahu log bisa dilihat dengan run_shell_command action=\"read\" dan sessionId yang sesuai. Jika perlu, periksa lognya.\n\n")
 	b.WriteString(ai.FormatBackgroundExecNotices(evts))
 	// Keep prompt compact; logs are available via read action.
 	if len(evts) == 1 {

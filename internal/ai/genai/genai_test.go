@@ -10,8 +10,8 @@ func TestConvertCallToolsAcceptsFunctions(t *testing.T) {
 	opts := llms.CallOptions{}
 	for _, o := range []llms.CallOption{
 		llms.WithFunctions([]llms.FunctionDefinition{
-			{Name: "exec", Description: "run", Parameters: map[string]any{"type": "object"}},
-			{Name: "send_file", Description: "send", Parameters: map[string]any{"type": "object"}},
+			{Name: "run_shell_command", Description: "run", Parameters: map[string]any{"type": "object"}},
+			{Name: "telegram_sendfile", Description: "send", Parameters: map[string]any{"type": "object"}},
 		}),
 	} {
 		o(&opts)
@@ -25,7 +25,7 @@ func TestConvertCallToolsAcceptsFunctions(t *testing.T) {
 	if len(decls) != 2 {
 		t.Fatalf("expected 2 declarations, got %d", len(decls))
 	}
-	if decls[0].Name != "exec" || decls[1].Name != "send_file" {
+	if decls[0].Name != "run_shell_command" || decls[1].Name != "telegram_sendfile" {
 		t.Fatalf("unexpected decl names: %#v, %#v", decls[0].Name, decls[1].Name)
 	}
 }

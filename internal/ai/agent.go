@@ -1,14 +1,16 @@
 // Package ai implements the lightweight local tool-calling agent.
 //
-// Single model from config.json, picoclaw-aligned tool set (read_file, write_file,
-// list_dir, edit_file, append_file, exec, web_search, web_fetch, message, send_file,
-// spawn, spawn_status, subagent, cron, find_skills, install_skill, load_image,
-// send_tts, reaction, delegate, i2c, spi, serial, tool_search_tool_regex,
-// tool_search_tool_bm25). One executor run per request, max iterations from config
-// (default 500), pause between iterations from config (loop_delay_seconds, default 3s).
-// Every model call streams, and API errors are retried up to 5x total (2s delay)
-// per call — failed tools are never re-run because retries happen inside the model
-// call, not the run.
+// Single model from config.json, 14 tools by default (read_file, write_file,
+// list_dir, edit_file, edit_file_by_line, append_file, exec, telegram_sendfile,
+// telegram_getuser, get_env, web_fetch, schedule, use_skill,
+// stop_skill)
+// plus opt-in web_search (15th, only when at least one web_search provider
+// is ready in config.json), no
+// fallback: one executor run per request, max iterations from config (default
+// 500), pause between iterations from config (loop_delay_seconds, default 3s).
+// Every model call streams, and API errors are retried up to 5x total (2s
+// delay) per call — failed tools are never re-run because retries happen
+// inside the model call, not the run.
 package ai
 
 import (
@@ -111,8 +113,8 @@ type ProcessOptions struct {
 	// Model selects a configured model alias for this request. Empty uses the
 	// default model.
 	Model string
-	// OnTool fires for tool start/end events (live preview hook).
-	OnTool func(ev ToolEvent)
+	// OnTool fires synchronously on every tool call (live preview hook).
+	OnTool func(name string, args map[string]any)
 	// Compact summarizes history mid-run when token limit is exceeded.
 	// It should persist the summary and return compacted history.
 	Compact func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error)
@@ -121,25 +123,6 @@ type ProcessOptions struct {
 	// OnMidRunCompact is called before mid-run compaction (overflow or token-limit).
 	// It may create/update a goal and returns the objective to pin in the compacted context.
 	OnMidRunCompact func(ctx context.Context) string
-}
-
-// ToolPhase indicates whether a tool event is start or end.
-type ToolPhase string
-
-const (
-	ToolPhaseStart ToolPhase = "start"
-	ToolPhaseEnd   ToolPhase = "end"
-)
-
-// ToolEvent is emitted around tool execution.
-type ToolEvent struct {
-	ID            string
-	Name          string
-	Args          map[string]any
-	Phase         ToolPhase
-	Err           error
-	Duration      time.Duration
-	ResultSummary string
 }
 
 type ProcessResult struct {
@@ -274,21 +257,7 @@ func (t *langTool) Call(ctx context.Context, input string) (string, error) {
 	}
 	val, runErr := t.run(ctx, args)
 	if runErr != nil {
-		if tr, ok := val.(*ToolResult); ok && tr != nil {
-			tr.IsError = true
-			if tr.Err == nil {
-				tr.Err = runErr
-			}
-			if strings.TrimSpace(tr.ForLLM) == "" {
-				tr.ForLLM = runErr.Error()
-			}
-			val = tr
-		} else {
-			val = ErrorResult(runErr.Error()).WithError(runErr)
-		}
-	}
-	if tr, ok := val.(*ToolResult); ok {
-		return tr.ContentForLLM(), nil
+		val = map[string]any{"error": runErr.Error()}
 	}
 	b, err := json.Marshal(val)
 	if err != nil {
@@ -902,6 +871,7 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			ChatID:            processChatID(opts),
 			SenderID:          processSenderID(opts),
 			SenderDisplayName: processSenderName(opts),
+			ActiveSkills:      ActiveSkillsFor(a, opts),
 			ToolProtocol:      protocol.SystemPrompt(),
 			Policy:            a.Config.SkillsPolicy(),
 		})

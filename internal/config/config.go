@@ -81,12 +81,12 @@ const (
 	ToolsMorph  ToolsMethod = "morph"
 )
 
-// NormalizeToolsMethod canonicalizes tools method names. Empty defaults to native.
+// NormalizeToolsMethod canonicalizes tools method names. Empty defaults to puru.
 func NormalizeToolsMethod(s string) ToolsMethod {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "native":
+	case "native":
 		return ToolsNative
-	case "puru", "purutools", "puru-parser":
+	case "", "puru", "purutools", "puru-parser":
 		return ToolsPuru
 	case "morph", "morphxml", "morph-xml":
 		return ToolsMorph
@@ -420,26 +420,6 @@ func (s ExaSearchConfig) Ready() bool {
 	return strings.TrimSpace(s.APIKey) != ""
 }
 
-// TelegramConfig holds Telegram-specific options.
-type TelegramConfig struct {
-	// LinkPreview controls link previews in bot messages (default false).
-	LinkPreview *bool `json:"link_preview,omitempty"`
-}
-
-func (c *Config) OnboardingEnabled() bool {
-	if c == nil || c.Onboarding == nil {
-		return true
-	}
-	return *c.Onboarding
-}
-
-func (c *Config) TelegramLinkPreviewEnabled() bool {
-	if c == nil || c.Telegram.LinkPreview == nil {
-		return false
-	}
-	return *c.Telegram.LinkPreview
-}
-
 // WebSearchConfig groups web_search providers. Order is fixed:
 // aistudio (0), exa (1). When both are active, aistudio is tried first
 // and exa is the fallback if aistudio errors (and vice versa — first
@@ -533,15 +513,8 @@ type Config struct {
 	Host string `json:"host"`
 	Port int    `json:"port"`
 	// ToolsPreview: when true (default), the bot live-displays tool calls
-	// via message edits. Pointer so unset means true. Legacy; prefer ToolsPreviewMode.
+	// via message edits. Pointer so unset means true.
 	ToolsPreview *bool `json:"tools_preview"`
-	// ToolsPreviewMode controls tool preview rendering: live|summary|off.
-	// When empty, falls back to ToolsPreview bool (true->live, false->off).
-	ToolsPreviewMode string `json:"tools_preview_mode,omitempty"`
-	// Onboarding enables first-contact welcome/profile flow.
-	Onboarding *bool `json:"onboarding,omitempty"`
-	// Telegram holds Telegram-specific options.
-	Telegram TelegramConfig `json:"telegram,omitempty"`
 	// LoopDelaySeconds: pause between agent loop iterations (default 3, max 60).
 	LoopDelaySeconds int `json:"loop_delay_seconds"`
 	// ExecMemoryMB: RAM budget per exec command (default = min 64).
@@ -697,6 +670,9 @@ func Load(path string) (*Config, error) {
 	}
 	if err := os.MkdirAll(filepath.Join(DefaultDir(), "history"), 0o755); err != nil {
 		return nil, fmt.Errorf("create history dir: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Join(DefaultDir(), "skillstate"), 0o755); err != nil {
+		return nil, fmt.Errorf("create skillstate dir: %w", err)
 	}
 	return &c, nil
 }
@@ -855,27 +831,13 @@ func (c *Config) EffectiveRecentTailBudgetFor(model string) int {
 	return b
 }
 
-// ToolsPreviewModeValue returns live|summary|off, with legacy bool compatibility.
-func (c *Config) ToolsPreviewModeValue() string {
-	if c == nil {
-		return "live"
-	}
-	switch strings.ToLower(strings.TrimSpace(c.ToolsPreviewMode)) {
-	case "live", "summary", "off":
-		return strings.ToLower(strings.TrimSpace(c.ToolsPreviewMode))
-	}
-	if c.ToolsPreview == nil {
-		return "live"
-	}
-	if *c.ToolsPreview {
-		return "live"
-	}
-	return "off"
-}
-
-// ShowToolsPreview reports whether live tool-call preview is enabled.
+// ShowToolsPreview reports whether live tool-call preview is enabled
+// (default true when unset).
 func (c *Config) ShowToolsPreview() bool {
-	return c.ToolsPreviewModeValue() != "off"
+	if c == nil || c.ToolsPreview == nil {
+		return DefaultToolsPreview
+	}
+	return *c.ToolsPreview
 }
 
 // LoopDelay is the pause between agent iterations.
@@ -921,6 +883,9 @@ func (c *Config) SkillsDir() string { return workspace.SkillsDir(c.Workspace) }
 
 // HistoryDir is ~/.puru/history (per-chat JSON files).
 func (c *Config) HistoryDir() string { return filepath.Join(DefaultDir(), "history") }
+
+// SkillStateDir is ~/.puru/skillstate (per-chat active skill names).
+func (c *Config) SkillStateDir() string { return filepath.Join(DefaultDir(), "skillstate") }
 
 // EffectiveTimezone reports the IANA timezone for wall-clock schedules.
 // Empty or unknown falls back to DefaultTimezone.

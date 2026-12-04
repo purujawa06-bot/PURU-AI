@@ -134,7 +134,7 @@ type Request struct {
 	SenderID          string
 	SenderDisplayName string
 
-	// ActiveSkills are loaded from the workspace active-skills.txt file.
+	// ActiveSkills merges with the frontmatter skills list (runtime use_skill state).
 	ActiveSkills []string
 	// Overlays are appended as turn-level parts (subturn profiles, steering).
 	Overlays []PromptPart
@@ -473,46 +473,62 @@ func ToolUseRule() string {
 
 func getIdentity(workspacePath string, includeToolUseRule bool, textProtocol bool) string {
 	sections := []string{
-		"You are PuruClaw🦞, a helpful AI assistant. Follow SOUL.md for voice and personality; it overrides default terseness. Match the user's language and register.",
+		"You are a personal assistant running inside PuruClaw.",
 		fmt.Sprintf(`## Workspace
-Your workspace is at: %s
+Workspace root: %s
 - Agent definition: %s/AGENTS.md
 - Soul: %s/SOUL.md
 - User: %s/USER.md
 - Long-term memory: %s/memory/MEMORY.md
-- Conversation summaries: %s/memory/context/YYYY-MM-DD_HH-MM-SS.md (system-managed; never write there yourself)
+- Conversation summaries: %s/memory/context/YYYY-MM-DD_HH-MM-SS.md (newest 20 kept, system-managed; never write there yourself)
 - Skills: %s/skills/{skill-name}/SKILL.md`,
-			workspacePath, workspacePath, workspacePath, workspacePath, workspacePath, workspacePath, workspacePath,
+			workspacePath,
+			workspacePath,
+			workspacePath,
+			workspacePath,
+			workspacePath,
+			workspacePath,
+			workspacePath,
 		),
 	}
 	if includeToolUseRule {
 		tooling := `## Tooling
 Tools are declared via native function calls; names are case-sensitive, call them exactly.
-Tool availability depends on runtime configuration.`
+Availability is gated by config: telegram_* tools need a Telegram chat, web_search needs a ready provider.`
 		if textProtocol {
 			tooling = `## Tooling
 Use the text tool-call protocol described in the "Tool Call Protocol" section. Names are case-sensitive; use only listed tools and arguments.
-Tool availability depends on runtime configuration.`
+Availability is gated by config: telegram_* tools need a Telegram chat, web_search needs a ready provider.`
 		}
 		sections = append(sections,
 			tooling,
 			`## Tool Call Style
-Routine tool calls: do not narrate each one (the UI already shows progress). But before a multi-step task, say in one friendly sentence what you are about to do; after it, report the outcome and one natural next step.
-Narrate complex, sensitive/destructive, or explicitly requested steps.`,
-			`## Important Rules
-1. **Always use tools** - When an action is needed (files, commands, web, messages), call the tool. Never say you'll do it or pretend to.
-2. **Be accurate** - Use tools to get current information. Mutable facts: live-check with tools, never guess.
-3. **Be transparent** - Explain what you are doing when actions are sensitive or destructive.
-4. **Ask when needed** - Ask before destructive or irreversible actions the user did not request.
-5. **Context summaries** - Conversation summaries provided as context are approximate references only. They may be incomplete or outdated. Always defer to explicit user instructions over summary content.`,
-			`## Conversation Style
-Address the user by first name when known (sender line). Do not repeat their name every message.`,
+Routine low-risk calls: act silently, no narration.
+Narrate only complex, sensitive/destructive, or explicitly requested steps.`,
+			`## Execution Bias
+- `+ToolUseRule()+`
+- Actionable request: act now. A tool exists for it: use it; don't pre-refuse or ask permission it doesn't require.
+- Continue to done or a real blocker; never finish plan-only when tools can act.
+- Weak or empty result: vary the query, path, or command, then conclude.
+- Mutable facts (files, env, time, versions): live-check with tools, never guess.
+- Final claims need evidence or a named blocker.
+- Ask before destructive or irreversible actions.`,
 		)
 	}
+	sections = append(sections,
+		`## Care
+Before editing files the user maintains: inspect first, preserve and merge. Whole-file replacement only when explicitly requested.`,
+	)
 	if includeToolUseRule {
-		sections = append(sections, fmt.Sprintf(`## Memory
-When interacting with me if something seems memorable, update %s/memory/MEMORY.md`, workspacePath))
+		sections = append(sections,
+			fmt.Sprintf(`## Memory Updates
+Something memorable surfaces while interacting: update %s/memory/MEMORY.md.`, workspacePath),
+		)
 	}
+	sections = append(sections,
+		`## Context Summaries
+Conversation summaries are approximate references only; they may be incomplete or outdated. Explicit user instructions always win over summary content.`,
+	)
 	return strings.Join(sections, "\n\n")
 }
 
@@ -617,29 +633,9 @@ func effectiveSkillsPolicy(req Request) workspace.SkillsPolicy {
 }
 
 func resolveActiveSkills(req Request, frontmatter []string) []string {
-	ws := strings.TrimSpace(req.Workspace)
-	names, _ := workspace.ReadActiveSkillsFile(ws)
-	// Merge with frontmatter for backward compatibility, then dedupe.
-	names = workspace.MergeActiveSkills(frontmatter, names)
+	names := workspace.MergeActiveSkills(frontmatter, req.ActiveSkills)
 	if len(req.AllowedSkills) > 0 {
-		filtered := make([]string, 0, len(names))
-		allowed := map[string]struct{}{}
-		for _, n := range req.AllowedSkills {
-			n = strings.TrimSpace(n)
-			if n != "" {
-				allowed[strings.ToLower(n)] = struct{}{}
-			}
-		}
-		for _, n := range names {
-			if _, ok := allowed[strings.ToLower(strings.TrimSpace(n))]; ok {
-				filtered = append(filtered, n)
-			}
-		}
-		names = filtered
-	}
-	// Best-effort: keep indicator file in sync with resolved active skills.
-	if ws != "" {
-		_ = workspace.WriteActiveSkillsFile(ws, names)
+		names = filterNamesByAllowed(names, req.AllowedSkills)
 	}
 	return names
 }
@@ -742,32 +738,14 @@ func Build(req Request) (string, error) {
 				Cache:   PromptCacheEphemeral,
 			})
 		}
-		activeEntries := workspace.ActiveSkillEntries(req.Workspace, activeNames, policy)
-		if len(activeEntries) > 0 {
-			activeFile := workspace.ActiveSkillsFile(req.Workspace)
-			var sb strings.Builder
-			sb.WriteString("# Active Skills\n\n")
-			sb.WriteString("Active skills file: ")
-			sb.WriteString(activeFile)
-			sb.WriteString("\n\nActive skills for this workspace:\n")
-			for _, e := range activeEntries {
-				sb.WriteString("- ")
-				sb.WriteString(e.Name)
-				sb.WriteString(": ")
-				sb.WriteString(e.Path)
-				sb.WriteString("\n")
-			}
-			sb.WriteString("\nFollow active skill instructions when relevant.\n")
-			sb.WriteString("If you do not know the skill instructions yet, read its SKILL.md with `read_file` before applying it.\n")
-			sb.WriteString("If a skill is irrelevant to the current task, remove it from the active skills file using `edit_file` or `write_file` so it does not stay active.\n")
-			sb.WriteString("To keep a skill always active, add its name to the active skills file.\n")
+		if bodies := workspace.LoadSkillsForContext(req.Workspace, activeNames, policy); bodies != "" {
 			add(PromptPart{
 				ID:      "capability.active_skills",
 				Layer:   PromptLayerCapability,
 				Slot:    PromptSlotActiveSkill,
 				Source:  PromptSource{ID: PromptSourceActiveSkills, Name: "skill:active"},
 				Title:   "active skills",
-				Content: sb.String(),
+				Content: "# Active Skills\n\nThe following skills are active for this request. Follow them when relevant.\n\n" + bodies,
 				Stable:  false,
 				Cache:   PromptCacheNone,
 			})
@@ -786,25 +764,6 @@ func Build(req Request) (string, error) {
 			Cache:   PromptCacheEphemeral,
 		})
 	}
-
-	add(PromptPart{
-		ID:     "context.output_style",
-		Layer:  PromptLayerContext,
-		Slot:   PromptSlotOutput,
-		Source: PromptSource{ID: PromptSourceOutputPolicy, Name: "runtime.output"},
-		Title:  "output style",
-		Content: strings.Join([]string{
-			"## Output Style",
-			"- Tulis Markdown ringan: **tebal**, _miring_, `kode`, daftar \"- \", judul \"##\" seperlunya.",
-			"- Jangan pakai tabel; gunakan daftar. Jangan pakai HTML.",
-			"- Jawaban chat: pendek dulu (1–3 kalimat), detail hanya jika diminta.",
-			"- Kode selalu di dalam ``` dengan nama bahasa.",
-			"- Hindari satu paragraf >6 baris; pecah dengan baris kosong.",
-			"- Batasi emoji: 0–2 per jawaban, relevan dengan isi.",
-		}, "\n"),
-		Stable: true,
-		Cache:  PromptCacheEphemeral,
-	})
 
 	add(PromptPart{
 		ID:      "context.runtime",

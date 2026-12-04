@@ -137,7 +137,7 @@ Important fields:
 | Field | Description |
 |---|---|
 | `lang` | UI/command language: `en` or `id` (default `en`). |
-| `model.tools_method` | Default tool protocol: `native` (default), `puru`, or `morph`. Explicit `puru`/`morph` remain text-protocol modes. |
+| `model.tools_method` | Default tool protocol: `puru` (default), `native`, or `morph`. Explicit `native` remains native. |
 | `model.models[].context_window` | Model context window for compaction budgeting. |
 | `compaction.compact_at_percent` | Trigger compaction when total request reaches this percent of context window. |
 | `compaction.keep_percent` | Keep this percent of context window as recent tail after compaction. |
@@ -286,7 +286,7 @@ Field penting:
 | Field | Deskripsi |
 |---|---|
 | `lang` | Bahasa UI/command: `en` atau `id` (default `en`). |
-| `model.tools_method` | Protokol tool default: `native` (default), `puru`, atau `morph`. `puru`/`morph` eksplisit tetap mode protokol teks. |
+| `model.tools_method` | Protokol tool default: `puru` (default), `native`, atau `morph`. `native` eksplisit tetap native. |
 | `model.models[].context_window` | Jendela konteks model untuk perhitungan compaction. |
 | `compaction.compact_at_percent` | Trigger ringkas saat total request mencapai persen ini dari context window. |
 | `compaction.keep_percent` | Simpan persen ini dari context window sebagai tail terbaru setelah ringkas. |
