@@ -6,17 +6,48 @@
 
 ```json
 {
-  "path": "/tmp/puru-tools-dump-1527543615"
+  "path": "/tmp/puru-tools-dump-3678247073"
 }
 ```
 
 ## output
 
-```
-DIR:  sub
-FILE: appendme.txt (6 B)
-FILE: editme.txt (14 B)
-FILE: hello.txt (32 B)
-FILE: written.txt (9 B)
-
+```json
+{
+  "entries": [
+    {
+      "name": "sub",
+      "type": "dir"
+    },
+    {
+      "name": "appendme.txt",
+      "size": 6,
+      "size_text": "6 B",
+      "type": "file"
+    },
+    {
+      "name": "editme.txt",
+      "size": 14,
+      "size_text": "14 B",
+      "type": "file"
+    },
+    {
+      "name": "hello.txt",
+      "size": 32,
+      "size_text": "32 B",
+      "type": "file"
+    },
+    {
+      "name": "written.txt",
+      "size": 9,
+      "size_text": "9 B",
+      "type": "file"
+    }
+  ],
+  "ok": true,
+  "path": "/tmp/puru-tools-dump-3678247073",
+  "tool": "list_dir",
+  "total": 5,
+  "truncated": false
+}
 ```

@@ -8,12 +8,18 @@
 {
   "content": "hi\nthere\n",
   "overwrite": true,
-  "path": "/tmp/puru-tools-dump-1527543615/written.txt"
+  "path": "/tmp/puru-tools-dump-3678247073/written.txt"
 }
 ```
 
 ## output
 
-```
-File written: /tmp/puru-tools-dump-1527543615/written.txt
+```json
+{
+  "bytes": 9,
+  "created": true,
+  "ok": true,
+  "path": "/tmp/puru-tools-dump-3678247073/written.txt",
+  "tool": "write_file"
+}
 ```

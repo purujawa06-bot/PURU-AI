@@ -10,13 +10,15 @@
 
 ## output
 
-```
+```json
 {
   "arch": "amd64",
   "go_ver": "go1.26.11",
   "memory_mb": 1,
+  "ok": true,
   "os": "linux",
   "restricted": true,
-  "workspace": "/tmp/puru-tools-dump-1527543615"
+  "tool": "get_env",
+  "workspace": "/tmp/puru-tools-dump-3678247073"
 }
 ```

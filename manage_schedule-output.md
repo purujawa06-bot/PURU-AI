@@ -12,6 +12,12 @@
 
 ## output
 
-```
-No scheduled jobs.
+```json
+{
+  "action": "list",
+  "count": 0,
+  "jobs": [],
+  "ok": true,
+  "tool": "manage_schedule"
+}
 ```

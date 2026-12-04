@@ -7,13 +7,19 @@
 ```json
 {
   "content": "LINE-DUA",
-  "path": "/tmp/puru-tools-dump-1527543615/hello.txt",
+  "path": "/tmp/puru-tools-dump-3678247073/hello.txt",
   "start_line": 2
 }
 ```
 
 ## output
 
-```
-File edited: /tmp/puru-tools-dump-1527543615/hello.txt
+```json
+{
+  "end_line": 0,
+  "ok": true,
+  "path": "/tmp/puru-tools-dump-3678247073/hello.txt",
+  "start_line": 2,
+  "tool": "edit_file_by_line"
+}
 ```

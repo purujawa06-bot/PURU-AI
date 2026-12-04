@@ -14,10 +14,15 @@
 
 ## output
 
-```
+```json
 {
-  "success": true,
-  "exit_code": 0,
-  "output": "hi\n"
+  "action": "run",
+  "ok": true,
+  "result": {
+    "exit_code": 0,
+    "ok": true,
+    "output": "hi\n"
+  },
+  "tool": "run_shell_command"
 }
 ```
