@@ -81,12 +81,12 @@ const (
 	ToolsMorph  ToolsMethod = "morph"
 )
 
-// NormalizeToolsMethod canonicalizes tools method names. Empty defaults to native.
+// NormalizeToolsMethod canonicalizes tools method names. Empty defaults to puru.
 func NormalizeToolsMethod(s string) ToolsMethod {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "native":
+	case "native":
 		return ToolsNative
-	case "puru", "purutools", "puru-parser":
+	case "", "puru", "purutools", "puru-parser":
 		return ToolsPuru
 	case "morph", "morphxml", "morph-xml":
 		return ToolsMorph

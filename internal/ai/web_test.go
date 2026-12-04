@@ -57,8 +57,9 @@ func TestWebSearchRejectsEmptyQuery(t *testing.T) {
 	}
 	tools := BuildTools(testSearchAgent(t.TempDir()), nil)
 	out, _ := tools["web_search"].Run(context.Background(), map[string]any{"query": ""})
-	if tr, ok := out.(*ToolResult); !ok || !tr.IsError {
-		t.Fatalf("web_search query kosong harus error: %#v", out)
+	m, _ := out.(map[string]any)
+	if m["success"] != false {
+		t.Fatalf("web_search query kosong harus success=false: %v", out)
 	}
 }
 
@@ -78,8 +79,9 @@ func TestWebFetchRejectsNonHTTP(t *testing.T) {
 	}
 	tools := BuildTools(testAgent(t.TempDir()), nil)
 	out, _ := tools["web_fetch"].Run(context.Background(), map[string]any{"url": "file:///etc/passwd"})
-	if tr, ok := out.(*ToolResult); !ok || !tr.IsError {
-		t.Fatalf("web_fetch file:// should be error: %#v", out)
+	m, _ := out.(map[string]any)
+	if m["success"] != false {
+		t.Fatalf("web_fetch file:// should be success=false: %v", out)
 	}
 }
 
@@ -152,13 +154,43 @@ func TestWebToolsOnToolHook(t *testing.T) {
 	}
 }
 
-func TestWebSearchPresentByDefault(t *testing.T) {
+func TestWebSearchDisabledByDefault(t *testing.T) {
 	def := BuildTools(testAgent(t.TempDir()), nil)
-	if def["web_search"] == nil {
-		t.Fatalf("web_search harus ada (picoclaw-aligned tool set)")
+	if def["web_search"] != nil {
+		t.Fatalf("web_search default harus mati (tidak ada di tool list)")
 	}
 	if def["web_fetch"] == nil {
 		t.Fatalf("web_fetch harus tetap ada")
+	}
+	if len(def) != 14 {
+		t.Fatalf("default tools = %d, want 14 (web_search opt-in)", len(def))
+	}
+	en := BuildTools(testSearchAgent(t.TempDir()), nil)
+	if en["web_search"] == nil {
+		t.Fatalf("web_search harus ada saat aistudio active")
+	}
+	if len(en) != 15 {
+		t.Fatalf("enabled tools = %d, want 15", len(en))
+	}
+	off := testAgent(t.TempDir())
+	off.Config.WebSearch.AIStudio = config.AIStudioSearchConfig{Active: true, Model: "gemini-2.5-flash"}
+	if BuildTools(off, nil)["web_search"] != nil {
+		t.Fatalf("web_search tanpa api key harus tetap mati")
+	}
+	off2 := testAgent(t.TempDir())
+	off2.Config.WebSearch.AIStudio = config.AIStudioSearchConfig{Active: false, Model: "m", APIKey: "k"}
+	if BuildTools(off2, nil)["web_search"] != nil {
+		t.Fatalf("web_search active=false harus mati")
+	}
+	exaOnly := testAgent(t.TempDir())
+	exaOnly.Config.WebSearch = config.WebSearchConfig{Exa: config.ExaSearchConfig{Active: true, APIKey: "k"}}
+	if BuildTools(exaOnly, nil)["web_search"] == nil {
+		t.Fatalf("web_search harus ada saat exa active")
+	}
+	exaNoKey := testAgent(t.TempDir())
+	exaNoKey.Config.WebSearch = config.WebSearchConfig{Exa: config.ExaSearchConfig{Active: true}}
+	if BuildTools(exaNoKey, nil)["web_search"] != nil {
+		t.Fatalf("web_search exa tanpa api key harus tetap mati")
 	}
 }
 
@@ -412,12 +444,17 @@ func TestWebSearchSchemaHasNoLang(t *testing.T) {
 	if props == nil {
 		t.Fatal("web_search properties nil")
 	}
-	if props["query"] == nil || props["count"] == nil || props["range"] == nil {
-		t.Fatalf("web_search query/count/range missing: %v", props)
+	if _, ok := props["lang"]; ok {
+		t.Fatalf("web_search lang must be gone (API baru tanpa lang): %v", props)
 	}
-	out, _ := ws.Run(context.Background(), map[string]any{"query": ""})
-	if tr, ok := out.(*ToolResult); !ok || !tr.IsError {
-		t.Fatalf("query kosong harus error: %#v", out)
+	if props["query"] == nil || props["count"] == nil {
+		t.Fatalf("web_search query/count missing: %v", props)
+	}
+	// Legacy lang arg is ignored — empty query still fails on query validation.
+	out, _ := ws.Run(context.Background(), map[string]any{"query": "", "lang": "en"})
+	m, _ := out.(map[string]any)
+	if m["success"] != false {
+		t.Fatalf("query kosong harus tetap success=false walau lang diisi: %v", out)
 	}
 }
 
@@ -516,7 +553,7 @@ func TestFetchDirectRejects(t *testing.T) {
 	}
 }
 
-func TestWebFetchSchemaUsesMaxChars(t *testing.T) {
+func TestWebFetchSchemaUsesSectionStartLineLength(t *testing.T) {
 	tools := BuildTools(testAgent(t.TempDir()), nil)
 	wf := tools["web_fetch"]
 	if wf == nil {
@@ -526,8 +563,11 @@ func TestWebFetchSchemaUsesMaxChars(t *testing.T) {
 	if props == nil {
 		t.Fatal("web_fetch properties nil")
 	}
-	if props["url"] == nil || props["maxChars"] == nil {
-		t.Fatalf("web_fetch url/maxChars missing: %v", props)
+	if props["url"] == nil || props["section"] == nil || props["start_line"] == nil || props["length"] == nil {
+		t.Fatalf("web_fetch url/section/start_line/length missing: %v", props)
+	}
+	if _, ok := props["max_chars"]; ok {
+		t.Fatalf("web_fetch max_chars must be gone: %v", props)
 	}
 }
 

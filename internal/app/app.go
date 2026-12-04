@@ -383,6 +383,7 @@ func (a *App) renderedSystemFor(chatID int64) string {
 	s, err := prompt.Build(prompt.Request{
 		Workspace:    workspace,
 		Memory:       mem,
+		ActiveSkills: ai.ActiveSkillsFor(a.agent, opts),
 		ToolProtocol: toolProto,
 		Policy:       a.cfg.SkillsPolicy(),
 	})

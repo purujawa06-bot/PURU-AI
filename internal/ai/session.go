@@ -170,8 +170,7 @@ func toChatHistory(msgs []*messages.Message, protocol *toolProtocol) []llms.Chat
 			}
 			for _, r := range responses {
 				if textMode {
-					isErr := strings.HasPrefix(r.content, "Error:") || strings.HasPrefix(r.content, "error:")
-					out = append(out, llms.HumanChatMessage{Content: protocol.FormatResult(r.id, r.name, r.content, isErr)})
+					out = append(out, llms.HumanChatMessage{Content: protocol.FormatResult(r.id, r.name, r.content, false)})
 				} else if r.id != "" {
 					out = append(out, llms.ToolChatMessage{ID: r.id, Content: r.content})
 				}
@@ -249,8 +248,7 @@ func stepsToChatMessages(steps []schema.AgentStep, reasoningByStep []string, pro
 			// contains the tool call markup; keep it as-is to avoid duplication.
 			out = append(out, msg)
 			for _, s := range group {
-				isErr := strings.HasPrefix(s.Observation, "Error:") || strings.HasPrefix(s.Observation, "error:")
-				out = append(out, llms.HumanChatMessage{Content: protocol.FormatResult(s.Action.ToolID, s.Action.Tool, s.Observation, isErr)})
+				out = append(out, llms.HumanChatMessage{Content: protocol.FormatResult(s.Action.ToolID, s.Action.Tool, s.Observation, false)})
 			}
 		} else {
 			for _, s := range group {

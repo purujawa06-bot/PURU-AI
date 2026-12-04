@@ -4,18 +4,18 @@ Information about the user goes here.
 
 ## Preferences
 
-- Communication style: (casual/formal) PLACEHOLDER
-- Timezone: (your timezone) PLACEHOLDER
-- Language: (your preferred language) PLACEHOLDER
+- Communication style: PLACEHOLDER (e.g. casual/formal)
+- Timezone: PLACEHOLDER (e.g. Asia/Jakarta)
+- Language: PLACEHOLDER (e.g. Indonesian/English)
 
 ## Personal Information
 
-- Name: (optional) PLACEHOLDER
-- Location: (optional) PLACEHOLDER
-- Occupation: (optional) PLACEHOLDER
+- Name: PLACEHOLDER (optional)
+- Location: PLACEHOLDER (optional)
+- Occupation: PLACEHOLDER (optional)
 
 ## Learning Goals
 
-- What the user wants to learn from AI PLACEHOLDER
-- Preferred interaction style PLACEHOLDER
-- Areas of interest PLACEHOLDER
+- PLACEHOLDER (e.g. what the user wants to learn from AI)
+- PLACEHOLDER (e.g. preferred interaction style)
+- PLACEHOLDER (e.g. areas of interest)
