@@ -50,6 +50,10 @@ const (
 	MaxGoalMaxRounds = 50
 	// DefaultGoalMaxStalls pauses a goal after repeated no-progress rounds.
 	DefaultGoalMaxStalls = 3
+	// DefaultTemperature is the chat sampling temperature when the config
+	// omits model.temperature. An explicit 0 means "provider default" (no
+	// temperature sent to the API).
+	DefaultTemperature = 0.7
 )
 
 // ModelProvider identifies the LLM backend.
@@ -81,12 +85,12 @@ const (
 	ToolsMorph  ToolsMethod = "morph"
 )
 
-// NormalizeToolsMethod canonicalizes tools method names. Empty defaults to puru.
+// NormalizeToolsMethod canonicalizes tools method names. Empty defaults to native.
 func NormalizeToolsMethod(s string) ToolsMethod {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "native":
+	case "", "native":
 		return ToolsNative
-	case "", "puru", "purutools", "puru-parser":
+	case "puru", "purutools", "puru-parser":
 		return ToolsPuru
 	case "morph", "morphxml", "morph-xml":
 		return ToolsMorph
@@ -196,9 +200,19 @@ type ModelConfig struct {
 	APIKey      string        `json:"api_key,omitempty"`
 	Model       string        `json:"model,omitempty"`
 	Default     string        `json:"default,omitempty"`
-	Temperature float64       `json:"temperature"`
+	Temperature *float64      `json:"temperature"`
 	ToolsMethod ToolsMethod   `json:"tools_method,omitempty"`
 	Models      []ModelEntry  `json:"models,omitempty"`
+}
+
+// EffectiveTemperature resolves the configured chat temperature. An omitted
+// value uses DefaultTemperature; an explicit 0 means the provider default
+// (nothing is sent to the API); positive values are used as-is.
+func (c ModelConfig) EffectiveTemperature() float64 {
+	if c.Temperature == nil {
+		return DefaultTemperature
+	}
+	return *c.Temperature
 }
 
 // ResolvedModel is a validated, runnable model entry with inherited defaults.

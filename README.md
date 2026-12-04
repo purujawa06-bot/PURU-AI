@@ -120,8 +120,8 @@ Canonical example: `example.config.json`.
     "base_url": "https://api.openai.com/v1",
     "api_key": "sk-replace-with-openai-key",
     "default": "gpt-4o-mini",
-    "temperature": 0,
-    "tools_method": "puru",
+    "temperature": 0.7,
+    "tools_method": "native",
     "models": [
       { "name": "gpt-4o-mini", "model": "gpt-4o-mini", "context_window": 128000 }
     ]
@@ -137,7 +137,8 @@ Important fields:
 | Field | Description |
 |---|---|
 | `lang` | UI/command language: `en` or `id` (default `en`). |
-| `model.tools_method` | Default tool protocol: `puru` (default), `native`, or `morph`. Explicit `native` remains native. |
+| `model.tools_method` | Default tool protocol: `native` (default), `puru`, or `morph`. Use `puru`/`morph` for endpoints that reject native function calling. |
+| `model.temperature` | Chat sampling temperature (default `0.7`). Explicit `0` uses the provider default. |
 | `model.models[].context_window` | Model context window for compaction budgeting. |
 | `compaction.compact_at_percent` | Trigger compaction when total request reaches this percent of context window. |
 | `compaction.keep_percent` | Keep this percent of context window as recent tail after compaction. |
@@ -269,8 +270,8 @@ Contoh kanonik: `example.config.json`.
     "base_url": "https://api.openai.com/v1",
     "api_key": "sk-replace-with-openai-key",
     "default": "gpt-4o-mini",
-    "temperature": 0,
-    "tools_method": "puru",
+    "temperature": 0.7,
+    "tools_method": "native",
     "models": [
       { "name": "gpt-4o-mini", "model": "gpt-4o-mini", "context_window": 128000 }
     ]
@@ -286,7 +287,8 @@ Field penting:
 | Field | Deskripsi |
 |---|---|
 | `lang` | Bahasa UI/command: `en` atau `id` (default `en`). |
-| `model.tools_method` | Protokol tool default: `puru` (default), `native`, atau `morph`. `native` eksplisit tetap native. |
+| `model.tools_method` | Protokol tool default: `native` (default), `puru`, atau `morph`. Pakai `puru`/`morph` untuk endpoint yang menolak native function calling. |
+| `model.temperature` | Temperature sampling chat (default `0.7`). `0` eksplisit memakai default provider. |
 | `model.models[].context_window` | Jendela konteks model untuk perhitungan compaction. |
 | `compaction.compact_at_percent` | Trigger ringkas saat total request mencapai persen ini dari context window. |
 | `compaction.keep_percent` | Simpan persen ini dari context window sebagai tail terbaru setelah ringkas. |

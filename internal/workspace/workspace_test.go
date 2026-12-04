@@ -131,6 +131,18 @@ func TestLoadBootstrap(t *testing.T) {
 	}
 }
 
+func TestHasPlaceholders(t *testing.T) {
+	if !HasPlaceholders("Name: PLACEHOLDER (optional)") {
+		t.Fatal("PLACEHOLDER must be detected")
+	}
+	if !HasPlaceholders("Name: placeholder") {
+		t.Fatal("placeholder detection must be case-insensitive")
+	}
+	if HasPlaceholders("Name: Budi\nLanguage: Indonesian") {
+		t.Fatal("filled profile must not be flagged")
+	}
+}
+
 func TestMemoryAndContextInsideMemory(t *testing.T) {
 	ws := t.TempDir()
 	if err := Ensure(ws); err != nil {

@@ -605,9 +605,9 @@ func (a *Agent) maxSteps() int {
 
 func (a *Agent) temperature() float64 {
 	if a.Config != nil {
-		return a.Config.Model.Temperature
+		return a.Config.Model.EffectiveTemperature()
 	}
-	return 0
+	return config.DefaultTemperature
 }
 
 func (a *Agent) loopDelay() time.Duration {
@@ -663,7 +663,7 @@ func (a *Agent) modelFor(opts *ProcessOptions) llms.Model {
 
 func (a *Agent) toolsMethodFor(opts *ProcessOptions) config.ToolsMethod {
 	if a == nil || a.Models == nil {
-		return config.ToolsPuru
+		return config.ToolsNative
 	}
 	name := ""
 	if opts != nil {

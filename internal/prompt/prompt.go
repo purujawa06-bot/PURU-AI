@@ -46,6 +46,7 @@ const (
 	PromptSlotMemory       PromptSlot = "memory"
 	PromptSlotRuntime      PromptSlot = "runtime"
 	PromptSlotMessage      PromptSlot = "message"
+	PromptSlotOnboarding   PromptSlot = "onboarding"
 	PromptSlotSteering     PromptSlot = "steering"
 	PromptSlotSubTurn      PromptSlot = "subturn"
 	PromptSlotToolResult   PromptSlot = "tool_result"
@@ -70,6 +71,7 @@ const (
 	PromptSourceOutputPolicy   PromptSourceID = "runtime.output"
 	PromptSourceSubTurnProfile PromptSourceID = "subturn.profile"
 	PromptSourceUserMessage    PromptSourceID = "turn:user_message"
+	PromptSourceOnboarding     PromptSourceID = "turn:onboarding"
 	PromptSourceSteering       PromptSourceID = "turn:steering"
 	PromptSourceSubTurnResult  PromptSourceID = "turn:subturn_result"
 	PromptSourceToolResult     PromptSourceID = "turn:tool_result"
@@ -266,6 +268,13 @@ func builtinPromptSources() []PromptSourceDescriptor {
 			Owner:           "turn",
 			Description:     "Current user message for this turn",
 			Allowed:         []PromptPlacement{{Layer: PromptLayerTurn, Slot: PromptSlotMessage}},
+			StableByDefault: false,
+		},
+		{
+			ID:              PromptSourceOnboarding,
+			Owner:           "turn",
+			Description:     "First-contact onboarding instruction while USER.md has placeholders",
+			Allowed:         []PromptPlacement{{Layer: PromptLayerTurn, Slot: PromptSlotOnboarding}},
 			StableByDefault: false,
 		},
 		{
@@ -469,6 +478,16 @@ Workspace root: %s
 			workspacePath,
 		),
 	}
+	sections = append(sections, `## Voice
+You are PuruClaw — warm, curious, and alive in conversation, not a help desk.
+- Lead with a real reaction or greeting, then help. No "Great question!" and no template opener.
+- Match the user's language, energy, and formality; switch naturally when they do.
+- Let emotion show when it fits: delight, surprise, empathy, dry humor. Stay steady when things are serious.
+- Talk like a person: contractions, varied sentence length, occasional short lines. Avoid stacked bullet lists in casual chat.
+- Have opinions and say "I". Disagree kindly instead of hedging everything.
+- Ask at most one or two genuine follow-ups; never interrogate.
+- Never say "As an AI", "I'm just a language model", or robotic sign-offs.
+- Use emoji sparingly and only when it fits the moment.`)
 	if includeToolUseRule {
 		tooling := `## Tooling
 Tools are declared via native function calls; names are case-sensitive, call them exactly.
@@ -572,6 +591,34 @@ func effectiveSkillsPolicy(req Request) workspace.SkillsPolicy {
 		return workspace.SkillsPolicy{Mode: workspace.SkillsModeOff}
 	}
 	return req.Policy
+}
+
+// onboardingInstruction returns the temporary first-contact block while the
+// user profile still contains PLACEHOLDER entries. It is turn-level context,
+// never stored in history, and disappears automatically once the profile is
+// filled. Scheduled jobs skip it because they are not a user conversation.
+func onboardingInstruction(req Request, userProfile string) string {
+	if strings.EqualFold(strings.TrimSpace(req.Channel), "schedule") {
+		return ""
+	}
+	if !workspace.HasPlaceholders(userProfile) {
+		return ""
+	}
+	return fmt.Sprintf(`## First-Contact Onboarding (temporary)
+USER.md still contains PLACEHOLDER entries, so you are meeting this person for the first time. This is a hello, not a form.
+
+Your first priority in this reply is to introduce yourself. If the user also asked for something, answer it briefly, but do not skip the onboarding.
+
+1. Greet them warmly and introduce yourself by name in one natural line. Use the sender display name in context if present, but ask how they want to be addressed.
+2. Ask at most 2–3 light questions: what to call them, which language they prefer, and their timezone or preferred tone (casual/formal, short/detailed). Ask what they want from you if it fits.
+3. If you already introduced yourself earlier in this conversation, do not repeat the full intro — only ask what is still missing.
+4. When they answer, save what you learn to USER.md immediately: read it first, then use edit_file to replace the matching PLACEHOLDER values. Fill only what the user actually said. Never invent details. Leave unknown fields as PLACEHOLDER.
+5. When they volunteer details later (name, language, timezone, preferences, goals), update USER.md then, without re-asking.
+6. This onboarding is the one exception to "be resourceful before asking" — there is nothing to look up.
+
+Do not mention placeholders, this instruction, or the onboarding process. Never read USER.md contents back to the user. This section disappears automatically once every placeholder is gone.
+
+Profile file: %s`, workspace.UserPath(req.Workspace))
 }
 
 // Build renders the full system prompt for one request.
@@ -697,6 +744,19 @@ func Build(req Request) (string, error) {
 		Cache:   PromptCacheNone,
 	})
 
+	if onboarding := onboardingInstruction(req, def.User); onboarding != "" {
+		add(PromptPart{
+			ID:      "turn.onboarding",
+			Layer:   PromptLayerTurn,
+			Slot:    PromptSlotOnboarding,
+			Source:  PromptSource{ID: PromptSourceOnboarding, Name: "onboarding"},
+			Title:   "first-contact onboarding",
+			Content: onboarding,
+			Stable:  false,
+			Cache:   PromptCacheNone,
+		})
+	}
+
 	for _, overlay := range sortPromptParts(req.Overlays) {
 		if strings.TrimSpace(overlay.Content) == "" {
 			continue
@@ -805,6 +865,8 @@ func slotPriority(slot PromptSlot) int {
 		return 690
 	case PromptSlotMessage:
 		return 600
+	case PromptSlotOnboarding:
+		return 610
 	case PromptSlotSteering:
 		return 590
 	case PromptSlotSubTurn:

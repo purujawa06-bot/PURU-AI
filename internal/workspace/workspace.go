@@ -155,6 +155,12 @@ func SoulPath(workspace string) string { return filepath.Join(workspace, FileSou
 // UserPath returns <workspace>/USER.md.
 func UserPath(workspace string) string { return filepath.Join(workspace, FileUser) }
 
+// HasPlaceholders reports whether content still contains template markers that
+// need to be replaced with real user details (case-insensitive PLACEHOLDER).
+func HasPlaceholders(content string) bool {
+	return strings.Contains(strings.ToUpper(content), "PLACEHOLDER")
+}
+
 // MemoryDir returns <workspace>/memory.
 func MemoryDir(workspace string) string { return filepath.Join(workspace, DirMemory) }
 

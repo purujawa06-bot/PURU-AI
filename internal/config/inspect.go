@@ -700,7 +700,7 @@ func canonicalModelConfig(mc ModelConfig) ModelConfig {
 	topProvider := mc.DefaultProvider()
 	topMethod := NormalizeToolsMethod(string(mc.ToolsMethod))
 	if topMethod != ToolsNative && topMethod != ToolsPuru && topMethod != ToolsMorph {
-		topMethod = ToolsPuru
+		topMethod = ToolsNative
 	}
 
 	entries := mc.Models
@@ -768,12 +768,18 @@ func canonicalModelConfig(mc ModelConfig) ModelConfig {
 		}
 	}
 
+	temp := mc.Temperature
+	if temp == nil {
+		t := DefaultTemperature
+		temp = &t
+	}
+
 	return ModelConfig{
 		Provider:    topProvider,
 		BaseURL:     strings.TrimSpace(mc.BaseURL),
 		APIKey:      strings.TrimSpace(mc.APIKey),
 		Default:     def,
-		Temperature: mc.Temperature,
+		Temperature: temp,
 		ToolsMethod: topMethod,
 		Models:      outEntries,
 	}

@@ -240,7 +240,7 @@ func runSetup(args []string) error {
 		allowedUsers = []int64{}
 	}
 	allowedUsers = envOrInt64List("PURU_ALLOWED_USERS", allowedUsers)
-	temperature := envOrFloat("PURU_TEMPERATURE", prev.Model.Temperature)
+	temperature := envOrFloat("PURU_TEMPERATURE", prev.Model.EffectiveTemperature())
 	restrictWorkspace := envOrBool("PURU_RESTRICT_WORKSPACE", prev.restrictWorkspaceDefault())
 	maxIterations := envOrInt("PURU_MAX_ITERATIONS", firstNonZero(prev.MaxIterations, config.DefaultMaxIterations))
 	compactAt, keepPercent := prev.CompactionPercents()
@@ -316,10 +316,10 @@ func runSetup(args []string) error {
 		apiKey = askLine(in, "API key", apiKey, provider == config.ProviderGenAI)
 		defaultModel = askLine(in, "Default model", defaultModel, true)
 		if full {
-			toolsMethod = config.NormalizeToolsMethod(askLine(in, "Tools method (native/puru/morph)", string(toolsMethod), true))
+			toolsMethod = config.NormalizeToolsMethod(askLine(in, "Tools method (native/puru/morph, default native)", string(toolsMethod), true))
 			modelNames = askStringList(in, "Models (comma-separated, name or same as wire model)", modelNames)
 			modelsFromEnvOrWizard = true
-			temperature = askFloat(in, "Temperature (0 = provider default)", temperature)
+			temperature = askFloat(in, "Temperature (0.7 default, 0 = provider default)", temperature)
 		}
 		if len(modelNames) == 0 {
 			modelNames = []string{defaultModel}

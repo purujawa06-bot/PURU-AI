@@ -97,8 +97,8 @@ func TestRunSetupKeepsExistingConfigValues(t *testing.T) {
 	if got.Model.BaseURL != "http://old.example/v1" || got.Model.Default != "old-model" || got.Model.APIKey != "old-key" {
 		t.Fatalf("model not kept: %+v", got.Model)
 	}
-	if got.Model.Temperature != 0.7 {
-		t.Fatalf("temperature not kept: %v", got.Model.Temperature)
+	if got.Model.EffectiveTemperature() != 0.7 {
+		t.Fatalf("temperature not kept: %v", got.Model.EffectiveTemperature())
 	}
 	if got.Workspace != filepath.Join(home, "old-workspace") {
 		t.Fatalf("workspace not kept: %q", got.Workspace)
@@ -240,8 +240,8 @@ func TestRunSetupEnvOverridesEveryField(t *testing.T) {
 	if len(got.TelegramAllowedUsers) != 3 || got.TelegramAllowedUsers[2] != 33 {
 		t.Fatalf("allowed users env ignored: %v", got.TelegramAllowedUsers)
 	}
-	if got.Model.Temperature != 0 {
-		t.Fatalf("temperature env ignored (0 is a real value): %v", got.Model.Temperature)
+	if got.Model.EffectiveTemperature() != 0 {
+		t.Fatalf("temperature env ignored (0 is a real value): %v", got.Model.EffectiveTemperature())
 	}
 	if got.RestrictWorkspace || got.ShowToolsPreview() {
 		t.Fatalf("boolean env ignored: %v/%v", got.RestrictWorkspace, got.ShowToolsPreview())
@@ -297,8 +297,8 @@ func TestRunSetupIgnoresInvalidEnvValues(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got.MaxIterations != 250 || got.Model.Temperature != 0.7 {
-		t.Fatalf("invalid env clobbered the file: %d/%v", got.MaxIterations, got.Model.Temperature)
+	if got.MaxIterations != 250 || got.Model.EffectiveTemperature() != 0.7 {
+		t.Fatalf("invalid env clobbered the file: %d/%v", got.MaxIterations, got.Model.EffectiveTemperature())
 	}
 	if got.RestrictWorkspace {
 		t.Fatal("invalid PURU_RESTRICT_WORKSPACE must keep the file value (false)")

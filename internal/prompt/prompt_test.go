@@ -49,6 +49,7 @@ func TestGetRendersMemory(t *testing.T) {
 		"## Care",
 		"## Context Checkpoints",
 		"## Memory Updates",
+		"## Voice",
 		"# Skills",
 		"The following skills extend your capabilities.",
 		"To use a skill, read its SKILL.md file using the read_file tool.",
@@ -67,6 +68,43 @@ func TestGetRendersMemory(t *testing.T) {
 		if strings.Contains(out, banned) {
 			t.Fatalf("banned %q must not be in prompt", banned)
 		}
+	}
+}
+
+func TestOnboardingInjectedUntilProfileFilled(t *testing.T) {
+	ws := t.TempDir()
+	if err := workspace.Ensure(ws); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Build(Request{Workspace: ws, Channel: "telegram"})
+	if err != nil {
+		t.Fatalf("template error: %v", err)
+	}
+	if !strings.Contains(out, "First-Contact Onboarding") {
+		t.Fatalf("onboarding must be injected while USER.md has placeholders")
+	}
+	if !strings.Contains(out, workspace.UserPath(ws)) {
+		t.Fatalf("onboarding must point at the USER.md path")
+	}
+
+	scheduled, err := Build(Request{Workspace: ws, Channel: "schedule"})
+	if err != nil {
+		t.Fatalf("template error: %v", err)
+	}
+	if strings.Contains(scheduled, "First-Contact Onboarding") {
+		t.Fatalf("scheduled runs must not inject onboarding")
+	}
+
+	filled := "# User\n\n## Personal Information\n\n- Name: Budi\n- Language: Indonesian\n- Timezone: Asia/Jakarta\n"
+	if err := os.WriteFile(workspace.UserPath(ws), []byte(filled), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err = Build(Request{Workspace: ws, Channel: "telegram"})
+	if err != nil {
+		t.Fatalf("template error: %v", err)
+	}
+	if strings.Contains(out, "First-Contact Onboarding") {
+		t.Fatalf("onboarding must disappear once USER.md has no placeholders")
 	}
 }
 

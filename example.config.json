@@ -5,8 +5,8 @@
     "base_url": "https://api.openai.com/v1",
     "api_key": "sk-replace-with-openai-key",
     "default": "gpt-4o-mini",
-    "temperature": 0,
-    "tools_method": "puru",
+    "temperature": 0.7,
+    "tools_method": "native",
     "models": [
       {
         "name": "gpt-4o-mini",
@@ -21,8 +21,7 @@
         "name": "gemini-flash",
         "provider": "genai",
         "model": "gemini-2.5-flash",
-        "api_key": "replace-with-gemini-api-key",
-        "tools_method": "morph"
+        "api_key": "replace-with-gemini-api-key"
       }
     ]
   },

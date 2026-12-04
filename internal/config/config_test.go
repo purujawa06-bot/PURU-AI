@@ -403,7 +403,7 @@ func TestModelCredentialInheritance(t *testing.T) {
 
 func TestToolsMethodNormalization(t *testing.T) {
 	cases := map[string]ToolsMethod{
-		"": ToolsPuru, "native": ToolsNative, "NATIVE": ToolsNative,
+		"": ToolsNative, "native": ToolsNative, "NATIVE": ToolsNative,
 		"puru": ToolsPuru, "PuruTools": ToolsPuru,
 		"morph": ToolsMorph, "morphxml": ToolsMorph,
 	}
@@ -449,6 +449,38 @@ func TestToolsMethodConfigAndInheritance(t *testing.T) {
 	}
 	if ms[2].ToolsMethod != ToolsMorph {
 		t.Fatalf("morph: %+v", ms[2])
+	}
+}
+
+func TestTemperatureDefaultAndExplicitZero(t *testing.T) {
+	p := writeCfg(t, `{"telegram_bot_token":"x","model":{"provider":"openai","base_url":"http://m/v1","model":"m"}}`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Model.EffectiveTemperature(); got != DefaultTemperature {
+		t.Fatalf("omitted temperature = %v, want %v", got, DefaultTemperature)
+	}
+
+	p = writeCfg(t, `{"telegram_bot_token":"x","model":{"provider":"openai","base_url":"http://m/v1","model":"m","temperature":0}}`)
+	c, err = Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Model.EffectiveTemperature(); got != 0 {
+		t.Fatalf("explicit temperature 0 = %v, want provider default 0", got)
+	}
+
+	norm, err := Normalize([]byte(`{"telegram_bot_token":"x","model":{"provider":"openai","base_url":"http://m/v1","model":"m"}}`), NormalizeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(norm, &m); err != nil {
+		t.Fatal(err)
+	}
+	if got := m["model"].(map[string]any)["temperature"]; got != float64(DefaultTemperature) {
+		t.Fatalf("normalized temperature = %v, want %v", got, DefaultTemperature)
 	}
 }
 
