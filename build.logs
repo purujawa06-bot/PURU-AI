@@ -1,5 +1,6 @@
 github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt
-github.com/purujawa06-bot/PURU-AI/cmd/cli
 github.com/purujawa06-bot/PURU-AI/cmd/dump-tools
+github.com/purujawa06-bot/PURU-AI/cmd/cli
 github.com/purujawa06-bot/PURU-AI
 github.com/purujawa06-bot/PURU-AI/cmd/puru
+github.com/purujawa06-bot/PURU-AI/internal/skillstate
