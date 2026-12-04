@@ -513,8 +513,11 @@ type Config struct {
 	Host string `json:"host"`
 	Port int    `json:"port"`
 	// ToolsPreview: when true (default), the bot live-displays tool calls
-	// via message edits. Pointer so unset means true.
+	// via message edits. Pointer so unset means true. Legacy; prefer ToolsPreviewMode.
 	ToolsPreview *bool `json:"tools_preview"`
+	// ToolsPreviewMode controls tool preview rendering: live|summary|off.
+	// When empty, falls back to ToolsPreview bool (true->live, false->off).
+	ToolsPreviewMode string `json:"tools_preview_mode,omitempty"`
 	// LoopDelaySeconds: pause between agent loop iterations (default 3, max 60).
 	LoopDelaySeconds int `json:"loop_delay_seconds"`
 	// ExecMemoryMB: RAM budget per exec command (default = min 64).
@@ -828,13 +831,27 @@ func (c *Config) EffectiveRecentTailBudgetFor(model string) int {
 	return b
 }
 
-// ShowToolsPreview reports whether live tool-call preview is enabled
-// (default true when unset).
-func (c *Config) ShowToolsPreview() bool {
-	if c == nil || c.ToolsPreview == nil {
-		return DefaultToolsPreview
+// ToolsPreviewModeValue returns live|summary|off, with legacy bool compatibility.
+func (c *Config) ToolsPreviewModeValue() string {
+	if c == nil {
+		return "live"
 	}
-	return *c.ToolsPreview
+	switch strings.ToLower(strings.TrimSpace(c.ToolsPreviewMode)) {
+	case "live", "summary", "off":
+		return strings.ToLower(strings.TrimSpace(c.ToolsPreviewMode))
+	}
+	if c.ToolsPreview == nil {
+		return "live"
+	}
+	if *c.ToolsPreview {
+		return "live"
+	}
+	return "off"
+}
+
+// ShowToolsPreview reports whether live tool-call preview is enabled.
+func (c *Config) ShowToolsPreview() bool {
+	return c.ToolsPreviewModeValue() != "off"
 }
 
 // LoopDelay is the pause between agent iterations.

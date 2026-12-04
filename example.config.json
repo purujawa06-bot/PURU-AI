@@ -58,5 +58,6 @@
       "active": false,
       "api_key": ""
     }
-  }
+  },
+  "tools_preview_mode": "live"
 }

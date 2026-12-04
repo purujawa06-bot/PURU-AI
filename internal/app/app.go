@@ -266,7 +266,7 @@ func isCommandChar(c byte) bool {
 
 func isCommand(s string) bool {
 	switch commandName(s) {
-	case "/help", "/menu", "/start", "/clear", "/token", "/stop", "/sched", "/skills", "/model", "/goal":
+	case "/help", "/menu", "/start", "/clear", "/token", "/stop", "/status", "/sched", "/skills", "/model", "/goal":
 		return true
 	}
 	return false
@@ -277,6 +277,8 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 	switch commandName(msg.Text) {
 	case "/start":
 		return a.handleStartCommand(ctx, msg)
+	case "/status":
+		return a.handleStatusCommand(ctx, msg)
 	case "/stop":
 		if a.stopUser(msg.From.ID) {
 			return a.safeReplyHTML(ctx, msg, m.StopStopped, true)
@@ -578,7 +580,7 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 			FirstName: msg.From.FirstName, LastName: msg.From.LastName,
 		}
 	}
-	if a.cfg != nil && a.cfg.ShowToolsPreview() {
+	if a.cfg != nil && a.cfg.ToolsPreviewModeValue() != "off" {
 		opts.OnTool = a.previewHook(ctx, msg.Chat.ID, thID)
 	}
 	opts.OnCompacting = func(start bool) {
@@ -1083,6 +1085,48 @@ func htmlEscape(s string) string {
 	return tgfmt.Escape(s)
 }
 
+func (a *App) handleStatusCommand(ctx context.Context, msg *telegram.Message) error {
+	model := "default"
+	if a != nil && a.cfg != nil {
+		if m, err := a.cfg.Model.DefaultModelName(); err == nil && m != "" {
+			model = m
+		}
+	}
+	if msg != nil && msg.From != nil {
+		if u := strings.TrimSpace(loadModelName(msg.From.ID)); u != "" {
+			model = u
+		}
+	}
+	activeSkills := []string{}
+	if a != nil && a.cfg != nil {
+		names, _ := workspace.ReadActiveSkillsFile(a.cfg.Workspace)
+		activeSkills = workspace.MergeActiveSkills(names)
+	}
+	goal := "none"
+	if msg != nil && msg.From != nil {
+		if st := loadGoalState(msg.From.ID); st != nil && strings.TrimSpace(st.Objective) != "" {
+			goal = st.Status + " (" + fmt.Sprintf("%d/%d", st.Rounds, st.MaxRounds) + ")"
+		}
+	}
+	schedCount := 0
+	if store := a.ScheduleStore(); store != nil && msg != nil && msg.Chat != nil {
+		if jobs, err := store.List(msg.Chat.ID); err == nil {
+			schedCount = len(jobs)
+		}
+	}
+	lines := []string{
+		"📌 <b>Status</b>",
+		"",
+		"<b>Model:</b> <code>" + htmlEscape(model) + "</code>",
+		"<b>Active skills:</b> <code>" + htmlEscape(fmt.Sprintf("%d", len(activeSkills))) + "</code>",
+		"<b>Goal:</b> <code>" + htmlEscape(goal) + "</code>",
+		"<b>Schedules:</b> <code>" + fmt.Sprintf("%d", schedCount) + "</code>",
+	}
+	if len(activeSkills) > 0 {
+		lines = append(lines, "<b>Skills:</b> "+htmlEscape(strings.Join(activeSkills, ", ")))
+	}
+	return a.safeReplyHTML(ctx, msg, strings.Join(lines, "\n"), true)
+}
 func (a *App) handleStartCommand(ctx context.Context, msg *telegram.Message) error {
 	name := ""
 	if msg != nil && msg.From != nil {
@@ -1221,7 +1265,7 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 	if msg.From != nil {
 		opts.User = &ai.TelegramUser{ID: msg.From.ID, Username: msg.From.Username, FirstName: msg.From.FirstName, LastName: msg.From.LastName}
 	}
-	if a.cfg != nil && a.cfg.ShowToolsPreview() {
+	if a.cfg != nil && a.cfg.ToolsPreviewModeValue() != "off" {
 		opts.OnTool = a.previewHook(ctx, msg.Chat.ID, thID)
 	}
 	opts.OnCompacting = func(start bool) {

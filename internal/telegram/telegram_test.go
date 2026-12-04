@@ -114,7 +114,7 @@ func TestSetCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmds := botCommands("en")
-	want := []string{"start", "menu", "clear", "token", "stop", "model", "goal", "sched", "skills"}
+	want := []string{"start", "menu", "clear", "token", "stop", "status", "model", "goal", "sched", "skills"}
 	if len(cmds) != len(want) {
 		t.Fatalf("menu must have %d commands, got %+v", len(want), cmds)
 	}
