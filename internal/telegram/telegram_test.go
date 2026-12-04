@@ -57,7 +57,7 @@ func TestSendMessageReturnsID(t *testing.T) {
 	api, done := fakeBot(t, "/sendMessage", `{"ok":true,"result":{"message_id":42,"date":1,"chat":{"id":8,"type":"private"},"text":"hi"}}`, 200)
 	defer done()
 	id, err := api.SendMessage(context.Background(), 8, "hi", map[string]any{
-		"parse_mode":          "Markdown",
+		"parse_mode":          "HTML",
 		"reply_to_message_id": int64(7),
 	})
 	if err != nil {
@@ -114,7 +114,7 @@ func TestSetCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmds := botCommands("en")
-	want := []string{"menu", "clear", "token", "stop", "model", "goal", "sched", "skills"}
+	want := []string{"start", "menu", "clear", "token", "stop", "model", "goal", "sched", "skills"}
 	if len(cmds) != len(want) {
 		t.Fatalf("menu must have %d commands, got %+v", len(want), cmds)
 	}
@@ -144,7 +144,7 @@ func TestConflictWrapped(t *testing.T) {
 func TestParseEntitiesWrapped(t *testing.T) {
 	api, done := fakeBot(t, "/sendMessage", `{"ok":false,"error_code":400,"description":"Bad Request: can't parse entities"}`, 200)
 	defer done()
-	_, err := api.SendMessage(context.Background(), 8, "x", map[string]any{"parse_mode": "Markdown"})
+	_, err := api.SendMessage(context.Background(), 8, "x", map[string]any{"parse_mode": "HTML"})
 	var te *TelegramError
 	if !errors.As(err, &te) {
 		t.Fatalf("expected TelegramError, got %T: %v", err, err)

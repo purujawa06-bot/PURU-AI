@@ -266,7 +266,7 @@ func isCommandChar(c byte) bool {
 
 func isCommand(s string) bool {
 	switch commandName(s) {
-	case "/help", "/menu", "/clear", "/token", "/stop", "/sched", "/skills", "/model", "/goal":
+	case "/help", "/menu", "/start", "/clear", "/token", "/stop", "/sched", "/skills", "/model", "/goal":
 		return true
 	}
 	return false
@@ -275,6 +275,8 @@ func isCommand(s string) bool {
 func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 	m := a.msg()
 	switch commandName(msg.Text) {
+	case "/start":
+		return a.handleStartCommand(ctx, msg)
 	case "/stop":
 		if a.stopUser(msg.From.ID) {
 			return a.safeReplyHTML(ctx, msg, m.StopStopped, true)
@@ -565,6 +567,9 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 	if err != nil {
 		return err
 	}
+	typingCtx, stopTyping := context.WithCancel(ctx)
+	go a.typingLoop(typingCtx, msg.Chat.ID)
+	defer stopTyping()
 
 	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", Model: loadModelName(userID)}
 	if msg.From != nil {
@@ -779,6 +784,23 @@ func (a *App) sendThinking(ctx context.Context, msg *telegram.Message) (int64, e
 		opts["reply_to_message_id"] = msg.MessageID
 	}
 	return a.tg.SendMessage(ctx, msg.Chat.ID, a.msg().Thinking, opts)
+}
+
+func (a *App) typingLoop(ctx context.Context, chatID int64) {
+	if a == nil || a.tg == nil || chatID == 0 {
+		return
+	}
+	ticker := time.NewTicker(4 * time.Second)
+	defer ticker.Stop()
+	_ = a.tg.SendChatAction(ctx, chatID, "typing")
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_ = a.tg.SendChatAction(ctx, chatID, "typing")
+		}
+	}
 }
 
 // previewHook returns an OnTool callback that live-edits the thinking message
@@ -1061,6 +1083,29 @@ func htmlEscape(s string) string {
 	return tgfmt.Escape(s)
 }
 
+func (a *App) handleStartCommand(ctx context.Context, msg *telegram.Message) error {
+	name := ""
+	if msg != nil && msg.From != nil {
+		name = strings.TrimSpace(msg.From.FirstName)
+	}
+	if name == "" {
+		name = "there"
+	}
+	name = htmlEscape(name)
+	welcome := strings.Join([]string{
+		"Halo, <b>" + name + "</b>! 👋",
+		"Aku <b>PuruClaw</b> 🦞 — asisten pribadimu di Telegram.",
+		"",
+		"Aku bisa bantu cari info di web, kelola file, jalankan perintah,",
+		"bikin pengingat, dan ingat hal-hal penting tentangmu.",
+		"",
+		"Biar kenal lebih dekat: <b>mau dipanggil apa?</b>",
+		"Dan kamu lebih nyaman ngobrol santai atau formal?",
+		"<i>(Ketik /help kapan saja untuk lihat menu.)</i>",
+	}, "\n")
+	return a.safeReplyHTML(ctx, msg, welcome, true)
+}
+
 // handleGoalCommand implements /goal: show, set, or clear the pinned task goal.
 func (a *App) handleGoalCommand(ctx context.Context, msg *telegram.Message) error {
 	m := a.msg()
@@ -1169,6 +1214,9 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 	if err != nil {
 		return err
 	}
+	typingCtx, stopTyping := context.WithCancel(ctx)
+	go a.typingLoop(typingCtx, msg.Chat.ID)
+	defer stopTyping()
 	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", Model: loadModelName(userID), TaskGoal: st.Objective}
 	if msg.From != nil {
 		opts.User = &ai.TelegramUser{ID: msg.From.ID, Username: msg.From.Username, FirstName: msg.From.FirstName, LastName: msg.From.LastName}

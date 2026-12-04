@@ -19,7 +19,9 @@
 package workspace
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -263,12 +265,37 @@ func Ensure(workspace string) error {
 			return err
 		}
 	}
+	migrateDefaultSoul(workspace)
+	migrateDefaultUser(workspace)
 	for _, dir := range []string{MemoryDir(workspace), ContextDir(workspace), SkillsDir(workspace)} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
 	}
 	return seedBuiltinSkills(workspace)
+}
+
+func migrateDefaultUser(workspace string) {
+	path := filepath.Join(workspace, FileUser)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) == "e04eeaf8ccbd971ba554af59c90825e65ceb23d8e054d97bc6149b3ed120d949" {
+		_ = os.WriteFile(path, []byte(DefaultUserMD), 0o644)
+	}
+}
+func migrateDefaultSoul(workspace string) {
+	path := filepath.Join(workspace, FileSoul)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) == "e96f5ea4c71b5c8152882b6fd3b852c256e69ccd70e6a9bf56cfad9508bbaef1" {
+		_ = os.WriteFile(path, []byte(DefaultSoulMD), 0o644)
+	}
 }
 
 // seedBuiltinSkills copies embedded builtin skills into <workspace>/skills/.

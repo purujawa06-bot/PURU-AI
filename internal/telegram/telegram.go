@@ -203,6 +203,7 @@ func (a *API) DeleteWebhook(ctx context.Context, dropPending bool) error {
 func botCommands(lang string) []telego.BotCommand {
 	if strings.ToLower(strings.TrimSpace(lang)) == "id" {
 		return []telego.BotCommand{
+			{Command: "start", Description: "Mulai percakapan"},
 			{Command: "menu", Description: "Tampilkan menu"},
 			{Command: "clear", Description: "Bersihkan riwayat dan goal"},
 			{Command: "token", Description: "Lihat penggunaan token"},
@@ -214,6 +215,7 @@ func botCommands(lang string) []telego.BotCommand {
 		}
 	}
 	return []telego.BotCommand{
+		{Command: "start", Description: "Start conversation"},
 		{Command: "menu", Description: "Show menu"},
 		{Command: "clear", Description: "Clear history and goal"},
 		{Command: "token", Description: "Show token usage"},
@@ -317,6 +319,17 @@ func (a *API) EditMessage(ctx context.Context, chatID int64, messageID int64, te
 	}
 	_, err := a.bot.EditMessageText(ctx, p)
 	return wrapErr("editMessageText", err)
+}
+
+// SendChatAction sends a chat action like "typing".
+func (a *API) SendChatAction(ctx context.Context, chatID int64, action string) error {
+	if strings.TrimSpace(action) == "" {
+		action = telego.ChatActionTyping
+	}
+	return wrapErr("sendChatAction", a.bot.SendChatAction(ctx, &telego.SendChatActionParams{
+		ChatID: telego.ChatID{ID: chatID},
+		Action: action,
+	}))
 }
 
 // SendFile sends data as a document with a caption.
