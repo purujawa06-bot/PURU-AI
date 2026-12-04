@@ -512,10 +512,11 @@ func TestFetchDirectHTML(t *testing.T) {
 	allowPrivateFetchHost = true
 	defer func() { allowPrivateFetchHost = old }()
 
-	text, err := runWebFetch(context.Background(), srv.URL, "html", 1, 100)
+	out, err := runWebFetch(context.Background(), srv.URL, "html", 1, 100)
 	if err != nil {
 		t.Fatalf("runWebFetch html error: %v", err)
 	}
+	text, _ := out["content"].(string)
 	if !strings.Contains(text, "<h1>Hi</h1>") {
 		t.Fatalf("html mentah hilang: %q", text)
 	}
@@ -532,17 +533,19 @@ func TestFetchDirectPagination(t *testing.T) {
 	allowPrivateFetchHost = true
 	defer func() { allowPrivateFetchHost = old }()
 
-	text, err := runWebFetch(context.Background(), srv.URL, "text", 1, 100)
+	out, err := runWebFetch(context.Background(), srv.URL, "text", 1, 100)
 	if err != nil {
 		t.Fatalf("runWebFetch error: %v", err)
 	}
+	text, _ := out["content"].(string)
 	if !strings.Contains(text, "call web_fetch again with section text start_line 101") {
 		t.Fatalf("penanda paginasi salah: %q", text[len(text)-200:])
 	}
-	text2, err := runWebFetch(context.Background(), srv.URL, "text", 101, 100)
+	out2, err := runWebFetch(context.Background(), srv.URL, "text", 101, 100)
 	if err != nil {
 		t.Fatalf("page 2 error: %v", err)
 	}
+	text2, _ := out2["content"].(string)
 	if got := strings.Count(text2, "lorem ipsum dolor"); got != 100 {
 		t.Fatalf("page 2 lines = %d, want 100", got)
 	}
