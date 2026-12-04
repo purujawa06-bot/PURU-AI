@@ -305,7 +305,7 @@ func runExec(parent context.Context, dir, command string, timeoutSec, memMB int,
 	}()
 
 	if background {
-		return map[string]any{"success": true, "sessionId": sessionID, "status": "running"}, nil
+		return map[string]any{"ok": true, "sessionId": sessionID, "status": "running"}, nil
 	}
 
 	// Wait for completion if not background. /stop (parent ctx cancel) also
