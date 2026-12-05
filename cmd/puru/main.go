@@ -292,11 +292,11 @@ func runSetup(args []string) error {
 		if o.full {
 			hint("--full: every field is asked, Enter keeps the default")
 		} else {
-			full = askBool(in, "Full setup (ask every field)?", true)
+			full = askBool(in, "Full setup (ask every field)?", false)
 			if full {
 				hint("full: every field is asked, Enter keeps the default")
 			} else {
-				hint("minimal: required fields only, defaults for the rest")
+				hint("minimal: only Telegram bot token is required now; set model later via Telegram /settings")
 			}
 		}
 
@@ -306,30 +306,30 @@ func runSetup(args []string) error {
 			allowedUsers = askInt64List(in, "Allowed user IDs (comma-separated, empty = everyone allowed)", allowedUsers)
 		}
 
-		section("Model")
-		provider = config.NormalizeModelProvider(askLine(in, "Provider (openai/genai)", string(provider), true))
-		if provider == config.ProviderOpenAI {
-			baseURL = askLine(in, "Base URL", baseURL, true)
-		} else {
-			baseURL = askLine(in, "Base URL (optional)", baseURL, false)
-		}
-		apiKey = askLine(in, "API key", apiKey, provider == config.ProviderGenAI)
-		defaultModel = askLine(in, "Default model", defaultModel, true)
 		if full {
+			section("Model")
+			provider = config.NormalizeModelProvider(askLine(in, "Provider (openai/genai)", string(provider), true))
+			if provider == config.ProviderOpenAI {
+				baseURL = askLine(in, "Base URL", baseURL, true)
+			} else {
+				baseURL = askLine(in, "Base URL (optional)", baseURL, false)
+			}
+			apiKey = askLine(in, "API key", apiKey, provider == config.ProviderGenAI)
+			defaultModel = askLine(in, "Default model", defaultModel, true)
 			toolsMethod = config.NormalizeToolsMethod(askLine(in, "Tools method (native/puru/morph, default native)", string(toolsMethod), true))
 			modelNames = askStringList(in, "Models (comma-separated, name or same as wire model)", modelNames)
 			modelsFromEnvOrWizard = true
 			temperature = askFloat(in, "Temperature (0.7 default, 0 = provider default)", temperature)
-		}
-		if len(modelNames) == 0 {
-			modelNames = []string{defaultModel}
-		}
-		if !containsFold(modelNames, defaultModel) {
-			modelNames = append([]string{defaultModel}, modelNames...)
+			if len(modelNames) == 0 {
+				modelNames = []string{defaultModel}
+			}
+			if !containsFold(modelNames, defaultModel) {
+				modelNames = append([]string{defaultModel}, modelNames...)
+			}
 		}
 
 		section("Workspace")
-		workspace = askLine(in, "Workspace directory", workspace, true)
+		workspace = askLine(in, "Workspace directory", workspace, firstNonEmpty(prev.Workspace, filepath.Join(config.DefaultDir(), "workspace")))
 		if full {
 			restrictWorkspace = askBool(in, "Restrict file/exec access to the workspace?", restrictWorkspace)
 		}
@@ -370,45 +370,74 @@ func runSetup(args []string) error {
 	if strings.TrimSpace(token) == "" {
 		return errors.New("telegram_bot_token is required (env TELEGRAM_BOT_TOKEN)")
 	}
-	provider = config.NormalizeModelProvider(string(provider))
-	if provider != config.ProviderOpenAI && provider != config.ProviderGenAI {
-		return fmt.Errorf("model.provider must be openai or genai (got %q)", provider)
+	modelEnvSet := strings.TrimSpace(os.Getenv("PURU_PROVIDER")) != "" ||
+		strings.TrimSpace(os.Getenv("PURU_BASE_URL")) != "" ||
+		strings.TrimSpace(os.Getenv("PURU_API_KEY")) != "" ||
+		strings.TrimSpace(os.Getenv("PURU_MODEL")) != "" ||
+		strings.TrimSpace(os.Getenv("PURU_DEFAULT_MODEL")) != "" ||
+		strings.TrimSpace(os.Getenv("PURU_MODELS")) != ""
+	prevHasModel := hasPrev && (prev.ModelConfigured() || strings.TrimSpace(prev.Model.BaseURL) != "" || strings.TrimSpace(prev.Model.APIKey) != "" || strings.TrimSpace(prev.Model.Default) != "" || strings.TrimSpace(prev.Model.Model) != "" || len(prev.Model.Models) > 0)
+	configureModel := full || modelEnvSet || prevHasModel
+	// For a fresh token-only setup, don't force model validation.
+	if !full && !modelEnvSet && !prevHasModel {
+		configureModel = false
 	}
-	if provider == config.ProviderOpenAI && strings.TrimSpace(baseURL) == "" {
-		return errors.New("model.base_url is required for openai (env PURU_BASE_URL)")
-	}
-	if strings.TrimSpace(defaultModel) == "" {
-		return errors.New("model.default/model is required (env PURU_DEFAULT_MODEL or PURU_MODEL)")
-	}
-	if provider == config.ProviderGenAI && strings.TrimSpace(apiKey) == "" {
-		return errors.New("model.api_key is required for genai (env PURU_API_KEY)")
-	}
-	toolsMethod = config.NormalizeToolsMethod(string(toolsMethod))
-	switch toolsMethod {
-	case config.ToolsNative, config.ToolsPuru, config.ToolsMorph:
-	default:
-		return fmt.Errorf("model.tools_method must be native, puru, or morph (got %q)", toolsMethod)
+	strictModel := full || modelEnvSet || (hasPrev && prev.ModelConfigured())
+	if configureModel && strictModel {
+		provider = config.NormalizeModelProvider(string(provider))
+		if provider != config.ProviderOpenAI && provider != config.ProviderGenAI {
+			return fmt.Errorf("model.provider must be openai or genai (got %q)", provider)
+		}
+		if provider == config.ProviderOpenAI && strings.TrimSpace(baseURL) == "" {
+			return errors.New("model.base_url is required for openai (env PURU_BASE_URL)")
+		}
+		if strings.TrimSpace(defaultModel) == "" {
+			return errors.New("model.default/model is required (env PURU_DEFAULT_MODEL or PURU_MODEL)")
+		}
+		if provider == config.ProviderGenAI && strings.TrimSpace(apiKey) == "" {
+			return errors.New("model.api_key is required for genai (env PURU_API_KEY)")
+		}
+		toolsMethod = config.NormalizeToolsMethod(string(toolsMethod))
+		switch toolsMethod {
+		case config.ToolsNative, config.ToolsPuru, config.ToolsMorph:
+		default:
+			return fmt.Errorf("model.tools_method must be native, puru, or morph (got %q)", toolsMethod)
+		}
+	} else {
+		provider = config.NormalizeModelProvider(string(provider))
+		toolsMethod = config.NormalizeToolsMethod(string(toolsMethod))
+		if !strictModel {
+			// Draft: keep only values that were actually set; don't invent a model name.
+			if !modelEnvSet && strings.TrimSpace(prev.Model.Default) == "" && strings.TrimSpace(prev.Model.Model) == "" && len(prev.Model.Models) == 0 {
+				defaultModel = ""
+				modelNames = nil
+			}
+		}
 	}
 
 	modelEntries := make([]any, 0, len(modelNames))
-	if !modelsFromEnvOrWizard && len(prev.Model.Models) > 0 {
-		for _, e := range prev.Model.Models {
-			modelEntries = append(modelEntries, config.CanonicalModelEntry(e, provider, baseURL, apiKey, toolsMethod))
-		}
-	} else {
-		for _, n := range modelNames {
-			n = strings.TrimSpace(n)
-			if n == "" {
-				continue
+	if configureModel {
+		if !modelsFromEnvOrWizard && len(prev.Model.Models) > 0 {
+			for _, e := range prev.Model.Models {
+				modelEntries = append(modelEntries, config.CanonicalModelEntry(e, provider, baseURL, apiKey, toolsMethod))
 			}
-			modelEntries = append(modelEntries, map[string]any{"name": n, "model": n})
+		} else {
+			for _, n := range modelNames {
+				n = strings.TrimSpace(n)
+				if n == "" {
+					continue
+				}
+				modelEntries = append(modelEntries, map[string]any{"name": n, "model": n})
+			}
 		}
-	}
-	if len(modelEntries) == 0 {
-		modelEntries = []any{map[string]any{"name": strings.TrimSpace(defaultModel), "model": strings.TrimSpace(defaultModel)}}
-	}
-	if !modelEntriesContainName(modelEntries, defaultModel) {
-		modelEntries = append([]any{map[string]any{"name": strings.TrimSpace(defaultModel), "model": strings.TrimSpace(defaultModel)}}, modelEntries...)
+		if strings.TrimSpace(defaultModel) != "" {
+			if len(modelEntries) == 0 {
+				modelEntries = []any{map[string]any{"name": strings.TrimSpace(defaultModel), "model": strings.TrimSpace(defaultModel)}}
+			}
+			if !modelEntriesContainName(modelEntries, defaultModel) {
+				modelEntries = append([]any{map[string]any{"name": strings.TrimSpace(defaultModel), "model": strings.TrimSpace(defaultModel)}}, modelEntries...)
+			}
+		}
 	}
 	if compactAt <= 0 {
 		compactAt = config.DefaultCompactAtPercent
@@ -434,10 +463,9 @@ func runSetup(args []string) error {
 	if goalMaxStalls <= 0 {
 		goalMaxStalls = config.DefaultGoalMaxStalls
 	}
-	cfg := map[string]any{
-		"telegram_bot_token":     strings.TrimSpace(token),
-		"telegram_allowed_users": allowedUsers,
-		"model": map[string]any{
+	modelCfg := map[string]any{}
+	if configureModel {
+		modelCfg = map[string]any{
 			"provider":     string(provider),
 			"base_url":     strings.TrimSpace(baseURL),
 			"api_key":      strings.TrimSpace(apiKey),
@@ -445,10 +473,15 @@ func runSetup(args []string) error {
 			"temperature":  temperature,
 			"tools_method": string(toolsMethod),
 			"models":       modelEntries,
-		},
-		"workspace":          strings.TrimSpace(workspace),
-		"restrict_workspace": restrictWorkspace,
-		"max_iterations":     maxIterations,
+		}
+	}
+	cfg := map[string]any{
+		"telegram_bot_token":     strings.TrimSpace(token),
+		"telegram_allowed_users": allowedUsers,
+		"model":                  modelCfg,
+		"workspace":              strings.TrimSpace(workspace),
+		"restrict_workspace":     restrictWorkspace,
+		"max_iterations":         maxIterations,
 		"compaction": map[string]any{
 			"compact_at_percent": compactAt,
 			"keep_percent":       keepPercent,
@@ -483,14 +516,26 @@ func runSetup(args []string) error {
 	// Preview what will be written; advanced fields appear in full setup only.
 	rows := [][2]string{
 		{"telegram token", maskSecret(token)},
-		{"telegram users", userIDsText(allowedUsers)},
-		{"provider", string(provider)},
-		{"model default", strings.TrimSpace(defaultModel)},
-		{"tools method", string(toolsMethod)},
-		{"models", strings.Join(modelNames, ", ")},
-		{"base_url", strings.TrimSpace(baseURL)},
-		{"api_key", maskSecret(apiKey)},
 		{"workspace", strings.TrimSpace(workspace)},
+	}
+	if configureModel {
+		rows = append([][2]string{
+			{"telegram token", maskSecret(token)},
+			{"telegram users", userIDsText(allowedUsers)},
+			{"provider", string(provider)},
+			{"model default", strings.TrimSpace(defaultModel)},
+			{"tools method", string(toolsMethod)},
+			{"models", strings.Join(modelNames, ", ")},
+			{"base_url", strings.TrimSpace(baseURL)},
+			{"api_key", maskSecret(apiKey)},
+			{"workspace", strings.TrimSpace(workspace)},
+		})
+	} else {
+		rows = [][2]string{
+			{"telegram token", maskSecret(token)},
+			{"workspace", strings.TrimSpace(workspace)},
+			{"model", "(belum diset — atur via Telegram /settings)"},
+		}
 	}
 	if full {
 		rows = append(rows,
@@ -534,7 +579,11 @@ func runSetup(args []string) error {
 	if path != config.DefaultPath() {
 		next = "puru gateway --config " + path
 	}
-	done("Config saved: "+path, next)
+	if !configureModel {
+		done("Config saved: "+path, next, "Lalu buka Telegram → /start → /settings untuk mengisi model AI")
+	} else {
+		done("Config saved: "+path, next)
+	}
 	return nil
 }
 
@@ -871,20 +920,30 @@ func runGateway(args []string) error {
 	logConfigWarnings(cfg)
 	hc := &http.Client{}
 
-	reg, err := ai.NewModelRegistry(cfg, hc)
-	if err != nil {
-		return fmt.Errorf("ai model: %w", err)
+	var reg *ai.ModelRegistry
+	if cfg.ModelConfigured() {
+		r, err := ai.NewModelRegistry(cfg, hc)
+		if err != nil {
+			return fmt.Errorf("ai model: %w", err)
+		}
+		reg = r
+	} else {
+		log.Printf("model: not configured (set it via Telegram /settings or config file)")
 	}
-	llm := reg.Default()
 	histStore := history.New(cfg.HistoryDir())
 	memSvc := memory.New(cfg.Workspace)
-	memSvc.Model = llm
 	tg, err := telegram.New(cfg.TelegramBotToken, hc)
 	if err != nil {
 		return fmt.Errorf("telegram: %w", err)
 	}
-	agentSvc := &ai.Agent{Client: llm, Models: reg, Config: cfg, HTTP: hc, Telegram: tg}
+	agentSvc := &ai.Agent{Config: cfg, HTTP: hc, Telegram: tg}
+	if reg != nil {
+		agentSvc.Client = reg.Default()
+		agentSvc.Models = reg
+		memSvc.Model = reg.Default()
+	}
 	appSvc := app.New(cfg, tg, histStore, agentSvc, memSvc)
+	appSvc.SetHTTPClient(hc)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

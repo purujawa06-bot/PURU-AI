@@ -41,20 +41,30 @@ func main() {
 
 	hc := &http.Client{} // No timeout, let the API decide
 
-	reg, err := ai.NewModelRegistry(cfg, hc)
-	if err != nil {
-		log.Fatalf("ai model: %v", err)
+	var reg *ai.ModelRegistry
+	if cfg.ModelConfigured() {
+		r, err := ai.NewModelRegistry(cfg, hc)
+		if err != nil {
+			log.Fatalf("ai model: %v", err)
+		}
+		reg = r
+	} else {
+		log.Printf("model: not configured (set it via Telegram /settings or config file)")
 	}
-	llm := reg.Default()
 	histStore := history.New(cfg.HistoryDir())
 	memSvc := memory.New(cfg.Workspace)
-	memSvc.Model = llm
 	tg, err := telegram.New(cfg.TelegramBotToken, hc)
 	if err != nil {
 		log.Fatalf("telegram: %v", err)
 	}
-	agentSvc := &ai.Agent{Client: llm, Models: reg, Config: cfg, HTTP: hc, Telegram: tg}
+	agentSvc := &ai.Agent{Config: cfg, HTTP: hc, Telegram: tg}
+	if reg != nil {
+		agentSvc.Client = reg.Default()
+		agentSvc.Models = reg
+		memSvc.Model = reg.Default()
+	}
 	appSvc := app.New(cfg, tg, histStore, agentSvc, memSvc)
+	appSvc.SetHTTPClient(hc)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

@@ -152,8 +152,9 @@ func TestRunSetupFreshConfigUsesBuiltInDefaults(t *testing.T) {
 	if got.TelegramBotToken != "222:new-token" {
 		t.Fatalf("unexpected token: %q", got.TelegramBotToken)
 	}
-	if got.Model.BaseURL != "https://api.openai.com/v1" || got.Model.Default != "gpt-4o-mini" {
-		t.Fatalf("unexpected model defaults: %+v", got.Model)
+	// Default setup is token-only: model is configured later via /settings.
+	if got.ModelConfigured() {
+		t.Fatalf("fresh minimal setup should not configure model: %+v", got.Model)
 	}
 	if got.Workspace != filepath.Join(home, ".puru", "workspace") {
 		t.Fatalf("unexpected workspace: %q", got.Workspace)

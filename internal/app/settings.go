@@ -1,0 +1,645 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/purujawa06-bot/PURU-AI/internal/ai"
+	"github.com/purujawa06-bot/PURU-AI/internal/config"
+	"github.com/purujawa06-bot/PURU-AI/internal/telegram"
+)
+
+const (
+	cbSettingsMenu       = "st:menu"
+	cbSettingsClose      = "st:close"
+	cbSettingsRefresh    = "st:refresh"
+	cbSettingsCatModel   = "st:cat:model"
+	cbSettingsCatAccess  = "st:cat:access"
+	cbSettingsCatGeneral = "st:cat:general"
+)
+
+func (a *App) handleSettingsCommand(ctx context.Context, msg *telegram.Message) error {
+	if isGroupChat(msg.Chat.Type) {
+		return a.safeReplyHTML(ctx, msg, a.msg().SettingsNotPrivate, true)
+	}
+	text, markup := a.renderSettingsMenu()
+	return a.sendOrEditSettings(ctx, msg.Chat.ID, 0, text, markup)
+}
+
+func (a *App) sendSettingsPrompt(ctx context.Context, msg *telegram.Message, text string) error {
+	if a.tg == nil {
+		return nil
+	}
+	_, err := a.tg.SendMessageWithMarkup(ctx, msg.Chat.ID, text, a.settingsMainButtons())
+	return err
+}
+
+func (a *App) settingsMainButtons() *telegram.InlineKeyboard {
+	return &telegram.InlineKeyboard{Rows: [][]telegram.Button{
+		{{Text: "⚙️ Settings", Data: cbSettingsMenu}},
+	}}
+}
+
+func (a *App) handleCallback(ctx context.Context, cb *telegram.CallbackQuery) error {
+	if cb == nil || cb.From == nil || cb.Chat == nil {
+		return nil
+	}
+	// Access check.
+	if a.cfg != nil && !a.cfg.IsUserAllowed(cb.From.ID) {
+		_ = a.tg.AnswerCallback(ctx, cb.ID, "Access denied", true)
+		return nil
+	}
+	if isGroupChat(cb.Chat.Type) {
+		_ = a.tg.AnswerCallback(ctx, cb.ID, "Use settings in private chat", true)
+		return nil
+	}
+	data := strings.TrimSpace(cb.Data)
+	var (
+		text   string
+		markup *telegram.InlineKeyboard
+		alert  string
+	)
+	switch {
+	case data == cbSettingsClose:
+		_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)
+		if cb.MessageID > 0 {
+			_ = a.tg.EditMessageWithMarkup(ctx, cb.Chat.ID, cb.MessageID, a.msg().SettingsClosed, nil)
+		}
+		return nil
+	case data == cbSettingsMenu || data == cbSettingsRefresh || data == "st:back:menu":
+		text, markup = a.renderSettingsMenu()
+	case data == cbSettingsCatModel || data == "st:back:model":
+		text, markup = a.renderModelMenu()
+	case data == cbSettingsCatAccess:
+		text, markup = a.renderAccessMenu()
+	case data == cbSettingsCatGeneral || data == "st:back:general":
+		text, markup = a.renderGeneralMenu()
+	case data == "st:field:model.provider.openai":
+		alert = a.applyQuickSetting(ctx, cb, func(cfg *config.Config) error { cfg.Model.Provider = config.ProviderOpenAI; return nil })
+		text, markup = a.renderModelMenu()
+	case data == "st:field:model.provider.genai":
+		alert = a.applyQuickSetting(ctx, cb, func(cfg *config.Config) error { cfg.Model.Provider = config.ProviderGenAI; return nil })
+		text, markup = a.renderModelMenu()
+	case data == "st:field:model.tools.native":
+		alert = a.applyQuickSetting(ctx, cb, func(cfg *config.Config) error { cfg.Model.ToolsMethod = config.ToolsNative; return nil })
+		text, markup = a.renderModelMenu()
+	case data == "st:field:model.tools.puru":
+		alert = a.applyQuickSetting(ctx, cb, func(cfg *config.Config) error { cfg.Model.ToolsMethod = config.ToolsPuru; return nil })
+		text, markup = a.renderModelMenu()
+	case data == "st:field:model.tools.morph":
+		alert = a.applyQuickSetting(ctx, cb, func(cfg *config.Config) error { cfg.Model.ToolsMethod = config.ToolsMorph; return nil })
+		text, markup = a.renderModelMenu()
+	case data == "st:field:general.lang.en":
+		alert = a.applyQuickSetting(ctx, cb, func(cfg *config.Config) error { cfg.Lang = "en"; return nil })
+		text, markup = a.renderGeneralMenu()
+	case data == "st:field:general.lang.id":
+		alert = a.applyQuickSetting(ctx, cb, func(cfg *config.Config) error { cfg.Lang = "id"; return nil })
+		text, markup = a.renderGeneralMenu()
+	case data == "st:tog:tools_preview":
+		alert = a.applyQuickSetting(ctx, cb, func(cfg *config.Config) error {
+			v := !cfg.ShowToolsPreview()
+			cfg.ToolsPreview = &v
+			return nil
+		})
+		text, markup = a.renderGeneralMenu()
+	case data == "st:field:model.base_url":
+		a.setPending(cb.From.ID, pendingSetting{Kind: pendingModelBaseURL, ChatID: cb.Chat.ID, MessageID: cb.MessageID})
+		text, markup = a.renderAskInput("Base URL", a.getCfg().Model.BaseURL, "st:back:model")
+	case data == "st:field:model.api_key":
+		a.setPending(cb.From.ID, pendingSetting{Kind: pendingModelAPIKey, ChatID: cb.Chat.ID, MessageID: cb.MessageID})
+		text, markup = a.renderAskInput("API Key", maskSecret(a.getCfg().Model.APIKey), "st:back:model")
+	case data == "st:field:model.default":
+		a.setPending(cb.From.ID, pendingSetting{Kind: pendingModelDefault, ChatID: cb.Chat.ID, MessageID: cb.MessageID})
+		text, markup = a.renderAskInput("Default model (name=model id)", a.getCfg().Model.Default, "st:back:model")
+	case data == "st:field:model.temperature":
+		a.setPending(cb.From.ID, pendingSetting{Kind: pendingModelTemperature, ChatID: cb.Chat.ID, MessageID: cb.MessageID})
+		text, markup = a.renderAskInput("Temperature (0.7 default, 0 = provider default)", fmt.Sprintf("%v", a.getCfg().Model.EffectiveTemperature()), "st:back:model")
+	case data == "st:field:access.add":
+		a.setPending(cb.From.ID, pendingSetting{Kind: pendingAllowedUserAdd, ChatID: cb.Chat.ID, MessageID: cb.MessageID})
+		text, markup = a.renderAskInput("Tambah user ID Telegram (angka)", "", "st:cat:access")
+	case data == "st:field:access.add_me":
+		alert = a.applyQuickSetting(ctx, cb, func(cfg *config.Config) error {
+			id := cb.From.ID
+			for _, x := range cfg.TelegramAllowedUsers {
+				if x == id {
+					return nil
+				}
+			}
+			cfg.TelegramAllowedUsers = append(cfg.TelegramAllowedUsers, id)
+			return nil
+		})
+		text, markup = a.renderAccessMenu()
+	case data == "st:field:access.clear":
+		alert = a.applyQuickSetting(ctx, cb, func(cfg *config.Config) error { cfg.TelegramAllowedUsers = []int64{}; return nil })
+		text, markup = a.renderAccessMenu()
+	case data == "st:field:general.timezone":
+		a.setPending(cb.From.ID, pendingSetting{Kind: pendingTimezone, ChatID: cb.Chat.ID, MessageID: cb.MessageID})
+		text, markup = a.renderAskInput("Timezone IANA (contoh Asia/Jakarta)", a.getCfg().EffectiveTimezone(), "st:back:general")
+	default:
+		if strings.HasPrefix(data, "st:field:access.del:") {
+			idStr := strings.TrimPrefix(data, "st:field:access.del:")
+			id, _ := strconv.ParseInt(idStr, 10, 64)
+			alert = a.applyQuickSetting(ctx, cb, func(cfg *config.Config) error {
+				out := make([]int64, 0, len(cfg.TelegramAllowedUsers))
+				for _, x := range cfg.TelegramAllowedUsers {
+					if x != id {
+						out = append(out, x)
+					}
+				}
+				cfg.TelegramAllowedUsers = out
+				return nil
+			})
+			text, markup = a.renderAccessMenu()
+		} else {
+			_ = a.tg.AnswerCallback(ctx, cb.ID, a.msg().SettingsUnknown, true)
+			return nil
+		}
+	}
+
+	if alert != "" {
+		_ = a.tg.AnswerCallback(ctx, cb.ID, alert, true)
+	} else {
+		_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)
+	}
+	if cb.MessageID > 0 {
+		return a.tg.EditMessageWithMarkup(ctx, cb.Chat.ID, cb.MessageID, text, markup)
+	}
+	_, err := a.tg.SendMessageWithMarkup(ctx, cb.Chat.ID, text, markup)
+	return err
+}
+
+func (a *App) renderSettingsMenu() (string, *telegram.InlineKeyboard) {
+	cfg := a.getCfg()
+	m := a.msg()
+	modelStatus := "⚠️ not configured"
+	if cfg.ModelConfigured() {
+		prov := string(cfg.Model.DefaultProvider())
+		def := strings.TrimSpace(cfg.Model.Default)
+		if def == "" {
+			def = strings.TrimSpace(cfg.Model.Model)
+		}
+		modelStatus = "✅ " + def + " (" + prov + ")"
+	}
+	access := "⚠️ empty (all users allowed)"
+	if n := len(cfg.TelegramAllowedUsers); n > 0 {
+		access = fmt.Sprintf("✅ %d user(s)", n)
+	}
+	general := fmt.Sprintf("%s · %s", cfg.Language(), cfg.EffectiveTimezone())
+	preview := "off"
+	if cfg.ShowToolsPreview() {
+		preview = "on"
+	}
+	general += " · preview " + preview
+
+	var b strings.Builder
+	b.WriteString(m.SettingsTitle + "\n")
+	b.WriteString("────────────────\n")
+	b.WriteString("🤖 Model: " + htmlEscape(modelStatus) + "\n")
+	b.WriteString("👤 Access: " + htmlEscape(access) + "\n")
+	b.WriteString("🌐 General: " + htmlEscape(general) + "\n")
+	b.WriteString("────────────────\n")
+	if len(cfg.TelegramAllowedUsers) == 0 {
+		b.WriteString("⚠️ Allowlist kosong: siapa pun yang menemukan bot ini bisa membuka settings. Tambahkan ID Anda.\n")
+	}
+	if cfg.FromEnv {
+		b.WriteString("\n" + m.SettingsReadOnly)
+	}
+
+	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{
+		{{Text: "🤖 Model", Data: cbSettingsCatModel}, {Text: "👤 Access", Data: cbSettingsCatAccess}},
+		{{Text: "🌐 General", Data: cbSettingsCatGeneral}, {Text: "🔄 Refresh", Data: cbSettingsRefresh}},
+		{{Text: "✖️ Close", Data: cbSettingsClose}},
+	}}
+	return b.String(), kb
+}
+
+func (a *App) renderModelMenu() (string, *telegram.InlineKeyboard) {
+	cfg := a.getCfg()
+	m := a.msg()
+	provider := string(cfg.Model.DefaultProvider())
+	baseURL := cfg.Model.BaseURL
+	if strings.TrimSpace(baseURL) == "" {
+		baseURL = "(empty)"
+	}
+	apiKey := maskSecret(cfg.Model.APIKey)
+	if strings.TrimSpace(apiKey) == "" {
+		apiKey = "(empty)"
+	}
+	def := cfg.Model.Default
+	if strings.TrimSpace(def) == "" {
+		def = cfg.Model.Model
+	}
+	if strings.TrimSpace(def) == "" {
+		def = "(empty)"
+	}
+	method := string(config.NormalizeToolsMethod(string(cfg.Model.ToolsMethod)))
+	temp := fmt.Sprintf("%v", cfg.Model.EffectiveTemperature())
+
+	var b strings.Builder
+	b.WriteString(m.SettingsTitle + " — Model\n")
+	b.WriteString("────────────────\n")
+	b.WriteString("Provider: <code>" + htmlEscape(provider) + "</code>\n")
+	b.WriteString("Base URL: <code>" + htmlEscape(baseURL) + "</code>\n")
+	b.WriteString("API Key: <code>" + htmlEscape(apiKey) + "</code>\n")
+	b.WriteString("Default: <code>" + htmlEscape(def) + "</code>\n")
+	b.WriteString("Tools: <code>" + htmlEscape(method) + "</code>\n")
+	b.WriteString("Temperature: <code>" + htmlEscape(temp) + "</code>\n")
+	if cfg.ModelConfigured() {
+		b.WriteString("\nStatus: ✅ configured")
+	} else {
+		b.WriteString("\nStatus: ⚠️ not configured (need provider+model+key/base_url)")
+	}
+	if cfg.FromEnv {
+		b.WriteString("\n\n" + m.SettingsReadOnly)
+	}
+
+	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{
+		{{Text: "Provider: OpenAI", Data: "st:field:model.provider.openai"}, {Text: "Provider: GenAI", Data: "st:field:model.provider.genai"}},
+		{{Text: "Base URL", Data: "st:field:model.base_url"}, {Text: "API Key", Data: "st:field:model.api_key"}},
+		{{Text: "Default model", Data: "st:field:model.default"}, {Text: "Temperature", Data: "st:field:model.temperature"}},
+		{{Text: "Tools: native", Data: "st:field:model.tools.native"}, {Text: "Tools: puru", Data: "st:field:model.tools.puru"}, {Text: "Tools: morph", Data: "st:field:model.tools.morph"}},
+		{{Text: "⬅ Back", Data: cbSettingsMenu}, {Text: "✖️ Close", Data: cbSettingsClose}},
+	}}
+	return b.String(), kb
+}
+
+func (a *App) renderAccessMenu() (string, *telegram.InlineKeyboard) {
+	cfg := a.getCfg()
+	m := a.msg()
+	var b strings.Builder
+	b.WriteString(m.SettingsTitle + " — Access\n")
+	b.WriteString("────────────────\n")
+	if len(cfg.TelegramAllowedUsers) == 0 {
+		b.WriteString("Allowlist: <b>empty</b> (all users allowed)\n")
+		b.WriteString("⚠️ Tambahkan ID Telegram Anda agar settings aman.\n")
+	} else {
+		b.WriteString("Allowlist:\n")
+		for _, id := range cfg.TelegramAllowedUsers {
+			b.WriteString("• <code>" + strconv.FormatInt(id, 10) + "</code>\n")
+		}
+	}
+	if cfg.FromEnv {
+		b.WriteString("\n" + m.SettingsReadOnly)
+	}
+
+	rows := [][]telegram.Button{
+		{{Text: "➕ Add ID", Data: "st:field:access.add"}, {Text: "➕ Add my ID", Data: "st:field:access.add_me"}},
+	}
+	// Delete buttons (max 6 shown to keep message compact)
+	limit := len(cfg.TelegramAllowedUsers)
+	if limit > 6 {
+		limit = 6
+	}
+	for i := 0; i < limit; i++ {
+		id := cfg.TelegramAllowedUsers[i]
+		rows = append(rows, []telegram.Button{{Text: "🗑 Remove " + strconv.FormatInt(id, 10), Data: "st:field:access.del:" + strconv.FormatInt(id, 10)}})
+	}
+	if len(cfg.TelegramAllowedUsers) > 0 {
+		rows = append(rows, []telegram.Button{{Text: "🧹 Clear all", Data: "st:field:access.clear"}})
+	}
+	rows = append(rows, []telegram.Button{{Text: "⬅ Back", Data: cbSettingsMenu}, {Text: "✖️ Close", Data: cbSettingsClose}})
+	return b.String(), &telegram.InlineKeyboard{Rows: rows}
+}
+
+func (a *App) renderGeneralMenu() (string, *telegram.InlineKeyboard) {
+	cfg := a.getCfg()
+	m := a.msg()
+	preview := "OFF"
+	if cfg.ShowToolsPreview() {
+		preview = "ON"
+	}
+	var b strings.Builder
+	b.WriteString(m.SettingsTitle + " — General\n")
+	b.WriteString("────────────────\n")
+	b.WriteString("Language: <code>" + htmlEscape(cfg.Language()) + "</code>\n")
+	b.WriteString("Timezone: <code>" + htmlEscape(cfg.EffectiveTimezone()) + "</code>\n")
+	b.WriteString("Tools preview: <code>" + htmlEscape(preview) + "</code>\n")
+	if cfg.FromEnv {
+		b.WriteString("\n" + m.SettingsReadOnly)
+	}
+	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{
+		{{Text: "Lang: EN", Data: "st:field:general.lang.en"}, {Text: "Lang: ID", Data: "st:field:general.lang.id"}},
+		{{Text: "Timezone", Data: "st:field:general.timezone"}, {Text: "Toggle preview", Data: "st:tog:tools_preview"}},
+		{{Text: "⬅ Back", Data: cbSettingsMenu}, {Text: "✖️ Close", Data: cbSettingsClose}},
+	}}
+	return b.String(), kb
+}
+
+func (a *App) renderAskInput(field, current, backData string) (string, *telegram.InlineKeyboard) {
+	text := a.msg().SettingsAsk(field, current)
+	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{{{Text: "⬅ Back", Data: backData}, {Text: "✖️ Cancel", Data: cbSettingsMenu}}}}
+	return text, kb
+}
+
+func (a *App) sendOrEditSettings(ctx context.Context, chatID int64, messageID int64, text string, markup *telegram.InlineKeyboard) error {
+	if a.tg == nil {
+		return nil
+	}
+	if messageID > 0 {
+		return a.tg.EditMessageWithMarkup(ctx, chatID, messageID, text, markup)
+	}
+	_, err := a.tg.SendMessageWithMarkup(ctx, chatID, text, markup)
+	return err
+}
+
+func (a *App) setPending(userID int64, p pendingSetting) {
+	a.settingsMu.Lock()
+	if a.pending == nil {
+		a.pending = map[int64]pendingSetting{}
+	}
+	a.pending[userID] = p
+	a.settingsMu.Unlock()
+}
+
+func (a *App) clearPending(userID int64) bool {
+	a.settingsMu.Lock()
+	_, ok := a.pending[userID]
+	if ok {
+		delete(a.pending, userID)
+	}
+	a.settingsMu.Unlock()
+	return ok
+}
+
+func (a *App) getPending(userID int64) (pendingSetting, bool) {
+	a.settingsMu.Lock()
+	p, ok := a.pending[userID]
+	a.settingsMu.Unlock()
+	return p, ok
+}
+
+func (a *App) maybeHandlePendingSetting(ctx context.Context, msg *telegram.Message) (bool, error) {
+	p, ok := a.getPending(msg.From.ID)
+	if !ok {
+		return false, nil
+	}
+	// Only handle if from same chat (private).
+	if p.ChatID != 0 && msg.Chat != nil && p.ChatID != msg.Chat.ID {
+		return false, nil
+	}
+	value := strings.TrimSpace(msg.Text)
+	if value == "" {
+		return false, nil
+	}
+	// /cancel handled by command router, but just in case.
+	if strings.EqualFold(value, "/cancel") {
+		a.clearPending(msg.From.ID)
+		return true, a.safeReplyHTML(ctx, msg, a.msg().SettingsCancelled, true)
+	}
+
+	alert := a.applySettingValue(ctx, msg, p.Kind, value)
+	a.clearPending(msg.From.ID)
+	// Delete user's input message to keep chat clean (best effort; may fail in private if not allowed).
+	_ = a.tg.DeleteMessage(ctx, msg.Chat.ID, msg.MessageID)
+
+	var text string
+	var markup *telegram.InlineKeyboard
+	switch p.Kind {
+	case pendingModelBaseURL, pendingModelAPIKey, pendingModelDefault, pendingModelTemperature:
+		text, markup = a.renderModelMenu()
+	case pendingAllowedUserAdd:
+		text, markup = a.renderAccessMenu()
+	case pendingTimezone:
+		text, markup = a.renderGeneralMenu()
+	default:
+		text, markup = a.renderSettingsMenu()
+	}
+	if alert != "" {
+		// show error above menu
+		text = "⚠️ " + htmlEscape(alert) + "\n\n" + text
+	} else {
+		text = "✅ " + a.msg().SettingsSaved + "\n\n" + text
+	}
+	if p.MessageID > 0 {
+		return true, a.tg.EditMessageWithMarkup(ctx, msg.Chat.ID, p.MessageID, text, markup)
+	}
+	_, err := a.tg.SendMessageWithMarkup(ctx, msg.Chat.ID, text, markup)
+	return true, err
+}
+
+func (a *App) applyQuickSetting(ctx context.Context, cb *telegram.CallbackQuery, mutate func(*config.Config) error) string {
+	cfg := a.getCfg()
+	if cfg == nil {
+		return "config not loaded"
+	}
+	if cfg.FromEnv {
+		return "config is read-only (CONFIG env)"
+	}
+	// clone
+	clone := *cfg
+	// deep copy slices/maps as needed
+	clone.TelegramAllowedUsers = append([]int64(nil), cfg.TelegramAllowedUsers...)
+	clone.Model.Models = append([]config.ModelEntry(nil), cfg.Model.Models...)
+	clone.SkillsAllow = append([]string(nil), cfg.SkillsAllow...)
+	if cfg.ToolsPreview != nil {
+		v := *cfg.ToolsPreview
+		clone.ToolsPreview = &v
+	}
+	if cfg.Model.Temperature != nil {
+		v := *cfg.Model.Temperature
+		clone.Model.Temperature = &v
+	}
+	if err := mutate(&clone); err != nil {
+		return err.Error()
+	}
+	if err := a.saveAndReload(&clone); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+func (a *App) applySettingValue(ctx context.Context, msg *telegram.Message, kind pendingSettingKind, value string) string {
+	cfg := a.getCfg()
+	if cfg == nil {
+		return "config not loaded"
+	}
+	if cfg.FromEnv {
+		return "config is read-only (CONFIG env)"
+	}
+	clone := *cfg
+	clone.TelegramAllowedUsers = append([]int64(nil), cfg.TelegramAllowedUsers...)
+	clone.Model.Models = append([]config.ModelEntry(nil), cfg.Model.Models...)
+	clone.SkillsAllow = append([]string(nil), cfg.SkillsAllow...)
+	if cfg.ToolsPreview != nil {
+		v := *cfg.ToolsPreview
+		clone.ToolsPreview = &v
+	}
+	if cfg.Model.Temperature != nil {
+		v := *cfg.Model.Temperature
+		clone.Model.Temperature = &v
+	}
+
+	switch kind {
+	case pendingModelBaseURL:
+		clone.Model.BaseURL = strings.TrimSpace(value)
+	case pendingModelAPIKey:
+		clone.Model.APIKey = strings.TrimSpace(value)
+	case pendingModelDefault:
+		name := strings.TrimSpace(value)
+		clone.Model.Default = name
+		clone.Model.Model = name
+		// ensure models list contains it
+		found := false
+		for i := range clone.Model.Models {
+			if strings.EqualFold(strings.TrimSpace(clone.Model.Models[i].Name), name) || strings.EqualFold(strings.TrimSpace(clone.Model.Models[i].Model), name) {
+				found = true
+				break
+			}
+		}
+		if !found && name != "" {
+			clone.Model.Models = append(clone.Model.Models, config.ModelEntry{Name: name, Model: name})
+		}
+		if len(clone.Model.Models) == 0 && name != "" {
+			clone.Model.Models = []config.ModelEntry{{Name: name, Model: name}}
+		}
+	case pendingModelTemperature:
+		v, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		if err != nil {
+			return "temperature harus angka (contoh 0.7)"
+		}
+		clone.Model.Temperature = &v
+	case pendingAllowedUserAdd:
+		id, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		if err != nil || id == 0 {
+			return "user ID harus angka (contoh 123456789)"
+		}
+		exists := false
+		for _, x := range clone.TelegramAllowedUsers {
+			if x == id {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			clone.TelegramAllowedUsers = append(clone.TelegramAllowedUsers, id)
+		}
+	case pendingTimezone:
+		tz := strings.TrimSpace(value)
+		if tz == "" {
+			return "timezone kosong"
+		}
+		if _, err := loadLocationForValidation(tz); err != nil {
+			return "timezone tidak dikenal (gunakan IANA, contoh Asia/Jakarta)"
+		}
+		clone.Timezone = tz
+	default:
+		return "unknown field"
+	}
+
+	if err := a.saveAndReload(&clone); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+func loadLocationForValidation(tz string) (any, error) {
+	return time.LoadLocation(tz)
+}
+
+func maskSecret(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if len(s) <= 8 {
+		return "****"
+	}
+	return s[:4] + "..." + s[len(s)-4:]
+}
+
+func (a *App) saveAndReload(next *config.Config) error {
+	if next == nil {
+		return errors.New("nil config")
+	}
+	if next.FromEnv {
+		return errors.New("config is read-only (loaded from CONFIG env)")
+	}
+	path := strings.TrimSpace(next.ConfigPath)
+	if path == "" {
+		path = config.ResolvePath("")
+		next.ConfigPath = path
+	}
+	// Validate by marshaling through known structure? We rely on config.Load after write.
+	// Build a canonical map using existing JSON tags by marshaling next.
+	raw, err := json.MarshalIndent(next, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal config: %w", err)
+	}
+	raw = append(raw, '\n')
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("mkdir config dir: %w", err)
+	}
+	// backup
+	if old, err := os.ReadFile(path); err == nil {
+		_ = os.WriteFile(path+".bak", old, 0o600)
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return fmt.Errorf("write temp config: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("rename config: %w", err)
+	}
+
+	loaded, err := config.Load(path)
+	if err != nil {
+		// try restore backup
+		if bak, rerr := os.ReadFile(path + ".bak"); rerr == nil {
+			_ = os.WriteFile(path, bak, 0o600)
+		}
+		return fmt.Errorf("saved config is invalid: %w", err)
+	}
+
+	// Rebuild runtime model/agent.
+	var reg *ai.ModelRegistry
+	if loaded.ModelConfigured() {
+		r, err := ai.NewModelRegistry(loaded, a.httpClient())
+		if err != nil {
+			// restore backup
+			if bak, rerr := os.ReadFile(path + ".bak"); rerr == nil {
+				_ = os.WriteFile(path, bak, 0o600)
+			}
+			return fmt.Errorf("model config invalid: %w", err)
+		}
+		reg = r
+	}
+
+	newAgent := &ai.Agent{Config: loaded, HTTP: a.httpClient(), Telegram: a.tg}
+	if reg != nil {
+		newAgent.Client = reg.Default()
+		newAgent.Models = reg
+	}
+
+	a.mu.Lock()
+	oldCfg := a.cfg
+	a.cfg = loaded
+	a.agent = newAgent
+	a.mu.Unlock()
+
+	if a.mem != nil {
+		if reg != nil {
+			a.mem.Model = reg.Default()
+		} else {
+			a.mem.Model = nil
+		}
+	}
+
+	// If language changed, update bot commands (best effort).
+	if oldCfg == nil || oldCfg.Language() != loaded.Language() {
+		if a.tg != nil {
+			_ = a.tg.SetCommands(context.Background(), loaded.Language())
+		}
+	}
+
+	log.Printf("[settings] config saved and reloaded from %s (model_configured=%v)", path, loaded.ModelConfigured())
+	return nil
+}

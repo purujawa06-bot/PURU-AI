@@ -552,6 +552,10 @@ type Config struct {
 	// absent or inactive, the web_search tool is removed from the tool list.
 	WebSearch WebSearchConfig `json:"web_search"`
 	ConfigDir string          `json:"-"`
+	// ConfigPath is the file path this config was loaded from (empty for inline CONFIG env).
+	ConfigPath string `json:"-"`
+	// FromEnv is true when loaded from inline CONFIG env JSON.
+	FromEnv bool `json:"-"`
 	// Warnings are non-fatal config format issues detected at load time
 	// (unknown keys, legacy format). Check/doctor treat them as errors.
 	Warnings []string `json:"-"`
@@ -568,6 +572,43 @@ func DefaultDir() string {
 
 // DefaultPath returns the default config.json path.
 func DefaultPath() string { return filepath.Join(DefaultDir(), "config.json") }
+
+// ModelConfigured reports whether the config contains a usable AI model.
+// A completely empty model block means "not configured yet" (allowed for token-only setup).
+// A partially filled model block is considered configured and will be validated by Load/ValidateModel.
+func (c *Config) ModelConfigured() bool {
+	if c == nil {
+		return false
+	}
+	return c.Model.hasAnyModelConfig()
+}
+
+func (m ModelConfig) hasAnyModelConfig() bool {
+	// Consider configured only when a model identity is present.
+	// This allows /settings to save partial drafts (provider/key/base_url) before
+	// the default model name is set.
+	if strings.TrimSpace(m.Model) != "" || strings.TrimSpace(m.Default) != "" {
+		return true
+	}
+	if len(m.Models) > 0 {
+		return true
+	}
+	return false
+}
+
+// ValidateModel checks model configuration. It returns nil when model is not configured.
+func (c *Config) ValidateModel() error {
+	if c == nil || !c.ModelConfigured() {
+		return nil
+	}
+	if _, err := c.Model.ResolvedModels(); err != nil {
+		return err
+	}
+	if _, err := c.Model.DefaultModelName(); err != nil {
+		return err
+	}
+	return nil
+}
 
 // ResolvePath applies flag > env > default precedence.
 func ResolvePath(flagPath string) string {
@@ -610,8 +651,10 @@ func Load(path string) (*Config, error) {
 	}
 	if source == "env CONFIG" {
 		c.ConfigDir = DefaultDir()
+		c.FromEnv = true
 	} else {
 		c.ConfigDir = filepath.Dir(path)
+		c.ConfigPath = path
 	}
 
 	if c.TelegramBotToken == "" {
@@ -622,13 +665,15 @@ func Load(path string) (*Config, error) {
 	c.Model.APIKey = strings.TrimSpace(c.Model.APIKey)
 	c.Model.Model = strings.TrimSpace(c.Model.Model)
 	c.Model.Default = strings.TrimSpace(c.Model.Default)
-	if _, err := c.Model.ResolvedModels(); err != nil {
-		return nil, fmt.Errorf("config %s: %w", source, err)
-	}
-	if def, err := c.Model.DefaultModelName(); err != nil {
-		return nil, fmt.Errorf("config %s: %w", source, err)
-	} else if c.Model.Default == "" {
-		c.Model.Default = def
+	if c.ModelConfigured() {
+		if _, err := c.Model.ResolvedModels(); err != nil {
+			return nil, fmt.Errorf("config %s: %w", source, err)
+		}
+		if def, err := c.Model.DefaultModelName(); err != nil {
+			return nil, fmt.Errorf("config %s: %w", source, err)
+		} else if c.Model.Default == "" {
+			c.Model.Default = def
+		}
 	}
 	if c.MaxIterations <= 0 {
 		c.MaxIterations = DefaultMaxIterations

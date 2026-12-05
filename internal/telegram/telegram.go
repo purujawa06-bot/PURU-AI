@@ -85,8 +85,17 @@ func wrapErr(method string, err error) error {
 // ---------------------------------------------------------------------------
 
 type Update struct {
-	UpdateID int64
-	Message  *Message
+	UpdateID      int64
+	Message       *Message
+	CallbackQuery *CallbackQuery
+}
+
+type CallbackQuery struct {
+	ID        string
+	From      *User
+	Chat      *Chat
+	MessageID int64
+	Data      string
 }
 
 type User struct {
@@ -123,6 +132,27 @@ func toUpdate(u telego.Update) Update {
 	out := Update{UpdateID: int64(u.UpdateID)}
 	if u.Message != nil {
 		out.Message = toMessage(u.Message)
+	}
+	if u.CallbackQuery != nil {
+		out.CallbackQuery = toCallbackQuery(u.CallbackQuery)
+	}
+	return out
+}
+
+func toCallbackQuery(q *telego.CallbackQuery) *CallbackQuery {
+	if q == nil {
+		return nil
+	}
+	out := &CallbackQuery{
+		ID:   q.ID,
+		Data: q.Data,
+		From: &User{ID: q.From.ID, Username: q.From.Username, FirstName: q.From.FirstName, LastName: q.From.LastName},
+	}
+	if q.Message != nil {
+		if m, ok := q.Message.(*telego.Message); ok && m != nil {
+			out.MessageID = int64(m.MessageID)
+			out.Chat = &Chat{ID: m.Chat.ID, Type: m.Chat.Type}
+		}
 	}
 	return out
 }
@@ -172,6 +202,38 @@ func extForMime(mimeType string) string {
 	return ".bin"
 }
 
+// Button is a neutral inline keyboard button.
+type Button struct {
+	Text string
+	Data string
+}
+
+// InlineKeyboard is a neutral inline keyboard markup.
+type InlineKeyboard struct {
+	Rows [][]Button
+}
+
+func toTelegoMarkup(kb *InlineKeyboard) *telego.InlineKeyboardMarkup {
+	if kb == nil || len(kb.Rows) == 0 {
+		return nil
+	}
+	rows := make([][]telego.InlineKeyboardButton, 0, len(kb.Rows))
+	for _, row := range kb.Rows {
+		if len(row) == 0 {
+			continue
+		}
+		btns := make([]telego.InlineKeyboardButton, 0, len(row))
+		for _, b := range row {
+			btns = append(btns, telego.InlineKeyboardButton{Text: b.Text, CallbackData: b.Data})
+		}
+		rows = append(rows, btns)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return &telego.InlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
 // ---------------------------------------------------------------------------
 // Bot API methods used by the app
 // ---------------------------------------------------------------------------
@@ -195,6 +257,7 @@ func botCommands(lang string) []telego.BotCommand {
 	if strings.ToLower(strings.TrimSpace(lang)) == "id" {
 		return []telego.BotCommand{
 			{Command: "menu", Description: "Tampilkan menu"},
+			{Command: "settings", Description: "Atur bot (model, akses, bahasa)"},
 			{Command: "clear", Description: "Bersihkan riwayat dan goal"},
 			{Command: "token", Description: "Lihat penggunaan token"},
 			{Command: "stop", Description: "Hentikan tugas yang berjalan"},
@@ -206,6 +269,7 @@ func botCommands(lang string) []telego.BotCommand {
 	}
 	return []telego.BotCommand{
 		{Command: "menu", Description: "Show menu"},
+		{Command: "settings", Description: "Configure bot (model, access, language)"},
 		{Command: "clear", Description: "Clear history and goal"},
 		{Command: "token", Description: "Show token usage"},
 		{Command: "stop", Description: "Stop the running task"},
@@ -244,7 +308,7 @@ func (a *API) GetUpdates(ctx context.Context, offset int64, timeout int) ([]Upda
 	updates, err := a.bot.GetUpdates(ctx, &telego.GetUpdatesParams{
 		Offset:         int(offset),
 		Timeout:        timeout,
-		AllowedUpdates: []string{telego.MessageUpdates},
+		AllowedUpdates: []string{telego.MessageUpdates, telego.CallbackQueryUpdates},
 	})
 	if err != nil {
 		return nil, wrapErr("getUpdates", err)
@@ -276,6 +340,23 @@ func (a *API) SendMessage(ctx context.Context, chatID int64, text string, opts m
 	return int64(m.MessageID), nil
 }
 
+// SendMessageWithMarkup sends an HTML message with inline keyboard markup.
+func (a *API) SendMessageWithMarkup(ctx context.Context, chatID int64, text string, kb *InlineKeyboard) (int64, error) {
+	p := &telego.SendMessageParams{
+		ChatID:    telego.ChatID{ID: chatID},
+		Text:      sanitizeText(text),
+		ParseMode: "HTML",
+	}
+	if m := toTelegoMarkup(kb); m != nil {
+		p.ReplyMarkup = m
+	}
+	m, err := a.bot.SendMessage(ctx, p)
+	if err != nil {
+		return 0, wrapErr("sendMessage", err)
+	}
+	return int64(m.MessageID), nil
+}
+
 func (a *API) DeleteMessage(ctx context.Context, chatID int64, messageID int64) error {
 	return wrapErr("deleteMessage", a.bot.DeleteMessage(ctx, &telego.DeleteMessageParams{
 		ChatID:    telego.ChatID{ID: chatID},
@@ -291,6 +372,30 @@ func (a *API) EditMessage(ctx context.Context, chatID int64, messageID int64, te
 		Text:      sanitizeText(text),
 	})
 	return wrapErr("editMessageText", err)
+}
+
+// EditMessageWithMarkup edits message text and inline keyboard (HTML parse mode).
+func (a *API) EditMessageWithMarkup(ctx context.Context, chatID int64, messageID int64, text string, kb *InlineKeyboard) error {
+	p := &telego.EditMessageTextParams{
+		ChatID:    telego.ChatID{ID: chatID},
+		MessageID: int(messageID),
+		Text:      sanitizeText(text),
+		ParseMode: "HTML",
+	}
+	if m := toTelegoMarkup(kb); m != nil {
+		p.ReplyMarkup = m
+	}
+	_, err := a.bot.EditMessageText(ctx, p)
+	return wrapErr("editMessageText", err)
+}
+
+// AnswerCallback acknowledges a callback query (toast/alert).
+func (a *API) AnswerCallback(ctx context.Context, callbackID string, text string, alert bool) error {
+	return wrapErr("answerCallbackQuery", a.bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
+		CallbackQueryID: callbackID,
+		Text:            text,
+		ShowAlert:       alert,
+	}))
 }
 
 // SendFile sends data as a document with a caption.

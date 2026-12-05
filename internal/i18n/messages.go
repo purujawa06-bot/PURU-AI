@@ -71,6 +71,16 @@ type Messages struct {
 	GoalDisabled     string
 
 	ModelNotConfigured string
+	ModelNotReady      string
+	SettingsTitle      string
+	SettingsNotPrivate string
+	SettingsReadOnly   string
+	SettingsSaved      string
+	SettingsCancelled  string
+	SettingsInvalid    func(err string) string
+	SettingsAsk        func(field, current string) string
+	SettingsClosed     string
+	SettingsUnknown    string
 	ModelListTitle     string
 	ModelListHint      string
 	ModelReset         func(name string) string
@@ -125,6 +135,7 @@ var english = Messages{
 		"",
 		"<b>Commands</b>",
 		"<code>/menu</code> — Show this menu",
+		"<code>/settings</code> — Configure bot (model, access, language)",
 		"<code>/clear</code> — Clear history and goal",
 		"<code>/token</code> — Show token usage",
 		"<code>/stop</code> — Stop the running task",
@@ -188,12 +199,28 @@ var english = Messages{
 	GoalDisabled: "Goal automation is disabled in config (<code>goal.enabled=false</code>).",
 
 	ModelNotConfigured: "Model registry is not configured.",
-	ModelListTitle:     "<b>Models</b>",
-	ModelListHint:      "Use <code>/model &lt;name&gt;</code> to switch. Use <code>/model default</code> to reset.",
-	ModelReset:         func(name string) string { return "✅ Model reset to default: <code>" + htmlEscape(name) + "</code>" },
-	ModelUnknown:       func(name string) string { return "Unknown model: <code>" + htmlEscape(name) + "</code>" },
-	ModelSet:           func(name string) string { return "✅ Model set to <code>" + htmlEscape(name) + "</code>" },
-	ModelSaveFailed:    func(err string) string { return "⛔ Failed to save model: <code>" + htmlEscape(err) + "</code>" },
+	ModelNotReady:      "⚠️ <b>AI model is not configured yet.</b>\nOpen <code>/settings</code> to set provider, API key, and default model.",
+	SettingsTitle:      "⚙️ <b>Settings</b>",
+	SettingsNotPrivate: "Buka <code>/settings</code> di chat private dengan bot (bukan di grup).",
+	SettingsReadOnly:   "⚠️ Config sedang read-only (dari env <code>CONFIG</code> / file tidak bisa ditulis). Ubah config lewat file/env lalu restart.",
+	SettingsSaved:      "✅ Tersimpan.",
+	SettingsCancelled:  "Dibatalkan.",
+	SettingsInvalid:    func(err string) string { return "⛔ Nilai tidak valid: <code>" + htmlEscape(err) + "</code>" },
+	SettingsAsk: func(field, current string) string {
+		cur := strings.TrimSpace(current)
+		if cur == "" {
+			cur = "(kosong)"
+		}
+		return "✏️ <b>" + htmlEscape(field) + "</b>\nSekarang: <code>" + htmlEscape(cur) + "</code>\n\nKirim nilai baru sebagai pesan.\nKetik <code>/cancel</code> untuk batal."
+	},
+	SettingsClosed:  "Settings ditutup.",
+	SettingsUnknown: "Aksi settings tidak dikenal.",
+	ModelListTitle:  "<b>Models</b>",
+	ModelListHint:   "Use <code>/model &lt;name&gt;</code> to switch. Use <code>/model default</code> to reset.",
+	ModelReset:      func(name string) string { return "✅ Model reset to default: <code>" + htmlEscape(name) + "</code>" },
+	ModelUnknown:    func(name string) string { return "Unknown model: <code>" + htmlEscape(name) + "</code>" },
+	ModelSet:        func(name string) string { return "✅ Model set to <code>" + htmlEscape(name) + "</code>" },
+	ModelSaveFailed: func(err string) string { return "⛔ Failed to save model: <code>" + htmlEscape(err) + "</code>" },
 
 	SchedUnavailable: func(err string) string { return "Schedule unavailable: <code>" + htmlEscape(err) + "</code>" },
 	SchedRemoved:     func(id string) string { return "✅ Removed job <code>" + htmlEscape(id) + "</code>." },
@@ -236,6 +263,7 @@ var indonesian = Messages{
 		"",
 		"<b>Perintah</b>",
 		"<code>/menu</code> — Tampilkan menu ini",
+		"<code>/settings</code> — Atur bot (model, akses, bahasa)",
 		"<code>/clear</code> — Bersihkan riwayat dan goal",
 		"<code>/token</code> — Lihat penggunaan token",
 		"<code>/stop</code> — Hentikan tugas yang berjalan",
@@ -299,12 +327,28 @@ var indonesian = Messages{
 	GoalDisabled: "Otomasi goal dinonaktifkan di config (<code>goal.enabled=false</code>).",
 
 	ModelNotConfigured: "Registri model belum dikonfigurasi.",
-	ModelListTitle:     "<b>Model</b>",
-	ModelListHint:      "Gunakan <code>/model &lt;nama&gt;</code> untuk mengganti. Gunakan <code>/model default</code> untuk reset.",
-	ModelReset:         func(name string) string { return "✅ Model direset ke default: <code>" + htmlEscape(name) + "</code>" },
-	ModelUnknown:       func(name string) string { return "Model tidak dikenal: <code>" + htmlEscape(name) + "</code>" },
-	ModelSet:           func(name string) string { return "✅ Model diatur ke <code>" + htmlEscape(name) + "</code>" },
-	ModelSaveFailed:    func(err string) string { return "⛔ Gagal menyimpan model: <code>" + htmlEscape(err) + "</code>" },
+	ModelNotReady:      "⚠️ <b>Model AI belum disiapkan.</b>\nBuka <code>/settings</code> untuk mengisi provider, API key, dan model default.",
+	SettingsTitle:      "⚙️ <b>Settings</b>",
+	SettingsNotPrivate: "Buka <code>/settings</code> di chat private dengan bot (bukan di grup).",
+	SettingsReadOnly:   "⚠️ Config sedang read-only (dari env <code>CONFIG</code> / file tidak bisa ditulis). Ubah config lewat file/env lalu restart.",
+	SettingsSaved:      "✅ Tersimpan.",
+	SettingsCancelled:  "Dibatalkan.",
+	SettingsInvalid:    func(err string) string { return "⛔ Nilai tidak valid: <code>" + htmlEscape(err) + "</code>" },
+	SettingsAsk: func(field, current string) string {
+		cur := strings.TrimSpace(current)
+		if cur == "" {
+			cur = "(kosong)"
+		}
+		return "✏️ <b>" + htmlEscape(field) + "</b>\nSekarang: <code>" + htmlEscape(cur) + "</code>\n\nKirim nilai baru sebagai pesan.\nKetik <code>/cancel</code> untuk batal."
+	},
+	SettingsClosed:  "Settings ditutup.",
+	SettingsUnknown: "Aksi settings tidak dikenal.",
+	ModelListTitle:  "<b>Model</b>",
+	ModelListHint:   "Gunakan <code>/model &lt;nama&gt;</code> untuk mengganti. Gunakan <code>/model default</code> untuk reset.",
+	ModelReset:      func(name string) string { return "✅ Model direset ke default: <code>" + htmlEscape(name) + "</code>" },
+	ModelUnknown:    func(name string) string { return "Model tidak dikenal: <code>" + htmlEscape(name) + "</code>" },
+	ModelSet:        func(name string) string { return "✅ Model diatur ke <code>" + htmlEscape(name) + "</code>" },
+	ModelSaveFailed: func(err string) string { return "⛔ Gagal menyimpan model: <code>" + htmlEscape(err) + "</code>" },
 
 	SchedUnavailable: func(err string) string { return "Jadwal tidak tersedia: <code>" + htmlEscape(err) + "</code>" },
 	SchedRemoved:     func(id string) string { return "✅ Job <code>" + htmlEscape(id) + "</code> dihapus." },

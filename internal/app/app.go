@@ -32,19 +32,83 @@ const maxMessageLength = 4096
 // Status messages for the shared thinking message lifecycle are provided by i18n.
 
 type App struct {
+	mu        sync.RWMutex
 	cfg       *config.Config
 	tg        *telegram.API
 	hist      *history.Store
 	agent     *ai.Agent
 	mem       *memory.Manager
+	http      *http.Client
 	busy      sync.Map
 	notifyRun sync.Map // chatKey -> struct{}, prevents concurrent background-exec notify spawns
+
+	settingsMu sync.Mutex
+	pending    map[int64]pendingSetting
+}
+
+type pendingSettingKind string
+
+const (
+	pendingModelBaseURL     pendingSettingKind = "model.base_url"
+	pendingModelAPIKey      pendingSettingKind = "model.api_key"
+	pendingModelDefault     pendingSettingKind = "model.default"
+	pendingModelTemperature pendingSettingKind = "model.temperature"
+	pendingAllowedUserAdd   pendingSettingKind = "access.add"
+	pendingTimezone         pendingSettingKind = "general.timezone"
+)
+
+type pendingSetting struct {
+	Kind      pendingSettingKind
+	ChatID    int64
+	MessageID int64
 }
 
 func New(cfg *config.Config, tg *telegram.API, h *history.Store, a *ai.Agent, m *memory.Manager) *App {
-	app := &App{cfg: cfg, tg: tg, hist: h, agent: a, mem: m}
+	app := &App{cfg: cfg, tg: tg, hist: h, agent: a, mem: m, pending: map[int64]pendingSetting{}}
 	app.registerBackgroundExecHandler()
 	return app
+}
+
+func (a *App) SetHTTPClient(hc *http.Client) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.http = hc
+	a.mu.Unlock()
+}
+
+func (a *App) getCfg() *config.Config {
+	a.mu.RLock()
+	cfg := a.cfg
+	a.mu.RUnlock()
+	return cfg
+}
+
+func (a *App) getAgent() *ai.Agent {
+	a.mu.RLock()
+	ag := a.agent
+	a.mu.RUnlock()
+	return ag
+}
+
+func (a *App) httpClient() *http.Client {
+	a.mu.RLock()
+	hc := a.http
+	a.mu.RUnlock()
+	if hc != nil {
+		return hc
+	}
+	return &http.Client{}
+}
+
+func (a *App) modelReady() bool {
+	ag := a.getAgent()
+	cfg := a.getCfg()
+	if ag == nil || cfg == nil || !cfg.ModelConfigured() {
+		return false
+	}
+	return ag.ModelFor(nil) != nil
 }
 
 func (a *App) lang() i18n.Lang {
@@ -106,6 +170,9 @@ func (a *App) stopUser(userID int64) bool {
 // In groups (group/supergroup) the bot stays silent unless called via /ai or
 // instant commands (/help /clear /token /stop). In private all text is processed.
 func (a *App) Handle(ctx context.Context, upd *telegram.Update) error {
+	if upd.CallbackQuery != nil {
+		return a.handleCallback(ctx, upd.CallbackQuery)
+	}
 	if upd.Message == nil || upd.Message.From == nil || upd.Message.Chat == nil {
 		return nil
 	}
@@ -135,6 +202,17 @@ func (a *App) Handle(ctx context.Context, upd *telegram.Update) error {
 
 	if strings.TrimSpace(msg.Text) == "" && msg.Attachment == nil {
 		return nil
+	}
+
+	// Pending settings input (private chat text only).
+	if !isGroupChat(msg.Chat.Type) && !isCommand(msg.Text) && msg.Attachment == nil {
+		handled, err := a.maybeHandlePendingSetting(ctx, msg)
+		if err != nil {
+			return err
+		}
+		if handled {
+			return nil
+		}
 	}
 
 	// 3. Proceed with command or AI
@@ -265,7 +343,7 @@ func isCommandChar(c byte) bool {
 
 func isCommand(s string) bool {
 	switch commandName(s) {
-	case "/help", "/menu", "/clear", "/token", "/stop", "/sched", "/skills", "/model", "/goal":
+	case "/help", "/menu", "/clear", "/token", "/stop", "/sched", "/skills", "/model", "/goal", "/settings", "/start", "/cancel":
 		return true
 	}
 	return false
@@ -282,13 +360,26 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 	case "/token":
 		modelName := loadModelName(msg.From.ID)
 		used := history.TokenCountFull(a.renderedSystemFor(msg.From.ID), a.hist.Get(msg.From.ID))
-		limit := a.cfg.EffectiveHistoryTokenBudgetFor(modelName)
-		window, assumed := a.cfg.EffectiveContextWindowFor(modelName)
-		compactAt, keep := a.cfg.CompactionPercents()
-		keepBudget := a.cfg.EffectiveRecentTailBudgetFor(modelName)
+		cfg := a.getCfg()
+		limit := cfg.EffectiveHistoryTokenBudgetFor(modelName)
+		window, assumed := cfg.EffectiveContextWindowFor(modelName)
+		compactAt, keep := cfg.CompactionPercents()
+		keepBudget := cfg.EffectiveRecentTailBudgetFor(modelName)
 		return a.safeReplyHTML(ctx, msg, tokenInfo(m, used, limit, window, assumed, compactAt, keep, keepBudget), true)
 	case "/help", "/menu":
 		return a.safeReplyHTML(ctx, msg, m.Help, true)
+	case "/start":
+		if !a.modelReady() {
+			return a.sendSettingsPrompt(ctx, msg, m.ModelNotReady)
+		}
+		return a.safeReplyHTML(ctx, msg, m.Help, true)
+	case "/settings":
+		return a.handleSettingsCommand(ctx, msg)
+	case "/cancel":
+		if a.clearPending(msg.From.ID) {
+			return a.safeReplyHTML(ctx, msg, m.SettingsCancelled, true)
+		}
+		return a.safeReplyHTML(ctx, msg, m.StopNone, true)
 	case "/sched":
 		return a.handleSchedCommand(ctx, msg)
 	case "/skills":
@@ -517,6 +608,9 @@ func uniqueUploadName(workspace, name string) string {
 
 func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMessage string) error {
 	userID := msg.From.ID
+	if !a.modelReady() {
+		return a.safeReplyHTML(ctx, msg, a.msg().ModelNotReady, true)
+	}
 	stored := a.hist.Get(userID)
 
 	if msg.Attachment != nil && a.tg != nil && a.cfg != nil {
