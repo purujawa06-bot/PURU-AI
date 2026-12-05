@@ -47,6 +47,14 @@ type App struct {
 
 	settingsMu sync.Mutex
 	pending    map[int64]pendingSetting
+
+	versionMu       sync.Mutex
+	coreVersion     string
+	launcherVersion string
+	latestVersion   string
+	minLauncher     string
+	updateCheckedAt time.Time
+	shutdownFn      func()
 }
 
 type pendingSettingKind string
@@ -89,6 +97,51 @@ func (a *App) SetBotUsername(name string) {
 	a.mu.Lock()
 	a.botUsername = strings.TrimPrefix(strings.TrimSpace(name), "@")
 	a.mu.Unlock()
+}
+
+func (a *App) SetVersion(core, launcher string) {
+	if a == nil {
+		return
+	}
+	a.versionMu.Lock()
+	a.coreVersion = strings.TrimSpace(core)
+	a.launcherVersion = strings.TrimSpace(launcher)
+	a.versionMu.Unlock()
+}
+
+func (a *App) SetShutdown(fn func()) {
+	if a == nil {
+		return
+	}
+	a.versionMu.Lock()
+	a.shutdownFn = fn
+	a.versionMu.Unlock()
+}
+
+func (a *App) requestShutdown() {
+	if a == nil {
+		return
+	}
+	a.versionMu.Lock()
+	fn := a.shutdownFn
+	a.versionMu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func (a *App) versionInfo() (core, launcher, latest, minLauncher string, checkedAt time.Time) {
+	a.versionMu.Lock()
+	defer a.versionMu.Unlock()
+	return a.coreVersion, a.launcherVersion, a.latestVersion, a.minLauncher, a.updateCheckedAt
+}
+
+func (a *App) setLatestUpdate(latest, minLauncher string) {
+	a.versionMu.Lock()
+	a.latestVersion = strings.TrimSpace(latest)
+	a.minLauncher = strings.TrimSpace(minLauncher)
+	a.updateCheckedAt = time.Now()
+	a.versionMu.Unlock()
 }
 
 func (a *App) botUsernameForChat() string {
@@ -404,7 +457,7 @@ func isCommandChar(c byte) bool {
 var builtinCommands = map[string]struct{}{
 	"/help": {}, "/menu": {}, "/clear": {}, "/token": {}, "/stop": {},
 	"/sched": {}, "/skills": {}, "/model": {}, "/goal": {}, "/settings": {},
-	"/start": {}, "/cancel": {},
+	"/start": {}, "/cancel": {}, "/update": {},
 }
 
 func isCommand(s string) bool {
@@ -462,6 +515,12 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 		return a.safeReplyScreen(ctx, msg, text, markup)
 	case "/settings":
 		return a.handleSettingsCommand(ctx, msg)
+	case "/update":
+		if !a.isUpdateAllowed(msg.Chat.Type, msg.From.ID) {
+			return a.safeReplyScreen(ctx, msg, a.msg().MenuPrivateOnly, nil)
+		}
+		text, markup := a.renderUpdateScreen()
+		return a.safeReplyScreen(ctx, msg, text, markup)
 	case "/cancel":
 		if a.clearPending(msg.From.ID) {
 			return a.safeReplyHTML(ctx, msg, m.SettingsCancelled, true)

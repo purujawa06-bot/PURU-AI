@@ -460,6 +460,51 @@ type GoalConfig struct {
 	Model     string `json:"model,omitempty"`
 }
 
+// UpdateConfig controls self-update checks and staged updates.
+type UpdateConfig struct {
+	Enabled            *bool  `json:"enabled,omitempty"`
+	Repo               string `json:"repo,omitempty"`
+	Channel            string `json:"channel,omitempty"`
+	AutoCheck          *bool  `json:"auto_check,omitempty"`
+	CheckIntervalHours int    `json:"check_interval_hours,omitempty"`
+	AutoInstall        bool   `json:"auto_install,omitempty"`
+}
+
+func (c *UpdateConfig) UpdateEnabled() bool {
+	if c == nil || c.Enabled == nil {
+		return true
+	}
+	return *c.Enabled
+}
+
+func (c *UpdateConfig) AutoCheckEnabled() bool {
+	if c == nil || c.AutoCheck == nil {
+		return true
+	}
+	return *c.AutoCheck
+}
+
+func (c *Config) EffectiveUpdateConfig() UpdateConfig {
+	u := UpdateConfig{}
+	if c != nil && c.Update != nil {
+		u = *c.Update
+	}
+	enabled := u.UpdateEnabled()
+	u.Enabled = &enabled
+	autoCheck := u.AutoCheckEnabled()
+	u.AutoCheck = &autoCheck
+	if strings.TrimSpace(u.Repo) == "" {
+		u.Repo = "purujawa06-bot/PURU-AI"
+	}
+	if strings.TrimSpace(u.Channel) == "" {
+		u.Channel = "stable"
+	}
+	if u.CheckIntervalHours <= 0 {
+		u.CheckIntervalHours = 6
+	}
+	return u
+}
+
 // NormalizeLanguage canonicalizes UI language. Empty/unknown defaults to en.
 func NormalizeLanguage(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
@@ -548,6 +593,8 @@ type Config struct {
 	Lang string `json:"lang,omitempty"`
 	// Goal configures LLM goal detection, judging, and continuation loop.
 	Goal *GoalConfig `json:"goal,omitempty"`
+	// Update controls self-update checks and staged updates.
+	Update *UpdateConfig `json:"update,omitempty"`
 	// WebSearch groups third-party web_search providers. Optional: when
 	// absent or inactive, the web_search tool is removed from the tool list.
 	WebSearch WebSearchConfig `json:"web_search"`

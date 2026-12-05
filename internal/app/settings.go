@@ -335,6 +335,7 @@ func (a *App) renderGeneralMenu() (string, *telegram.InlineKeyboard) {
 	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{
 		{{Text: "Lang: EN", Data: "st:field:general.lang.en"}, {Text: "Lang: ID", Data: "st:field:general.lang.id"}},
 		{{Text: "Timezone", Data: "st:field:general.timezone"}, {Text: "Toggle preview", Data: "st:tog:tools_preview"}},
+		{{Text: a.msg().BtnUpdateCheck, Data: navUpdate}},
 		{{Text: a.msg().SettingsBack, Data: cbSettingsMenu}, {Text: a.msg().BtnHome, Data: navHome}, {Text: a.msg().SettingsCloseBtn, Data: cbSettingsClose}},
 	}}
 	return b.String(), kb

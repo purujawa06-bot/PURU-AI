@@ -47,6 +47,14 @@
     "max_rounds": 10,
     "max_stalls": 3
   },
+  "update": {
+    "enabled": true,
+    "repo": "purujawa06-bot/PURU-AI",
+    "channel": "stable",
+    "auto_check": true,
+    "check_interval_hours": 6,
+    "auto_install": false
+  },
   "web_search": {
     "aistudio": {
       "active": false,

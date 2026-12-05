@@ -81,6 +81,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.bump.outputs.tag }}
+      serial: ${{ steps.bump.outputs.serial }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -124,6 +125,9 @@ jobs:
             echo "Tag baru: $TAG"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          SERIAL=$(openssl rand -hex 4)
+          echo "serial=$SERIAL" >> "$GITHUB_OUTPUT"
+          echo "Serial: $SERIAL"
 
   build-binaries:
     needs: tag
@@ -158,20 +162,31 @@ jobs:
         with:
           go-version: '1.26'
 
-      # CLI npm-friendly: cmd/puru tanpa web server (puru setup / gateway / chat).
-      # Version disuntik via ldflags agar `puru --version` = tag.
-      - name: Build puru CLI
+      # Build launcher (puru), core (puru-core-<ver>-<serial>-...), updater.
+      # Launcher keeps legacy name puru-<os>-<arch> for npm compatibility.
+      - name: Build binaries
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           GOARM: ${{ matrix.goarm }}
           CGO_ENABLED: '0'
         run: |
+          set -euo pipefail
           TAG="${{ needs.tag.outputs.tag }}"
-          OUT="puru-${{ matrix.goos }}-${{ matrix.goarch }}"
-          if [ "${{ matrix.goos }}" = "windows" ]; then OUT="$OUT.exe"; fi
+          SERIAL="${{ needs.tag.outputs.serial }}"
+          EXT=""
+          if [ "${{ matrix.goos }}" = "windows" ]; then EXT=".exe"; fi
           mkdir -p dist
-          go build -trimpath -ldflags="-s -w -X main.version=$TAG" -o "dist/$OUT" ./cmd/puru
+
+          LAUNCHER="puru-${{ matrix.goos }}-${{ matrix.goarch }}${EXT}"
+          CORE="puru-core-${TAG}-${SERIAL}-${{ matrix.goos }}-${{ matrix.goarch }}${EXT}"
+          UPDATER="puru-updater-${{ matrix.goos }}-${{ matrix.goarch }}${EXT}"
+
+          go build -trimpath -ldflags="-s -w -X main.version=$TAG" -o "dist/$LAUNCHER" ./cmd/launcher
+          go build -trimpath -ldflags="-s -w -X main.version=$TAG" -o "dist/$CORE" ./cmd/puru
+          go build -trimpath -ldflags="-s -w -X main.version=$TAG" -o "dist/$UPDATER" ./cmd/updater
+
+          # Backward-compat alias: old name also points to launcher? No, keep launcher as primary.
           ls -lh dist/
 
       - name: Upload artifact
@@ -205,6 +220,8 @@ jobs:
         with:
           context: .
           push: true
+          build-args: |
+            VERSION=${{ needs.tag.outputs.tag }}
           tags: |
             ghcr.io/${{ github.repository_owner }}/puru-ai:latest
             ghcr.io/${{ github.repository_owner }}/puru-ai:${{ needs.tag.outputs.tag }}
@@ -228,10 +245,59 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Checksums
+      - name: Checksums and manifest
         run: |
-          (cd dist && sha256sum * > checksums.txt)
-          ls -lh dist/
+          set -euo pipefail
+          TAG="${{ needs.tag.outputs.tag }}"
+          SERIAL="${{ needs.tag.outputs.serial }}"
+          cd dist
+          sha256sum * > checksums.txt
+          ls -lh
+          cd ..
+          node - <<'NODE'
+          const fs=require('fs');
+          const path=require('path');
+          const tag=process.env.TAG;
+          const serial=process.env.SERIAL;
+          const repo=process.env.GITHUB_REPOSITORY;
+          const dir='dist';
+          const files=fs.readdirSync(dir).filter(f=>f!=='checksums.txt' && f!=='puru-manifest.json');
+          const sums={};
+          const shaLines=fs.readFileSync(path.join(dir,'checksums.txt'),'utf8').trim().split('\n');
+          for(const line of shaLines){
+            const m=line.match(/^([a-f0-9]{64})\s+\*?(.+)$/);
+            if(m) sums[m[2]]=m[1];
+          }
+          const platforms={};
+          const targets=[
+            {goos:'linux',goarch:'amd64'},
+            {goos:'linux',goarch:'arm64'},
+            {goos:'linux',goarch:'arm'},
+            {goos:'darwin',goarch:'amd64'},
+            {goos:'darwin',goarch:'arm64'},
+            {goos:'windows',goarch:'amd64'},
+            {goos:'windows',goarch:'arm64'},
+          ];
+          for(const t of targets){
+            const ext=t.goos==='windows'?'.exe':'';
+            const launcher=`puru-${t.goos}-${t.goarch}${ext}`;
+            const core=`puru-core-${tag}-${serial}-${t.goos}-${t.goarch}${ext}`;
+            const updater=`puru-updater-${t.goos}-${t.goarch}${ext}`;
+            const size=name=>{ try { return fs.statSync(path.join(dir,name)).size; } catch { return 0; } };
+            platforms[`${t.goos}-${t.goarch}`]={
+              launcher, core, updater,
+              sha256:{launcher:sums[launcher]||'',core:sums[core]||'',updater:sums[updater]||''},
+              size:{launcher:size(launcher),core:size(core),updater:size(updater)}
+            };
+          }
+          const manifest={version:tag,serial,min_launcher:'v1.0.0',repo,assets:platforms};
+          fs.writeFileSync(path.join(dir,'puru-manifest.json'), JSON.stringify(manifest,null,2)+'\n');
+          console.log('manifest written');
+          NODE
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+          SERIAL: ${{ needs.tag.outputs.serial }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
 
       - name: Create GitHub Release + upload binaries
         env:

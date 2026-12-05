@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"strings"
 	"syscall"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/ai"
@@ -65,9 +66,15 @@ func main() {
 	}
 	appSvc := app.New(cfg, tg, histStore, agentSvc, memSvc)
 	appSvc.SetHTTPClient(hc)
+	coreV := os.Getenv("PURU_CORE_VERSION")
+	if strings.TrimSpace(coreV) == "" {
+		coreV = "dev"
+	}
+	appSvc.SetVersion(coreV, os.Getenv("PURU_LAUNCHER_VERSION"))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	appSvc.SetShutdown(stop)
 	// Scheduled tasks runner (Picoclaw cron-like, default Asia/Jakarta).
 	go (&schedule.Runner{
 		Store: schedule.NewStore(cfg.Workspace),
@@ -97,6 +104,7 @@ func main() {
 	if err := tg.SetCommands(ctx, cfg.Language()); err != nil {
 		log.Printf("setMyCommands: %v", err)
 	}
+	go appSvc.NotifyUpdateIfAny(ctx)
 
 	if err := app.PollUpdates(ctx, tg, appSvc.Handle); err != nil {
 		log.Fatalf("gateway: %v", err)

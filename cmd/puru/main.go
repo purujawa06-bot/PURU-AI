@@ -41,6 +41,17 @@ import (
 // version is injected at release time: -ldflags="-X main.version=v1.2.3".
 var version = "dev"
 
+func effectiveVersion() string {
+	if v := strings.TrimSpace(os.Getenv("PURU_CORE_VERSION")); v != "" {
+		return v
+	}
+	return version
+}
+
+func launcherVersion() string {
+	return strings.TrimSpace(os.Getenv("PURU_LAUNCHER_VERSION"))
+}
+
 func main() {
 	debug.SetMemoryLimit(50 << 20)
 
@@ -941,9 +952,11 @@ func runGateway(args []string) error {
 	}
 	appSvc := app.New(cfg, tg, histStore, agentSvc, memSvc)
 	appSvc.SetHTTPClient(hc)
+	appSvc.SetVersion(effectiveVersion(), launcherVersion())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	appSvc.SetShutdown(stop)
 
 	// Scheduled tasks runner (Picoclaw cron-like, default Asia/Jakarta).
 	go (&schedule.Runner{
@@ -985,6 +998,7 @@ func runGateway(args []string) error {
 	if err := tg.SetCommands(ctx, cfg.Language()); err != nil {
 		log.Printf("setMyCommands: %v", err)
 	}
+	go appSvc.NotifyUpdateIfAny(ctx)
 
 	return app.PollUpdates(ctx, tg, appSvc.Handle)
 }

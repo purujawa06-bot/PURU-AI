@@ -265,6 +265,7 @@ func botCommands(lang string) []telego.BotCommand {
 			{Command: "goal", Description: "Lihat, atur, jeda, atau hapus goal"},
 			{Command: "sched", Description: "Daftar jadwal"},
 			{Command: "skills", Description: "Daftar skill terpasang"},
+			{Command: "update", Description: "Cek/update versi PURU"},
 		}
 	}
 	return []telego.BotCommand{
@@ -277,6 +278,7 @@ func botCommands(lang string) []telego.BotCommand {
 		{Command: "goal", Description: "Show, set, pause, resume, or clear goal"},
 		{Command: "sched", Description: "List scheduled jobs"},
 		{Command: "skills", Description: "List installed skills"},
+		{Command: "update", Description: "Check/update PURU version"},
 	}
 }
 

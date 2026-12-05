@@ -542,6 +542,23 @@ var indonesian = Messages{
 	MenuActionFailed:       func(err string) string { return "⚠️ Aksi gagal: <code>" + htmlEscape(err) + "</code>" },
 	MenuReadOnly:           "Config read-only (env CONFIG).",
 	MenuPrivateOnly:        "Buka ini di chat private dengan bot.",
+
+	BtnUpdate:      "⬆️ Update",
+	BtnUpdateNow:   "⬆️ Update sekarang",
+	BtnUpdateCheck: "🔄 Cek update",
+	MenuUpdateTitle: "⬆️ <b>Update</b>",
+	MenuUpdateCurrent: func(cur, latest, launcher string) string {
+		return "Core: <code>" + htmlEscape(cur) + "</code>
+Terbaru: <code>" + htmlEscape(latest) + "</code>
+Launcher: <code>" + htmlEscape(launcher) + "</code>"
+	},
+	MenuUpdateAvailable:   func(latest string) string { return "Update tersedia: <code>" + htmlEscape(latest) + "</code>" },
+	MenuUpdateNone:        "✅ Sudah versi terbaru.",
+	MenuUpdateChecking:    "Mengecek update...",
+	MenuUpdateStaged:      func(ver string) string { return "✅ Update <code>" + htmlEscape(ver) + "</code> diunduh. Restarting..." },
+	MenuUpdateDisabled:    "Update nonaktif (build dev/unmanaged).",
+	MenuUpdateFailed:      func(err string) string { return "❌ Update gagal: <code>" + htmlEscape(err) + "</code>" },
+	MenuUpdateLauncherOld: func(min string) string { return "Launcher terlalu lama. Minimum: <code>" + htmlEscape(min) + "</code>. Jalankan: <code>npm i -g @rikipurpur/puru-ai</code>" },
 	MenuNotModified:        "Sudah terbaru.",
 	MenuUseCommand:         func(cmd string) string { return "Gunakan " + cmd + " untuk lanjut." },
 	SettingsAddUserPrompt:  "Tambah ID user Telegram (angka)",

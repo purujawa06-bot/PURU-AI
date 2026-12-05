@@ -113,6 +113,13 @@ func Normalize(raw []byte, opts NormalizeOptions) ([]byte, error) {
 		}
 		root["goal"] = normalized
 	}
+	if updRaw, ok := root["update"]; ok {
+		normalized, err := normalizeUpdateRaw(updRaw, opts)
+		if err != nil {
+			return nil, err
+		}
+		root["update"] = normalized
+	}
 	if opts.DropUnknown {
 		dropUnknownRoot(root)
 	}
@@ -145,6 +152,7 @@ var knownRootKeys = map[string]bool{
 	"timezone":               true,
 	"lang":                   true,
 	"goal":                   true,
+	"update":                 true,
 	"web_search":             true,
 }
 
@@ -158,6 +166,15 @@ var knownGoalKeys = map[string]bool{
 	"max_rounds": true,
 	"max_stalls": true,
 	"model":      true,
+}
+
+var knownUpdateKeys = map[string]bool{
+	"enabled":              true,
+	"repo":                 true,
+	"channel":              true,
+	"auto_check":           true,
+	"check_interval_hours": true,
+	"auto_install":         true,
 }
 
 var knownModelKeys = map[string]bool{
@@ -221,6 +238,9 @@ func inspectRoot(root map[string]json.RawMessage, r *Report) {
 	}
 	if raw, ok := root["goal"]; ok {
 		inspectGoal(raw, r)
+	}
+	if raw, ok := root["update"]; ok {
+		inspectUpdate(raw, r)
 	}
 	inspectHistoryBudget(root, r)
 }
@@ -299,6 +319,24 @@ func inspectGoal(raw json.RawMessage, r *Report) {
 		var n int
 		if err := json.Unmarshal(v, &n); err != nil || n < 0 {
 			r.Legacy = append(r.Legacy, "goal.max_stalls (invalid; expected >=1)")
+		}
+	}
+}
+
+func inspectUpdate(raw json.RawMessage, r *Report) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return
+	}
+	for k := range m {
+		if !knownUpdateKeys[k] {
+			r.Unknown = append(r.Unknown, "update."+k)
+		}
+	}
+	if v, ok := m["check_interval_hours"]; ok {
+		var n int
+		if err := json.Unmarshal(v, &n); err != nil || n < 0 {
+			r.Legacy = append(r.Legacy, "update.check_interval_hours (invalid)")
 		}
 	}
 }
@@ -414,6 +452,11 @@ func dropUnknownRoot(root map[string]json.RawMessage) {
 	if raw, ok := root["goal"]; ok {
 		if normalized, err := dropUnknownGoal(raw); err == nil {
 			root["goal"] = normalized
+		}
+	}
+	if raw, ok := root["update"]; ok {
+		if normalized, err := dropUnknownUpdate(raw); err == nil {
+			root["update"] = normalized
 		}
 	}
 }
@@ -594,6 +637,52 @@ func normalizeGoalRaw(raw json.RawMessage, opts NormalizeOptions) (json.RawMessa
 		}
 	}
 	return b, nil
+}
+
+func normalizeUpdateRaw(raw json.RawMessage, opts NormalizeOptions) (json.RawMessage, error) {
+	var u UpdateConfig
+	if err := json.Unmarshal(raw, &u); err != nil {
+		return nil, fmt.Errorf("update: %w", err)
+	}
+	enabled := u.UpdateEnabled()
+	u.Enabled = &enabled
+	auto := u.AutoCheckEnabled()
+	u.AutoCheck = &auto
+	u.Repo = strings.TrimSpace(u.Repo)
+	if u.Repo == "" {
+		u.Repo = "purujawa06-bot/PURU-AI"
+	}
+	u.Channel = strings.TrimSpace(u.Channel)
+	if u.Channel == "" {
+		u.Channel = "stable"
+	}
+	if u.CheckIntervalHours <= 0 {
+		u.CheckIntervalHours = 6
+	}
+	b, err := json.Marshal(u)
+	if err != nil {
+		return nil, err
+	}
+	if !opts.DropUnknown {
+		b, err = mergeUnknownFlat(raw, b, knownUpdateKeys)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return b, nil
+}
+
+func dropUnknownUpdate(raw json.RawMessage) (json.RawMessage, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	for k := range m {
+		if !knownUpdateKeys[k] {
+			delete(m, k)
+		}
+	}
+	return json.Marshal(m)
 }
 
 func dropUnknownGoal(raw json.RawMessage) (json.RawMessage, error) {

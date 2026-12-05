@@ -110,13 +110,19 @@ func (a *App) renderHome(chatID int64) (string, *telegram.InlineKeyboard) {
 		b.WriteString("\n\n" + m.ModelNotReady)
 	}
 
-	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{
+	rows := [][]telegram.Button{
 		{{Text: m.BtnModel, Data: navModel}, {Text: m.BtnGoal, Data: navGoal}},
 		{{Text: m.BtnSched, Data: navSched}, {Text: m.BtnSkills, Data: navSkills}},
 		{{Text: m.BtnToken, Data: navToken}, {Text: m.BtnOpenSettings, Data: navSettings}},
 		{{Text: m.BtnClear, Data: navClear}, {Text: m.BtnStop, Data: navStop}},
-		{{Text: m.BtnClose, Data: navClose}},
-	}}
+	}
+	if a.updateEnabled() {
+		if ok, latest := a.updateAvailable(); ok {
+			rows = append(rows, []telegram.Button{{Text: m.BtnUpdate + " " + latest, Data: navUpdate}})
+		}
+	}
+	rows = append(rows, []telegram.Button{{Text: m.BtnClose, Data: navClose}})
+	kb := &telegram.InlineKeyboard{Rows: rows}
 	return b.String(), kb
 }
 
@@ -514,6 +520,38 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 		text, markup = a.renderSkillsScreen()
 	case data == navToken:
 		text, markup = a.renderTokenScreen(chatID)
+	case data == navUpdate:
+		if !a.isUpdateAllowed(cb.Chat.Type, userID) {
+			_ = a.tg.AnswerCallback(ctx, cb.ID, m.MenuPrivateOnly, true)
+			return true, nil
+		}
+		text, markup = a.renderUpdateScreen()
+	case data == navUpdateCheck:
+		if !a.isUpdateAllowed(cb.Chat.Type, userID) {
+			_ = a.tg.AnswerCallback(ctx, cb.ID, m.MenuPrivateOnly, true)
+			return true, nil
+		}
+		_ = a.tg.AnswerCallback(ctx, cb.ID, m.MenuUpdateChecking, false)
+		_, _, _ = a.refreshUpdateCheck(ctx)
+		text, markup = a.renderUpdateScreen()
+		return true, a.editNav(ctx, cb, text, markup)
+	case data == navUpdateNow:
+		if !a.isUpdateAllowed(cb.Chat.Type, userID) {
+			_ = a.tg.AnswerCallback(ctx, cb.ID, m.MenuPrivateOnly, true)
+			return true, nil
+		}
+		_ = a.tg.AnswerCallback(ctx, cb.ID, m.MenuUpdateChecking, false)
+		var action string
+		text, markup, action = a.handleUpdateNow(ctx, cb)
+		_ = a.editNav(ctx, cb, text, markup)
+		if action == "restart" {
+			go func() {
+				// give Telegram a moment to deliver the edited message
+				time.Sleep(1500 * time.Millisecond)
+				a.requestShutdown()
+			}()
+		}
+		return true, nil
 	case data == navClear:
 		text, markup = a.renderClearConfirm()
 	case data == navClearYes:
