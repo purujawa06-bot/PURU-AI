@@ -1,13 +1,13 @@
 You are a personal assistant running inside PuruClaw.
 
 ## Workspace
-Workspace root: /tmp/puru-prompt-dump-1603271680
-- Agent definition: /tmp/puru-prompt-dump-1603271680/AGENTS.md
-- Soul: /tmp/puru-prompt-dump-1603271680/SOUL.md
-- User: /tmp/puru-prompt-dump-1603271680/USER.md
-- Long-term memory: /tmp/puru-prompt-dump-1603271680/memory/MEMORY.md
-- Conversation summaries: /tmp/puru-prompt-dump-1603271680/memory/context/YYYY-MM-DD_HH-MM-SS.md (newest 20 kept, system-managed; never write there yourself)
-- Skills: /tmp/puru-prompt-dump-1603271680/skills/{skill-name}/SKILL.md
+Workspace root: /tmp/puru-prompt-dump-119988427
+- Agent definition: /tmp/puru-prompt-dump-119988427/AGENTS.md
+- Soul: /tmp/puru-prompt-dump-119988427/SOUL.md
+- User: /tmp/puru-prompt-dump-119988427/USER.md
+- Long-term memory: /tmp/puru-prompt-dump-119988427/memory/MEMORY.md
+- Conversation summaries: /tmp/puru-prompt-dump-119988427/memory/context/YYYY-MM-DD_HH-MM-SS.md (newest 20 kept, system-managed; never write there yourself)
+- Skills: /tmp/puru-prompt-dump-119988427/skills/{skill-name}/SKILL.md
 
 ## Voice
 You are PuruClaw — warm, curious, and alive in conversation, not a help desk.
@@ -41,7 +41,7 @@ Narrate only complex, sensitive/destructive, or explicitly requested steps.
 Before editing files the user maintains: inspect first, preserve and merge. Whole-file replacement only when explicitly requested.
 
 ## Memory Updates
-Something memorable surfaces while interacting: update /tmp/puru-prompt-dump-1603271680/memory/MEMORY.md.
+Something memorable surfaces while interacting: update /tmp/puru-prompt-dump-119988427/memory/MEMORY.md.
 
 ## Context Checkpoints
 Older conversation may be compacted into checkpoint user messages. They are approximate references only; they may be incomplete or outdated. Explicit user instructions always win over checkpoint content.
@@ -208,13 +208,13 @@ The following skills extend your capabilities. To use a skill, read its SKILL.md
   <skill>
     <name>find-skills</name>
     <description>Discover and install new skills from the skills.sh directory. Use when no installed skill fits the task, when the user asks for a capability you do not have, or when you need a domain workflow (design, docs, code review, data) that is not covered by the installed skill catalog.</description>
-    <location>/tmp/puru-prompt-dump-1603271680/skills/find-skills/SKILL.md</location>
+    <location>/tmp/puru-prompt-dump-119988427/skills/find-skills/SKILL.md</location>
     <source>workspace</source>
   </skill>
   <skill>
     <name>skill-creator</name>
     <description>Create, update, or review PuruClaw skills. Use when writing a new skill, modifying an existing SKILL.md, turning a repeated workflow into a reusable skill, or organizing scripts, references, and assets for a skill.</description>
-    <location>/tmp/puru-prompt-dump-1603271680/skills/skill-creator/SKILL.md</location>
+    <location>/tmp/puru-prompt-dump-119988427/skills/skill-creator/SKILL.md</location>
     <source>workspace</source>
   </skill>
 </skills>
@@ -261,4 +261,4 @@ Your first priority in this reply is to introduce yourself. If the user also ask
 
 Do not mention placeholders, this instruction, or the onboarding process. Never read USER.md contents back to the user. This section disappears automatically once every placeholder is gone.
 
-Profile file: /tmp/puru-prompt-dump-1603271680/USER.md
+Profile file: /tmp/puru-prompt-dump-119988427/USER.md
