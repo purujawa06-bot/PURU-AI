@@ -339,16 +339,35 @@ var english = Messages{
 	MenuSchedConfirmDelete: func(name string) string {
 		return "🗑 <b>Delete schedule?</b>\n" + htmlEscape(name)
 	},
-	MenuSchedDeleteYes:     "✅ Yes, delete",
-	MenuSchedToggleOn:      "▶️ Enable",
-	MenuSchedToggleOff:     "⏸ Pause",
-	MenuSchedDeleteBtn:     "🗑 Delete",
-	MenuModelReset:         "Use default",
-	MenuModelSet:           func(name string) string { return "✅ Model set to <code>" + htmlEscape(name) + "</code>" },
-	MenuModelUnknown:       "Model not found. Refresh the list and try again.",
-	MenuActionFailed:       func(err string) string { return "⚠️ Action failed: <code>" + htmlEscape(err) + "</code>" },
-	MenuReadOnly:           "Config is read-only (CONFIG env).",
-	MenuPrivateOnly:        "Open this in a private chat with the bot.",
+	MenuSchedDeleteYes: "✅ Yes, delete",
+	MenuSchedToggleOn:  "▶️ Enable",
+	MenuSchedToggleOff: "⏸ Pause",
+	MenuSchedDeleteBtn: "🗑 Delete",
+	MenuModelReset:     "Use default",
+	MenuModelSet:       func(name string) string { return "✅ Model set to <code>" + htmlEscape(name) + "</code>" },
+	MenuModelUnknown:   "Model not found. Refresh the list and try again.",
+	MenuActionFailed:   func(err string) string { return "⚠️ Action failed: <code>" + htmlEscape(err) + "</code>" },
+	MenuReadOnly:       "Config is read-only (CONFIG env).",
+	MenuPrivateOnly:    "Open this in a private chat with the bot.",
+
+	BtnUpdate:       "⬆️ Update",
+	BtnUpdateNow:    "⬆️ Update now",
+	BtnUpdateCheck:  "🔄 Check update",
+	MenuUpdateTitle: "⬆️ <b>Update</b>",
+	MenuUpdateCurrent: func(cur, latest, launcher string) string {
+		return "Core: <code>" + htmlEscape(cur) + "</code>\nLatest: <code>" + htmlEscape(latest) + "</code>\nLauncher: <code>" + htmlEscape(launcher) + "</code>"
+	},
+	MenuUpdateAvailable: func(latest string) string { return "Update available: <code>" + htmlEscape(latest) + "</code>" },
+	MenuUpdateNone:      "✅ Already up to date.",
+	MenuUpdateChecking:  "Checking for updates...",
+	MenuUpdateStaged: func(ver string) string {
+		return "✅ Update <code>" + htmlEscape(ver) + "</code> downloaded. Restarting..."
+	},
+	MenuUpdateDisabled: "Update is disabled (dev/unmanaged build).",
+	MenuUpdateFailed:   func(err string) string { return "❌ Update failed: <code>" + htmlEscape(err) + "</code>" },
+	MenuUpdateLauncherOld: func(min string) string {
+		return "Launcher too old. Minimum: <code>" + htmlEscape(min) + "</code>. Run: <code>npm i -g @rikipurpur/puru-ai</code>"
+	},
 	MenuNotModified:        "Already up to date.",
 	MenuUseCommand:         func(cmd string) string { return "Use " + cmd + " to continue." },
 	SettingsAddUserPrompt:  "Add Telegram user ID (number)",
@@ -532,33 +551,35 @@ var indonesian = Messages{
 	MenuSchedConfirmDelete: func(name string) string {
 		return "🗑 <b>Hapus jadwal?</b>\n" + htmlEscape(name)
 	},
-	MenuSchedDeleteYes:     "✅ Ya, hapus",
-	MenuSchedToggleOn:      "▶️ Aktifkan",
-	MenuSchedToggleOff:     "⏸ Jeda",
-	MenuSchedDeleteBtn:     "🗑 Hapus",
-	MenuModelReset:         "Pakai default",
-	MenuModelSet:           func(name string) string { return "✅ Model diatur ke <code>" + htmlEscape(name) + "</code>" },
-	MenuModelUnknown:       "Model tidak ditemukan. Refresh daftar lalu coba lagi.",
-	MenuActionFailed:       func(err string) string { return "⚠️ Aksi gagal: <code>" + htmlEscape(err) + "</code>" },
-	MenuReadOnly:           "Config read-only (env CONFIG).",
-	MenuPrivateOnly:        "Buka ini di chat private dengan bot.",
+	MenuSchedDeleteYes: "✅ Ya, hapus",
+	MenuSchedToggleOn:  "▶️ Aktifkan",
+	MenuSchedToggleOff: "⏸ Jeda",
+	MenuSchedDeleteBtn: "🗑 Hapus",
+	MenuModelReset:     "Pakai default",
+	MenuModelSet:       func(name string) string { return "✅ Model diatur ke <code>" + htmlEscape(name) + "</code>" },
+	MenuModelUnknown:   "Model tidak ditemukan. Refresh daftar lalu coba lagi.",
+	MenuActionFailed:   func(err string) string { return "⚠️ Aksi gagal: <code>" + htmlEscape(err) + "</code>" },
+	MenuReadOnly:       "Config read-only (env CONFIG).",
+	MenuPrivateOnly:    "Buka ini di chat private dengan bot.",
 
-	BtnUpdate:      "⬆️ Update",
-	BtnUpdateNow:   "⬆️ Update sekarang",
-	BtnUpdateCheck: "🔄 Cek update",
+	BtnUpdate:       "⬆️ Update",
+	BtnUpdateNow:    "⬆️ Update sekarang",
+	BtnUpdateCheck:  "🔄 Cek update",
 	MenuUpdateTitle: "⬆️ <b>Update</b>",
 	MenuUpdateCurrent: func(cur, latest, launcher string) string {
-		return "Core: <code>" + htmlEscape(cur) + "</code>
-Terbaru: <code>" + htmlEscape(latest) + "</code>
-Launcher: <code>" + htmlEscape(launcher) + "</code>"
+		return "Core: <code>" + htmlEscape(cur) + "</code>\nTerbaru: <code>" + htmlEscape(latest) + "</code>\nLauncher: <code>" + htmlEscape(launcher) + "</code>"
 	},
-	MenuUpdateAvailable:   func(latest string) string { return "Update tersedia: <code>" + htmlEscape(latest) + "</code>" },
-	MenuUpdateNone:        "✅ Sudah versi terbaru.",
-	MenuUpdateChecking:    "Mengecek update...",
-	MenuUpdateStaged:      func(ver string) string { return "✅ Update <code>" + htmlEscape(ver) + "</code> diunduh. Restarting..." },
-	MenuUpdateDisabled:    "Update nonaktif (build dev/unmanaged).",
-	MenuUpdateFailed:      func(err string) string { return "❌ Update gagal: <code>" + htmlEscape(err) + "</code>" },
-	MenuUpdateLauncherOld: func(min string) string { return "Launcher terlalu lama. Minimum: <code>" + htmlEscape(min) + "</code>. Jalankan: <code>npm i -g @rikipurpur/puru-ai</code>" },
+	MenuUpdateAvailable: func(latest string) string { return "Update tersedia: <code>" + htmlEscape(latest) + "</code>" },
+	MenuUpdateNone:      "✅ Sudah versi terbaru.",
+	MenuUpdateChecking:  "Mengecek update...",
+	MenuUpdateStaged: func(ver string) string {
+		return "✅ Update <code>" + htmlEscape(ver) + "</code> diunduh. Restarting..."
+	},
+	MenuUpdateDisabled: "Update nonaktif (build dev/unmanaged).",
+	MenuUpdateFailed:   func(err string) string { return "❌ Update gagal: <code>" + htmlEscape(err) + "</code>" },
+	MenuUpdateLauncherOld: func(min string) string {
+		return "Launcher terlalu lama. Minimum: <code>" + htmlEscape(min) + "</code>. Jalankan: <code>npm i -g @rikipurpur/puru-ai</code>"
+	},
 	MenuNotModified:        "Sudah terbaru.",
 	MenuUseCommand:         func(cmd string) string { return "Gunakan " + cmd + " untuk lanjut." },
 	SettingsAddUserPrompt:  "Tambah ID user Telegram (angka)",
