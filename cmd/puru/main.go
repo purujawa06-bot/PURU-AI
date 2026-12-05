@@ -514,12 +514,9 @@ func runSetup(args []string) error {
 		},
 	}
 	// Preview what will be written; advanced fields appear in full setup only.
-	rows := [][2]string{
-		{"telegram token", maskSecret(token)},
-		{"workspace", strings.TrimSpace(workspace)},
-	}
+	var rows [][2]string
 	if configureModel {
-		rows = append([][2]string{
+		rows = [][2]string{
 			{"telegram token", maskSecret(token)},
 			{"telegram users", userIDsText(allowedUsers)},
 			{"provider", string(provider)},
@@ -529,7 +526,7 @@ func runSetup(args []string) error {
 			{"base_url", strings.TrimSpace(baseURL)},
 			{"api_key", maskSecret(apiKey)},
 			{"workspace", strings.TrimSpace(workspace)},
-		})
+		}
 	} else {
 		rows = [][2]string{
 			{"telegram token", maskSecret(token)},
