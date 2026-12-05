@@ -21,12 +21,12 @@ import (
 )
 
 func TestIsCommandMenu(t *testing.T) {
-	for _, c := range []string{"/help", "/menu", "/help@bot", "/clear", "/token", "/stop", "/stop@bot", "/sched", "/sched remove abc", "/skills", "/model", "/model@bot", "/model gemini-flash", "/goal"} {
+	for _, c := range []string{"/help", "/menu", "/help@bot", "/clear", "/token", "/stop", "/stop@bot", "/sched", "/sched remove abc", "/skills", "/model", "/model@bot", "/model gemini-flash", "/goal", "/settings", "/settings@bot", "/start", "/cancel"} {
 		if !isCommand(c) {
 			t.Errorf("%q should be recognized as command", c)
 		}
 	}
-	for _, c := range []string{"/start", "/reset", "halo"} {
+	for _, c := range []string{"/reset", "halo"} {
 		if isCommand(c) {
 			t.Errorf("%q should not be recognized as command", c)
 		}

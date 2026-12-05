@@ -909,6 +909,9 @@ func truncPreview(s string) string {
 }
 
 func (a *App) safeReply(ctx context.Context, msg *telegram.Message, text string, replyTo bool) error {
+	if a == nil || a.tg == nil || msg == nil || msg.Chat == nil {
+		return nil
+	}
 	opts := map[string]any{}
 	if replyTo && msg.MessageID > 0 {
 		opts["reply_to_message_id"] = msg.MessageID
@@ -927,6 +930,9 @@ func (a *App) safeReply(ctx context.Context, msg *telegram.Message, text string,
 }
 
 func (a *App) safeReplyHTML(ctx context.Context, msg *telegram.Message, text string, replyTo bool) error {
+	if a == nil || a.tg == nil || msg == nil || msg.Chat == nil {
+		return nil
+	}
 	opts := map[string]any{}
 	if replyTo && msg.MessageID > 0 {
 		opts["reply_to_message_id"] = msg.MessageID
