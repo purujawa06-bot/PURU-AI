@@ -8,7 +8,7 @@
 {
   "new_string": "Puru",
   "old_string": "world",
-  "path": "/tmp/puru-tools-dump-1590285714/editme.txt"
+  "path": "/tmp/puru-tools-dump-339298975/editme.txt"
 }
 ```
 
@@ -17,7 +17,7 @@
 ```json
 {
   "ok": true,
-  "path": "/tmp/puru-tools-dump-1590285714/editme.txt",
+  "path": "/tmp/puru-tools-dump-339298975/editme.txt",
   "tool": "edit_file"
 }
 ```
