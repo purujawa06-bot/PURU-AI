@@ -148,6 +148,21 @@ type Messages struct {
 	MenuActionFailed       func(err string) string
 	MenuReadOnly           string
 	MenuPrivateOnly        string
+
+	// Update
+	BtnUpdate             string
+	BtnUpdateNow          string
+	BtnUpdateCheck        string
+	MenuUpdateTitle       string
+	MenuUpdateCurrent     func(cur, latest, launcher string) string
+	MenuUpdateAvailable   func(latest string) string
+	MenuUpdateNone        string
+	MenuUpdateChecking    string
+	MenuUpdateStaged      func(ver string) string
+	MenuUpdateDisabled    string
+	MenuUpdateFailed      func(err string) string
+	MenuUpdateLauncherOld func(min string) string
+
 	MenuNotModified        string
 	MenuUseCommand         func(cmd string) string
 	SettingsAddUserPrompt  string
