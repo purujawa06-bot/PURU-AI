@@ -329,7 +329,7 @@ func runSetup(args []string) error {
 		}
 
 		section("Workspace")
-		workspace = askLine(in, "Workspace directory", workspace, firstNonEmpty(prev.Workspace, filepath.Join(config.DefaultDir(), "workspace")))
+		workspace = askLine(in, "Workspace directory", workspace, true)
 		if full {
 			restrictWorkspace = askBool(in, "Restrict file/exec access to the workspace?", restrictWorkspace)
 		}
