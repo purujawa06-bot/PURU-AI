@@ -81,6 +81,7 @@ type Messages struct {
 	SettingsAsk        func(field, current string) string
 	SettingsClosed     string
 	SettingsUnknown    string
+	UnknownCommand     func(cmd string) string
 	ModelListTitle     string
 	ModelListHint      string
 	ModelReset         func(name string) string
@@ -213,8 +214,11 @@ var english = Messages{
 		}
 		return "✏️ <b>" + htmlEscape(field) + "</b>\nSekarang: <code>" + htmlEscape(cur) + "</code>\n\nKirim nilai baru sebagai pesan.\nKetik <code>/cancel</code> untuk batal."
 	},
-	SettingsClosed:  "Settings ditutup.",
-	SettingsUnknown: "Aksi settings tidak dikenal.",
+	SettingsClosed:  "Settings closed.",
+	SettingsUnknown: "Unknown settings action.",
+	UnknownCommand: func(cmd string) string {
+		return "❓ <b>Unknown command:</b> <code>" + htmlEscape(cmd) + "</code>\nType <code>/menu</code> to see available commands."
+	},
 	ModelListTitle:  "<b>Models</b>",
 	ModelListHint:   "Use <code>/model &lt;name&gt;</code> to switch. Use <code>/model default</code> to reset.",
 	ModelReset:      func(name string) string { return "✅ Model reset to default: <code>" + htmlEscape(name) + "</code>" },
@@ -343,6 +347,9 @@ var indonesian = Messages{
 	},
 	SettingsClosed:  "Settings ditutup.",
 	SettingsUnknown: "Aksi settings tidak dikenal.",
+	UnknownCommand: func(cmd string) string {
+		return "❓ <b>Command tidak dikenal:</b> <code>" + htmlEscape(cmd) + "</code>\nKetik <code>/menu</code> untuk melihat daftar command."
+	},
 	ModelListTitle:  "<b>Model</b>",
 	ModelListHint:   "Gunakan <code>/model &lt;nama&gt;</code> untuk mengganti. Gunakan <code>/model default</code> untuk reset.",
 	ModelReset:      func(name string) string { return "✅ Model direset ke default: <code>" + htmlEscape(name) + "</code>" },

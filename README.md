@@ -93,6 +93,7 @@ go build -o puru-ai ./cmd/puru
 | `/skills` | List installed skills |
 
 In groups, use `/ai <question>`.
+Unknown commands return a hint and are not sent to the AI.
 
 ### Goal Behavior
 
@@ -243,6 +244,7 @@ go build -o puru-ai ./cmd/puru
 | `/skills` | Daftar skill terpasang |
 
 Di grup, gunakan `/ai <pertanyaan>`.
+Command yang tidak dikenal akan dibalas dengan petunjuk dan tidak dikirim ke AI.
 
 ### Perilaku Goal
 

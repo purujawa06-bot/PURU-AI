@@ -43,6 +43,8 @@ type App struct {
 	busy      sync.Map
 	notifyRun sync.Map // chatKey -> struct{}, prevents concurrent background-exec notify spawns
 
+	botUsername string
+
 	settingsMu sync.Mutex
 	pending    map[int64]pendingSetting
 }
@@ -77,6 +79,22 @@ func (a *App) SetHTTPClient(hc *http.Client) {
 	a.mu.Lock()
 	a.http = hc
 	a.mu.Unlock()
+}
+
+func (a *App) SetBotUsername(name string) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.botUsername = strings.TrimPrefix(strings.TrimSpace(name), "@")
+	a.mu.Unlock()
+}
+
+func (a *App) botUsernameForChat() string {
+	a.mu.RLock()
+	name := a.botUsername
+	a.mu.RUnlock()
+	return name
 }
 
 func (a *App) getCfg() *config.Config {
@@ -180,15 +198,22 @@ func (a *App) Handle(ctx context.Context, upd *telegram.Update) error {
 	msg := upd.Message
 	userID := msg.From.ID
 
-	// 1. Filter: In groups, only respond to /ai or bot commands to avoid spamming unauthorized users.
+	// 1. Filter: In groups, only respond to /ai or bot commands (or unknown
+	// commands addressed to this bot) to avoid spamming unauthorized users.
 	userMessage := msg.Text
 	if isGroupChat(msg.Chat.Type) {
 		if !isCommand(msg.Text) {
 			rest, ok := parseAICommand(msg.Text)
-			if !ok {
+			if ok {
+				userMessage = strings.TrimSpace(rest)
+			} else if isUnknownCommand(msg.Text) {
+				if !shouldAnnounceUnknown(msg.Text, a.botUsernameForChat()) {
+					return nil
+				}
+				// fall through to permission + unknown-command handler.
+			} else {
 				return nil
 			}
-			userMessage = strings.TrimSpace(rest)
 		}
 	}
 
@@ -202,6 +227,19 @@ func (a *App) Handle(ctx context.Context, upd *telegram.Update) error {
 	}
 
 	if strings.TrimSpace(msg.Text) == "" && msg.Attachment == nil {
+		return nil
+	}
+
+	// Unknown command: reply with a hint, never forward to AI.
+	if msg.Attachment == nil && isUnknownCommand(msg.Text) {
+		if isGroupChat(msg.Chat.Type) && !shouldAnnounceUnknown(msg.Text, a.botUsernameForChat()) {
+			return nil
+		}
+		go func() {
+			if err := a.safeReplyHTML(ctx, msg, a.msg().UnknownCommand(commandName(msg.Text)), true); err != nil {
+				log.Printf("[app] unknown command reply user %d: %v", userID, err)
+			}
+		}()
 		return nil
 	}
 
@@ -318,6 +356,26 @@ func commandName(s string) string {
 	return t[:i]
 }
 
+func commandTarget(s string) string {
+	t := strings.TrimSpace(s)
+	if len(t) < 2 || t[0] != '/' {
+		return ""
+	}
+	i := 1
+	for i < len(t) && isCommandChar(t[i]) {
+		i++
+	}
+	if i >= len(t) || t[i] != '@' {
+		return ""
+	}
+	i++
+	j := i
+	for j < len(t) && t[j] != ' ' && t[j] != '\t' && t[j] != '\n' {
+		j++
+	}
+	return t[i:j]
+}
+
 func commandArg(s string) string {
 	t := strings.TrimSpace(s)
 	if len(t) < 2 || t[0] != '/' {
@@ -342,12 +400,46 @@ func isCommandChar(c byte) bool {
 		(c >= '0' && c <= '9')
 }
 
+var builtinCommands = map[string]struct{}{
+	"/help": {}, "/menu": {}, "/clear": {}, "/token": {}, "/stop": {},
+	"/sched": {}, "/skills": {}, "/model": {}, "/goal": {}, "/settings": {},
+	"/start": {}, "/cancel": {},
+}
+
 func isCommand(s string) bool {
-	switch commandName(s) {
-	case "/help", "/menu", "/clear", "/token", "/stop", "/sched", "/skills", "/model", "/goal", "/settings", "/start", "/cancel":
+	_, ok := builtinCommands[commandName(s)]
+	return ok
+}
+
+// isUnknownCommand reports slash-prefixed command-like text that is not a known
+// bot command and not /ai. Path-like text such as /home/user/file is ignored so
+// it can still be sent to the AI as a normal message.
+func isUnknownCommand(s string) bool {
+	name := commandName(s)
+	if name == "" || name == "/ai" {
+		return false
+	}
+	if _, ok := builtinCommands[name]; ok {
+		return false
+	}
+	t := strings.TrimSpace(s)
+	// Path-like: the token continues with '/' (e.g. /home/user/file.txt).
+	if len(t) > len(name) && t[len(name)] == '/' {
+		return false
+	}
+	return true
+}
+
+func shouldAnnounceUnknown(text, botUsername string) bool {
+	target := strings.TrimPrefix(strings.TrimSpace(commandTarget(text)), "@")
+	if target == "" {
 		return true
 	}
-	return false
+	botUsername = strings.TrimPrefix(strings.TrimSpace(botUsername), "@")
+	if botUsername == "" {
+		return false
+	}
+	return strings.EqualFold(target, botUsername)
 }
 
 func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {

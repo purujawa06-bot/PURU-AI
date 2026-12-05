@@ -87,6 +87,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("Cannot reach Telegram API: %v", err)
 	}
+	appSvc.SetBotUsername(me.Username)
 	log.Printf("PURU-AI lightweight on @%s (workspace=%s, max_iter=%d)", me.Username, cfg.Workspace, cfg.MaxIterations)
 
 	if err := tg.DeleteWebhook(ctx, true); err != nil {

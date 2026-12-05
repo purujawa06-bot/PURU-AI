@@ -975,6 +975,7 @@ func runGateway(args []string) error {
 	if err != nil {
 		return fmt.Errorf("cannot reach Telegram API: %w", err)
 	}
+	appSvc.SetBotUsername(me.Username)
 	log.Printf("PURU-AI %s on @%s (workspace=%s, max_iter=%d, health=%v)",
 		version, me.Username, cfg.Workspace, cfg.MaxIterations, o.withHealth)
 
