@@ -580,7 +580,7 @@ func runSetup(args []string) error {
 		next = "puru gateway --config " + path
 	}
 	if !configureModel {
-		done("Config saved: "+path, next, "Lalu buka Telegram → /start → /settings untuk mengisi model AI")
+		done("Config saved: "+path, next+"  (lalu buka Telegram → /start → /settings untuk mengisi model AI)")
 	} else {
 		done("Config saved: "+path, next)
 	}
