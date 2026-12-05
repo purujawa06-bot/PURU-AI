@@ -102,6 +102,61 @@ type Messages struct {
 
 	ScheduleEmptyOutput string
 	ScheduleFileCaption string
+
+	// Navigation / menu screens
+	MenuTitle              string
+	MenuHomeHint           string
+	MenuClosed             string
+	BtnBack                string
+	BtnHome                string
+	BtnClose               string
+	BtnRefresh             string
+	BtnCancel              string
+	BtnOpenSettings        string
+	BtnModel               string
+	BtnGoal                string
+	BtnSched               string
+	BtnSkills              string
+	BtnToken               string
+	BtnClear               string
+	BtnStop                string
+	MenuModel              string
+	MenuGoal               string
+	MenuSched              string
+	MenuSkills             string
+	MenuToken              string
+	MenuClearConfirm       string
+	MenuClearYes           string
+	MenuClearDone          string
+	MenuStopResult         string
+	MenuNoModel            string
+	MenuGoalNoneShort      string
+	MenuGoalAsk            string
+	MenuGoalAskGroup       string
+	MenuSchedEmpty         string
+	MenuSchedDeleted       func(id string) string
+	MenuSchedToggled       func(name string, enabled bool) string
+	MenuSchedNotFound      string
+	MenuSchedConfirmDelete func(name string) string
+	MenuSchedDeleteYes     string
+	MenuSchedToggleOn      string
+	MenuSchedToggleOff     string
+	MenuSchedDeleteBtn     string
+	MenuModelReset         string
+	MenuModelSet           func(name string) string
+	MenuModelUnknown       string
+	MenuActionFailed       func(err string) string
+	MenuReadOnly           string
+	MenuPrivateOnly        string
+	MenuNotModified        string
+	MenuUseCommand         func(cmd string) string
+	SettingsAddUserPrompt  string
+	SettingsAddUserWarn    string
+	SettingsTimezonePrompt string
+	SettingsBack           string
+	SettingsCloseBtn       string
+	SettingsCancelBtn      string
+	SettingsRefreshBtn     string
 }
 
 // M returns the message catalog for lang.
@@ -241,6 +296,68 @@ var english = Messages{
 
 	ScheduleEmptyOutput: "Scheduled task finished with no output.",
 	ScheduleFileCaption: "Scheduled task output.",
+
+	MenuTitle:         "🏠 <b>PURU Menu</b>",
+	MenuHomeHint:      "Choose an action below.",
+	MenuClosed:        "Menu closed.",
+	BtnBack:           "⬅️ Back",
+	BtnHome:           "🏠 Menu",
+	BtnClose:          "✖️ Close",
+	BtnRefresh:        "🔄 Refresh",
+	BtnCancel:         "✖️ Cancel",
+	BtnOpenSettings:   "⚙️ Settings",
+	BtnModel:          "🤖 Model",
+	BtnGoal:           "🎯 Goal",
+	BtnSched:          "⏰ Schedule",
+	BtnSkills:         "🧩 Skills",
+	BtnToken:          "📊 Token",
+	BtnClear:          "🧹 Clear",
+	BtnStop:           "⏹ Stop",
+	MenuModel:         "🤖 <b>Model</b>",
+	MenuGoal:          "🎯 <b>Goal</b>",
+	MenuSched:         "⏰ <b>Schedule</b>",
+	MenuSkills:        "🧩 <b>Skills</b>",
+	MenuToken:         "📊 <b>Token</b>",
+	MenuClearConfirm:  "🧹 <b>Clear history & goal?</b>\nThis will remove conversation history and the active goal for this chat.",
+	MenuClearYes:      "✅ Yes, clear",
+	MenuClearDone:     "✅ <b>History and goal cleared.</b>",
+	MenuStopResult:    "⏹ <b>Stop</b>",
+	MenuNoModel:       "⚠️ not configured",
+	MenuGoalNoneShort: "No active goal.",
+	MenuGoalAsk:       "🎯 <b>Set goal</b>\nSend the goal objective as a message.\nType <code>/cancel</code> to cancel.",
+	MenuGoalAskGroup:  "Use <code>/goal &lt;objective&gt;</code> in this group to set a goal.",
+	MenuSchedEmpty:    "No scheduled jobs.",
+	MenuSchedDeleted:  func(id string) string { return "✅ Job <code>" + htmlEscape(id) + "</code> deleted." },
+	MenuSchedToggled: func(name string, enabled bool) string {
+		state := "paused"
+		if enabled {
+			state = "enabled"
+		}
+		return "✅ <b>" + htmlEscape(name) + "</b>: " + state + "."
+	},
+	MenuSchedNotFound: "Job not found (it may have been removed).",
+	MenuSchedConfirmDelete: func(name string) string {
+		return "🗑 <b>Delete schedule?</b>\n" + htmlEscape(name)
+	},
+	MenuSchedDeleteYes:     "✅ Yes, delete",
+	MenuSchedToggleOn:      "▶️ Enable",
+	MenuSchedToggleOff:     "⏸ Pause",
+	MenuSchedDeleteBtn:     "🗑 Delete",
+	MenuModelReset:         "Use default",
+	MenuModelSet:           func(name string) string { return "✅ Model set to <code>" + htmlEscape(name) + "</code>" },
+	MenuModelUnknown:       "Model not found. Refresh the list and try again.",
+	MenuActionFailed:       func(err string) string { return "⚠️ Action failed: <code>" + htmlEscape(err) + "</code>" },
+	MenuReadOnly:           "Config is read-only (CONFIG env).",
+	MenuPrivateOnly:        "Open this in a private chat with the bot.",
+	MenuNotModified:        "Already up to date.",
+	MenuUseCommand:         func(cmd string) string { return "Use " + cmd + " to continue." },
+	SettingsAddUserPrompt:  "Add Telegram user ID (number)",
+	SettingsAddUserWarn:    "⚠️ Allowlist is empty: anyone who finds this bot can open settings. Add your ID.",
+	SettingsTimezonePrompt: "IANA timezone (example: Asia/Jakarta)",
+	SettingsBack:           "⬅️ Back",
+	SettingsCloseBtn:       "✖️ Close",
+	SettingsCancelBtn:      "✖️ Cancel",
+	SettingsRefreshBtn:     "🔄 Refresh",
 }
 
 var indonesian = Messages{
@@ -372,6 +489,68 @@ var indonesian = Messages{
 
 	ScheduleEmptyOutput: "Tugas terjadwal selesai tanpa output.",
 	ScheduleFileCaption: "Output tugas terjadwal.",
+
+	MenuTitle:         "🏠 <b>Menu PURU</b>",
+	MenuHomeHint:      "Pilih aksi di bawah.",
+	MenuClosed:        "Menu ditutup.",
+	BtnBack:           "⬅️ Kembali",
+	BtnHome:           "🏠 Menu",
+	BtnClose:          "✖️ Tutup",
+	BtnRefresh:        "🔄 Refresh",
+	BtnCancel:         "✖️ Batal",
+	BtnOpenSettings:   "⚙️ Settings",
+	BtnModel:          "🤖 Model",
+	BtnGoal:           "🎯 Goal",
+	BtnSched:          "⏰ Jadwal",
+	BtnSkills:         "🧩 Skill",
+	BtnToken:          "📊 Token",
+	BtnClear:          "🧹 Clear",
+	BtnStop:           "⏹ Stop",
+	MenuModel:         "🤖 <b>Model</b>",
+	MenuGoal:          "🎯 <b>Goal</b>",
+	MenuSched:         "⏰ <b>Jadwal</b>",
+	MenuSkills:        "🧩 <b>Skill</b>",
+	MenuToken:         "📊 <b>Token</b>",
+	MenuClearConfirm:  "🧹 <b>Hapus riwayat & goal?</b>\nIni akan menghapus riwayat percakapan dan goal aktif untuk chat ini.",
+	MenuClearYes:      "✅ Ya, hapus",
+	MenuClearDone:     "✅ <b>Riwayat dan goal dibersihkan.</b>",
+	MenuStopResult:    "⏹ <b>Stop</b>",
+	MenuNoModel:       "⚠️ belum diset",
+	MenuGoalNoneShort: "Belum ada goal aktif.",
+	MenuGoalAsk:       "🎯 <b>Atur goal</b>\nKirim objective goal sebagai pesan.\nKetik <code>/cancel</code> untuk batal.",
+	MenuGoalAskGroup:  "Gunakan <code>/goal &lt;objective&gt;</code> di grup ini untuk mengatur goal.",
+	MenuSchedEmpty:    "Belum ada jadwal.",
+	MenuSchedDeleted:  func(id string) string { return "✅ Job <code>" + htmlEscape(id) + "</code> dihapus." },
+	MenuSchedToggled: func(name string, enabled bool) string {
+		state := "dijeda"
+		if enabled {
+			state = "aktif"
+		}
+		return "✅ <b>" + htmlEscape(name) + "</b>: " + state + "."
+	},
+	MenuSchedNotFound: "Job tidak ditemukan (mungkin sudah dihapus).",
+	MenuSchedConfirmDelete: func(name string) string {
+		return "🗑 <b>Hapus jadwal?</b>\n" + htmlEscape(name)
+	},
+	MenuSchedDeleteYes:     "✅ Ya, hapus",
+	MenuSchedToggleOn:      "▶️ Aktifkan",
+	MenuSchedToggleOff:     "⏸ Jeda",
+	MenuSchedDeleteBtn:     "🗑 Hapus",
+	MenuModelReset:         "Pakai default",
+	MenuModelSet:           func(name string) string { return "✅ Model diatur ke <code>" + htmlEscape(name) + "</code>" },
+	MenuModelUnknown:       "Model tidak ditemukan. Refresh daftar lalu coba lagi.",
+	MenuActionFailed:       func(err string) string { return "⚠️ Aksi gagal: <code>" + htmlEscape(err) + "</code>" },
+	MenuReadOnly:           "Config read-only (env CONFIG).",
+	MenuPrivateOnly:        "Buka ini di chat private dengan bot.",
+	MenuNotModified:        "Sudah terbaru.",
+	MenuUseCommand:         func(cmd string) string { return "Gunakan " + cmd + " untuk lanjut." },
+	SettingsAddUserPrompt:  "Tambah ID user Telegram (angka)",
+	SettingsAddUserWarn:    "⚠️ Allowlist kosong: siapa pun yang menemukan bot ini bisa membuka settings. Tambahkan ID Anda.",
+	SettingsTimezonePrompt: "Timezone IANA (contoh: Asia/Jakarta)",
+	SettingsBack:           "⬅️ Kembali",
+	SettingsCloseBtn:       "✖️ Tutup",
+	SettingsCancelBtn:      "✖️ Batal",
+	SettingsRefreshBtn:     "🔄 Refresh",
 }
 
 func htmlEscape(s string) string {

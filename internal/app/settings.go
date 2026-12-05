@@ -14,6 +14,7 @@ import (
 
 	"github.com/purujawa06-bot/PURU-AI/internal/ai"
 	"github.com/purujawa06-bot/PURU-AI/internal/config"
+	goalpkg "github.com/purujawa06-bot/PURU-AI/internal/goal"
 	"github.com/purujawa06-bot/PURU-AI/internal/telegram"
 )
 
@@ -57,11 +58,17 @@ func (a *App) handleCallback(ctx context.Context, cb *telegram.CallbackQuery) er
 		_ = a.tg.AnswerCallback(ctx, cb.ID, "Access denied", true)
 		return nil
 	}
+	data := strings.TrimSpace(cb.Data)
+	if strings.HasPrefix(data, "nav:") {
+		handled, err := a.handleNavCallback(ctx, cb, data)
+		if handled || err != nil {
+			return err
+		}
+	}
 	if isGroupChat(cb.Chat.Type) {
-		_ = a.tg.AnswerCallback(ctx, cb.ID, "Use settings in private chat", true)
+		_ = a.tg.AnswerCallback(ctx, cb.ID, a.msg().MenuPrivateOnly, true)
 		return nil
 	}
-	data := strings.TrimSpace(cb.Data)
 	var (
 		text   string
 		markup *telegram.InlineKeyboard
@@ -124,7 +131,7 @@ func (a *App) handleCallback(ctx context.Context, cb *telegram.CallbackQuery) er
 		text, markup = a.renderAskInput("Temperature (0.7 default, 0 = provider default)", fmt.Sprintf("%v", a.getCfg().Model.EffectiveTemperature()), "st:back:model")
 	case data == "st:field:access.add":
 		a.setPending(cb.From.ID, pendingSetting{Kind: pendingAllowedUserAdd, ChatID: cb.Chat.ID, MessageID: cb.MessageID})
-		text, markup = a.renderAskInput("Tambah user ID Telegram (angka)", "", "st:cat:access")
+		text, markup = a.renderAskInput(a.msg().SettingsAddUserPrompt, "", "st:cat:access")
 	case data == "st:field:access.add_me":
 		alert = a.applyQuickSetting(ctx, cb, func(cfg *config.Config) error {
 			id := cb.From.ID
@@ -142,7 +149,7 @@ func (a *App) handleCallback(ctx context.Context, cb *telegram.CallbackQuery) er
 		text, markup = a.renderAccessMenu()
 	case data == "st:field:general.timezone":
 		a.setPending(cb.From.ID, pendingSetting{Kind: pendingTimezone, ChatID: cb.Chat.ID, MessageID: cb.MessageID})
-		text, markup = a.renderAskInput("Timezone IANA (contoh Asia/Jakarta)", a.getCfg().EffectiveTimezone(), "st:back:general")
+		text, markup = a.renderAskInput(a.msg().SettingsTimezonePrompt, a.getCfg().EffectiveTimezone(), "st:back:general")
 	default:
 		if strings.HasPrefix(data, "st:field:access.del:") {
 			idStr := strings.TrimPrefix(data, "st:field:access.del:")
@@ -207,7 +214,7 @@ func (a *App) renderSettingsMenu() (string, *telegram.InlineKeyboard) {
 	b.WriteString("🌐 General: " + htmlEscape(general) + "\n")
 	b.WriteString("────────────────\n")
 	if len(cfg.TelegramAllowedUsers) == 0 {
-		b.WriteString("⚠️ Allowlist kosong: siapa pun yang menemukan bot ini bisa membuka settings. Tambahkan ID Anda.\n")
+		b.WriteString("a.msg().SettingsAddUserWarn\n")
 	}
 	if cfg.FromEnv {
 		b.WriteString("\n" + m.SettingsReadOnly)
@@ -215,8 +222,8 @@ func (a *App) renderSettingsMenu() (string, *telegram.InlineKeyboard) {
 
 	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{
 		{{Text: "🤖 Model", Data: cbSettingsCatModel}, {Text: "👤 Access", Data: cbSettingsCatAccess}},
-		{{Text: "🌐 General", Data: cbSettingsCatGeneral}, {Text: "🔄 Refresh", Data: cbSettingsRefresh}},
-		{{Text: "✖️ Close", Data: cbSettingsClose}},
+		{{Text: "🌐 General", Data: cbSettingsCatGeneral}, {Text: a.msg().SettingsRefreshBtn, Data: cbSettingsRefresh}},
+		{{Text: a.msg().BtnHome, Data: navHome}, {Text: a.msg().SettingsCloseBtn, Data: cbSettingsClose}},
 	}}
 	return b.String(), kb
 }
@@ -266,7 +273,7 @@ func (a *App) renderModelMenu() (string, *telegram.InlineKeyboard) {
 		{{Text: "Base URL", Data: "st:field:model.base_url"}, {Text: "API Key", Data: "st:field:model.api_key"}},
 		{{Text: "Default model", Data: "st:field:model.default"}, {Text: "Temperature", Data: "st:field:model.temperature"}},
 		{{Text: "Tools: native", Data: "st:field:model.tools.native"}, {Text: "Tools: puru", Data: "st:field:model.tools.puru"}, {Text: "Tools: morph", Data: "st:field:model.tools.morph"}},
-		{{Text: "⬅ Back", Data: cbSettingsMenu}, {Text: "✖️ Close", Data: cbSettingsClose}},
+		{{Text: a.msg().SettingsBack, Data: cbSettingsMenu}, {Text: a.msg().BtnHome, Data: navHome}, {Text: a.msg().SettingsCloseBtn, Data: cbSettingsClose}},
 	}}
 	return b.String(), kb
 }
@@ -328,14 +335,14 @@ func (a *App) renderGeneralMenu() (string, *telegram.InlineKeyboard) {
 	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{
 		{{Text: "Lang: EN", Data: "st:field:general.lang.en"}, {Text: "Lang: ID", Data: "st:field:general.lang.id"}},
 		{{Text: "Timezone", Data: "st:field:general.timezone"}, {Text: "Toggle preview", Data: "st:tog:tools_preview"}},
-		{{Text: "⬅ Back", Data: cbSettingsMenu}, {Text: "✖️ Close", Data: cbSettingsClose}},
+		{{Text: a.msg().SettingsBack, Data: cbSettingsMenu}, {Text: a.msg().BtnHome, Data: navHome}, {Text: a.msg().SettingsCloseBtn, Data: cbSettingsClose}},
 	}}
 	return b.String(), kb
 }
 
 func (a *App) renderAskInput(field, current, backData string) (string, *telegram.InlineKeyboard) {
 	text := a.msg().SettingsAsk(field, current)
-	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{{{Text: "⬅ Back", Data: backData}, {Text: "✖️ Cancel", Data: cbSettingsMenu}}}}
+	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{{{Text: a.msg().SettingsBack, Data: backData}, {Text: a.msg().SettingsCancelBtn, Data: cbSettingsMenu}}}}
 	return text, kb
 }
 
@@ -393,6 +400,31 @@ func (a *App) maybeHandlePendingSetting(ctx context.Context, msg *telegram.Messa
 	if strings.EqualFold(value, "/cancel") {
 		a.clearPending(msg.From.ID)
 		return true, a.safeReplyHTML(ctx, msg, a.msg().SettingsCancelled, true)
+	}
+
+	if p.Kind == pendingGoalObjective {
+		a.clearPending(msg.From.ID)
+		if a.tg != nil {
+			_ = a.tg.DeleteMessage(ctx, msg.Chat.ID, msg.MessageID)
+		}
+		gc := a.goalCfg()
+		st := goalpkg.NewState(value, gc.MaxRounds)
+		if err := goalpkg.Save(msg.From.ID, st); err != nil {
+			text, markup := a.renderGoalScreen(msg.From.ID)
+			text = a.msg().GoalSaveFailed(err.Error()) + "\n\n" + text
+			if p.MessageID > 0 && a.tg != nil {
+				return true, a.tg.EditMessageWithMarkup(ctx, msg.Chat.ID, p.MessageID, text, markup)
+			}
+			return true, a.safeReplyScreen(ctx, msg, text, markup)
+		}
+		text, markup := a.renderGoalScreen(msg.From.ID)
+		text = a.msg().GoalSet + "\n\n" + text
+		if p.MessageID > 0 && a.tg != nil {
+			_ = a.tg.EditMessageWithMarkup(ctx, msg.Chat.ID, p.MessageID, text, markup)
+		} else {
+			_ = a.safeReplyScreen(ctx, msg, text, markup)
+		}
+		return true, a.kickoffGoal(ctx, msg, st)
 	}
 
 	alert := a.applySettingValue(ctx, msg, p.Kind, value)

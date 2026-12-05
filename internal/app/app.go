@@ -58,6 +58,7 @@ const (
 	pendingModelTemperature pendingSettingKind = "model.temperature"
 	pendingAllowedUserAdd   pendingSettingKind = "access.add"
 	pendingTimezone         pendingSettingKind = "general.timezone"
+	pendingGoalObjective    pendingSettingKind = "goal.objective"
 )
 
 type pendingSetting struct {
@@ -447,25 +448,18 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 	switch commandName(msg.Text) {
 	case "/stop":
 		if a.stopUser(msg.From.ID) {
-			return a.safeReplyHTML(ctx, msg, m.StopStopped, true)
+			return a.safeReplyScreen(ctx, msg, m.StopStopped, a.homeOnlyMarkup())
 		}
-		return a.safeReplyHTML(ctx, msg, m.StopNone, true)
+		return a.safeReplyScreen(ctx, msg, m.StopNone, a.homeOnlyMarkup())
 	case "/token":
-		modelName := loadModelName(msg.From.ID)
-		used := history.TokenCountFull(a.renderedSystemFor(msg.From.ID), a.hist.Get(msg.From.ID))
-		cfg := a.getCfg()
-		limit := cfg.EffectiveHistoryTokenBudgetFor(modelName)
-		window, assumed := cfg.EffectiveContextWindowFor(modelName)
-		compactAt, keep := cfg.CompactionPercents()
-		keepBudget := cfg.EffectiveRecentTailBudgetFor(modelName)
-		return a.safeReplyHTML(ctx, msg, tokenInfo(m, used, limit, window, assumed, compactAt, keep, keepBudget), true)
+		text, markup := a.renderTokenScreen(msg.From.ID)
+		return a.safeReplyScreen(ctx, msg, text, markup)
 	case "/help", "/menu":
-		return a.safeReplyHTML(ctx, msg, m.Help, true)
+		text, markup := a.renderHome(msg.From.ID)
+		return a.safeReplyScreen(ctx, msg, text, markup)
 	case "/start":
-		if !a.modelReady() {
-			return a.sendSettingsPrompt(ctx, msg, m.ModelNotReady)
-		}
-		return a.safeReplyHTML(ctx, msg, m.Help, true)
+		text, markup := a.renderHome(msg.From.ID)
+		return a.safeReplyScreen(ctx, msg, text, markup)
 	case "/settings":
 		return a.handleSettingsCommand(ctx, msg)
 	case "/cancel":
@@ -474,17 +468,32 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 		}
 		return a.safeReplyHTML(ctx, msg, m.StopNone, true)
 	case "/sched":
+		if strings.TrimSpace(commandArg(msg.Text)) == "" {
+			text, markup := a.renderSchedScreen(msg.Chat.ID)
+			return a.safeReplyScreen(ctx, msg, text, markup)
+		}
 		return a.handleSchedCommand(ctx, msg)
 	case "/skills":
-		return a.handleSkillsCommand(ctx, msg)
+		text, markup := a.renderSkillsScreen()
+		return a.safeReplyScreen(ctx, msg, text, markup)
 	case "/model":
+		if strings.TrimSpace(commandArg(msg.Text)) == "" || strings.EqualFold(strings.TrimSpace(commandArg(msg.Text)), "list") {
+			// Keep /model list as screen
+			if strings.EqualFold(strings.TrimSpace(commandArg(msg.Text)), "list") || strings.TrimSpace(commandArg(msg.Text)) == "" {
+				text, markup := a.renderModelScreen(msg.From.ID)
+				return a.safeReplyScreen(ctx, msg, text, markup)
+			}
+		}
 		return a.handleModelCommand(ctx, msg)
 	case "/goal":
+		if strings.TrimSpace(commandArg(msg.Text)) == "" {
+			text, markup := a.renderGoalScreen(msg.From.ID)
+			return a.safeReplyScreen(ctx, msg, text, markup)
+		}
 		return a.handleGoalCommand(ctx, msg)
 	default: // /clear
-		_ = a.hist.Clear(msg.From.ID)
-		_ = clearGoal(msg.From.ID)
-		return a.safeReplyHTML(ctx, msg, m.HistoryCleared, true)
+		text, markup := a.renderClearConfirm()
+		return a.safeReplyScreen(ctx, msg, text, markup)
 	}
 }
 
