@@ -147,7 +147,6 @@ func runCoreLoop(corePath string, args []string, binDir string) error {
 		}
 		os.Exit(exitCode)
 	}
-	return nil
 }
 
 func runOnce(corePath string, args []string, binDir string) (int, error) {
