@@ -2,35 +2,20 @@
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/cli	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.088s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	24.398s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.005s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.021s
-2026/12/05 15:56:23 [memory] compacted -> memory/context/2026-12-05_15-56-23.md for user 42
-2026/12/05 15:56:23 [memory] compact failed: boom
-2026/12/05 15:56:23 [app] blocked unauthorized user 999
-2026/12/05 15:56:23 [notify] background exec finished session=sess_1 chat=99 status_ok=true exit=0
-2026/12/05 15:56:23 [notify] enqueued (busy) chat=99 session=sess_1
-2026/12/05 15:56:23 [notify] delivering 1 event(s) to chat 99 (delivery 99)
-2026/12/05 15:56:23 [notify] delivered 1 event(s) chat 99
-2026/12/05 15:56:23 [notify] background exec finished session=sess_retry chat=100 status_ok=true exit=0
-2026/12/05 15:56:23 [notify] enqueued (busy) chat=100 session=sess_retry
-2026/12/05 15:56:25 [notify] delivering 1 event(s) to chat 100 (delivery 100)
-2026/12/05 15:56:25 [notify] delivered 1 event(s) chat 100
---- FAIL: TestIsCommandBoundary (0.00s)
-    command_boundary_test.go:15: isCommand("/start") = true, want false
-FAIL
-FAIL	github.com/purujawa06-bot/PURU-AI/internal/app	2.565s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.009s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.003s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.020s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.054s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	24.467s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.010s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.010s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.559s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.011s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.011s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.009s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.032s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.009s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.002s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.005s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.004s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.035s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.024s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.007s
-FAIL
+ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.010s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.026s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.028s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.008s
