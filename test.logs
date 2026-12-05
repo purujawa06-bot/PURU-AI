@@ -3,97 +3,22 @@
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/launcher	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.096s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.095s
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/updater	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	24.405s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.015s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.591s
---- FAIL: TestExampleConfigIsCanonical (0.00s)
-    config_test.go:628: example.config.json not semantically canonical:
-        {
-          "compaction": {
-            "compact_at_percent": 75,
-            "keep_percent": 10
-          },
-          "exec_memory_mb": 64,
-          "goal": {
-            "enabled": true,
-            "max_rounds": 10,
-            "max_stalls": 3
-          },
-          "host": "0.0.0.0",
-          "lang": "en",
-          "loop_delay_seconds": 3,
-          "max_iterations": 500,
-          "model": {
-            "api_key": "sk-replace-with-openai-key",
-            "base_url": "https://api.openai.com/v1",
-            "default": "gpt-4o-mini",
-            "models": [
-              {
-                "context_window": 128000,
-                "model": "gpt-4o-mini",
-                "name": "gpt-4o-mini"
-              },
-              {
-                "model": "gpt-4o",
-                "name": "gpt-4o"
-              },
-              {
-                "api_key": "replace-with-gemini-api-key",
-                "model": "gemini-2.5-flash",
-                "name": "gemini-flash",
-                "provider": "genai"
-              }
-            ],
-            "provider": "openai",
-            "temperature": 0.7,
-            "tools_method": "native"
-          },
-          "port": 8080,
-          "restrict_workspace": false,
-          "skills_allow": [],
-          "skills_mode": "default",
-          "telegram_allowed_users": [],
-          "telegram_bot_token": "your_telegram_bot_token_here",
-          "timezone": "Asia/Jakarta",
-          "tools_preview": true,
-          "update": {
-            "auto_check": true,
-            "channel": "stable",
-            "check_interval_hours": 6,
-            "enabled": true,
-            "repo": "purujawa06-bot/PURU-AI"
-          },
-          "web_search": {
-            "aistudio": {
-              "active": false,
-              "api_key": "",
-              "model": "gemini-2.5-flash"
-            },
-            "exa": {
-              "active": false,
-              "api_key": ""
-            }
-          },
-          "workspace": "./workspace"
-        }
-FAIL
-FAIL	github.com/purujawa06-bot/PURU-AI/internal/config	0.009s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.009s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.026s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	24.417s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.009s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.014s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.579s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.007s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.003s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.006s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.018s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
 ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.004s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.009s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.050s
---- FAIL: TestSetCommands (0.00s)
-    telegram_test.go:119: menu must have 9 commands, got [{Command:menu Description:Show menu IsEphemeral:false} {Command:settings Description:Configure bot (model, access, language) IsEphemeral:false} {Command:clear Description:Clear history and goal IsEphemeral:false} {Command:token Description:Show token usage IsEphemeral:false} {Command:stop Description:Stop the running task IsEphemeral:false} {Command:model Description:List or switch AI model IsEphemeral:false} {Command:goal Description:Show, set, pause, resume, or clear goal IsEphemeral:false} {Command:sched Description:List scheduled jobs IsEphemeral:false} {Command:skills Description:List installed skills IsEphemeral:false} {Command:update Description:Check/update PURU version IsEphemeral:false}]
-FAIL
-FAIL	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.030s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.021s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.004s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.008s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.005s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.027s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.026s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/update	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.007s
-FAIL
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.005s
