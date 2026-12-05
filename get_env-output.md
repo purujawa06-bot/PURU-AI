@@ -19,6 +19,6 @@
   "os": "linux",
   "restricted": true,
   "tool": "get_env",
-  "workspace": "/tmp/puru-tools-dump-2487510919"
+  "workspace": "/tmp/puru-tools-dump-4030952835"
 }
 ```
