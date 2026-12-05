@@ -2,20 +2,46 @@
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/cli	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.116s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	24.413s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.010s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.011s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.576s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.016s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.007s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.077s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	25.201s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.009s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.018s
+--- FAIL: TestIsCommandMenu (0.00s)
+    app_test.go:31: "/start" should not be recognized as command
+2026/12/05 15:53:11 [memory] compacted -> memory/context/2026-12-05_15-53-11.md for user 42
+2026/12/05 15:53:11 [memory] compact failed: boom
+2026/12/05 15:53:11 [app] blocked unauthorized user 999
+2026/12/05 15:53:11 [notify] background exec finished session=sess_1 chat=99 status_ok=true exit=0
+2026/12/05 15:53:11 [notify] enqueued (busy) chat=99 session=sess_1
+2026/12/05 15:53:11 [notify] delivering 1 event(s) to chat 99 (delivery 99)
+panic: runtime error: invalid memory address or nil pointer dereference
+[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0xf316c1]
+
+goroutine 33 [running]:
+github.com/purujawa06-bot/PURU-AI/internal/telegram.(*API).SendMessage(0x0, {0x15581d8, 0x14e8f2996230}, 0x63, {0x14be35a?, 0x42b305?}, 0x14e8f259d160)
+	/home/runner/work/PURU-AI/PURU-AI/internal/telegram/telegram.go:336 +0x201
+github.com/purujawa06-bot/PURU-AI/internal/app.(*App).safeReplyHTML(0x14e8f33cd500, {0x15581d8, 0x14e8f2996230}, 0x14e8f29a6f60, {0x14be35a, 0x76}, 0x1)
+	/home/runner/work/PURU-AI/PURU-AI/internal/app/app.go:939 +0x30f
+github.com/purujawa06-bot/PURU-AI/internal/app.(*App).processMessage(0x14e8f33cd500, {0x15581d8, 0x14e8f2996230}, 0x14e8f29a6f60, {0x14e8f288eb40, 0x19c})
+	/home/runner/work/PURU-AI/PURU-AI/internal/app/app.go:613 +0xd25
+github.com/purujawa06-bot/PURU-AI/internal/app.(*App).spawnBackgroundExecNotifications.func1()
+	/home/runner/work/PURU-AI/PURU-AI/internal/app/background_exec.go:102 +0x68d
+created by github.com/purujawa06-bot/PURU-AI/internal/app.(*App).spawnBackgroundExecNotifications in goroutine 32
+	/home/runner/work/PURU-AI/PURU-AI/internal/app/background_exec.go:72 +0x205
+FAIL	github.com/purujawa06-bot/PURU-AI/internal/app	0.070s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.021s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.009s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.009s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.029s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.036s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.004s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.005s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.039s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.039s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.028s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.007s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.008s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.006s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.130s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.095s
+--- FAIL: TestSetCommands (0.00s)
+    telegram_test.go:119: menu must have 8 commands, got [{Command:menu Description:Show menu IsEphemeral:false} {Command:settings Description:Configure bot (model, access, language) IsEphemeral:false} {Command:clear Description:Clear history and goal IsEphemeral:false} {Command:token Description:Show token usage IsEphemeral:false} {Command:stop Description:Stop the running task IsEphemeral:false} {Command:model Description:List or switch AI model IsEphemeral:false} {Command:goal Description:Show, set, pause, resume, or clear goal IsEphemeral:false} {Command:sched Description:List scheduled jobs IsEphemeral:false} {Command:skills Description:List installed skills IsEphemeral:false}]
+FAIL
+FAIL	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.051s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.029s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.012s
+FAIL
