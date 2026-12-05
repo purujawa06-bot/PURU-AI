@@ -467,7 +467,7 @@ type UpdateConfig struct {
 	Channel            string `json:"channel,omitempty"`
 	AutoCheck          *bool  `json:"auto_check,omitempty"`
 	CheckIntervalHours int    `json:"check_interval_hours,omitempty"`
-	AutoInstall        bool   `json:"auto_install,omitempty"`
+	AutoInstall        bool   `json:"auto_install"`
 }
 
 func (c *UpdateConfig) UpdateEnabled() bool {
