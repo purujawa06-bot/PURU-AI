@@ -122,8 +122,6 @@ func (a *App) renderHome(chatID int64) (string, *telegram.InlineKeyboard) {
 
 func (a *App) renderModelScreen(chatID int64) (string, *telegram.InlineKeyboard) {
 	m := a.msg()
-	reg := (*struct{ Info func() []ai.ModelInfo })(nil)
-	_ = reg
 	var rows [][]telegram.Button
 	if a.agent == nil || a.agent.Models == nil {
 		text := m.MenuModel + "\n\n" + m.ModelNotConfigured
