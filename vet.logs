@@ -18,12 +18,14 @@ go: downloading github.com/googleapis/gax-go/v2 v2.14.1
 go: downloading cloud.google.com/go/compute/metadata v0.9.0
 go: downloading go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.61.0
 go: downloading golang.org/x/net v0.56.0
-go: downloading github.com/grbit/go-json v0.11.0
 go: downloading github.com/dlclark/regexp2 v1.10.0
 go: downloading github.com/google/uuid v1.6.0
+go: downloading github.com/dlclark/regexp2/v2 v2.5.2
+go: downloading github.com/grbit/go-json v0.11.0
 go: downloading github.com/andybalholm/brotli v1.2.1
 go: downloading github.com/klauspost/compress v1.18.6
 go: downloading github.com/valyala/bytebufferpool v1.0.0
+go: downloading golang.org/x/sys v0.46.0
 go: downloading github.com/Masterminds/goutils v1.1.1
 go: downloading github.com/Masterminds/semver/v3 v3.5.0
 go: downloading github.com/huandu/xstrings v1.3.3
@@ -32,8 +34,6 @@ go: downloading github.com/mitchellh/copystructure v1.0.0
 go: downloading github.com/shopspring/decimal v1.2.0
 go: downloading github.com/spf13/cast v1.3.1
 go: downloading golang.org/x/crypto v0.53.0
-go: downloading golang.org/x/sys v0.46.0
-go: downloading github.com/dlclark/regexp2/v2 v2.5.2
 go: downloading github.com/goph/emperror v0.17.2
 go: downloading github.com/google/s2a-go v0.1.9
 go: downloading google.golang.org/grpc v1.82.1
@@ -61,4 +61,6 @@ go: downloading github.com/cespare/xxhash/v2 v2.3.0
 go: downloading google.golang.org/genproto/googleapis/rpc v0.0.0-20260414002931-afd174a4e478
 # github.com/purujawa06-bot/PURU-AI/cmd/puru
 # [github.com/purujawa06-bot/PURU-AI/cmd/puru]
-vet: cmd/puru/main.go:332:61: cannot use firstNonEmpty(prev.Workspace, filepath.Join(config.DefaultDir(), "workspace")) (value of type string) as bool value in argument to askLine
+vet: cmd/puru/main.go:583:37: too many arguments in call to done
+	have (string, string, string)
+	want (string, string)
