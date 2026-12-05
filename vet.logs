@@ -15,9 +15,9 @@ go: downloading go.starlark.net v0.0.0-20230302034142-4b1e35fe2254
 go: downloading github.com/valyala/fasthttp v1.72.0
 go: downloading github.com/valyala/fastjson v1.6.10
 go: downloading github.com/googleapis/gax-go/v2 v2.14.1
+go: downloading cloud.google.com/go/compute/metadata v0.9.0
 go: downloading go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.61.0
 go: downloading golang.org/x/net v0.56.0
-go: downloading cloud.google.com/go/compute/metadata v0.9.0
 go: downloading github.com/dlclark/regexp2 v1.10.0
 go: downloading github.com/google/uuid v1.6.0
 go: downloading github.com/Masterminds/goutils v1.1.1
@@ -43,10 +43,10 @@ go: downloading go.opentelemetry.io/otel v1.43.0
 go: downloading go.opentelemetry.io/otel/metric v1.43.0
 go: downloading go.opentelemetry.io/otel/trace v1.43.0
 go: downloading github.com/mitchellh/reflectwalk v1.0.0
+go: downloading github.com/pkg/errors v0.9.1
 go: downloading github.com/dustin/go-humanize v1.0.1
 go: downloading github.com/json-iterator/go v1.1.12
 go: downloading github.com/pelletier/go-toml/v2 v2.0.9
-go: downloading github.com/pkg/errors v0.9.1
 go: downloading github.com/yargevad/filepathx v1.0.0
 go: downloading golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f
 go: downloading gopkg.in/yaml.v3 v3.0.1
@@ -59,6 +59,7 @@ go: downloading github.com/go-logr/stdr v1.2.2
 go: downloading go.opentelemetry.io/auto/sdk v1.2.1
 go: downloading github.com/cespare/xxhash/v2 v2.3.0
 go: downloading google.golang.org/genproto/googleapis/rpc v0.0.0-20260414002931-afd174a4e478
-# github.com/purujawa06-bot/PURU-AI/internal/update
-internal/update/update.go:8:2: "errors" imported and not used
-internal/update/update.go:11:2: "net/http" imported and not used
+# github.com/purujawa06-bot/PURU-AI/cmd/updater
+# [github.com/purujawa06-bot/PURU-AI/cmd/updater]
+vet: cmd/updater/main.go:169:5: undefined: strings
+cmd/launcher/main.go:150:2: unreachable code
