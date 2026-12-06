@@ -27,7 +27,7 @@
   },
   "telegram_allowed_users": [],
   "workspace": "./workspace",
-  "restrict_workspace": false,
+  "restrict_workspace": true,
   "max_iterations": 500,
   "compaction": {
     "compact_at_percent": 75,

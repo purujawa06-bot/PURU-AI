@@ -20,7 +20,7 @@
 - **LLM goal loop** — Detects user goals with an LLM classifier, judges completion after each turn, and continues until done/paused/blocked.
 - **Bilingual UI** — Bot command/menu messages in English (`lang: "en"`) or Indonesian (`lang: "id"`).
 - **Skills** — `skills/*/SKILL.md` catalog loaded on demand via `read_file`.
-- **Security controls** — Workspace restriction, allowed Telegram users, exec memory cap.
+- **Security controls** — Workspace restriction, allowed Telegram users, exec memory cap. An empty `telegram_allowed_users` lets anyone use the bot; set your Telegram user ID to restrict access.
 
 ### Architecture
 
@@ -148,6 +148,8 @@ Important fields:
 | `goal.max_rounds` | Max continuation rounds (1-50, default 10). |
 | `goal.max_stalls` | Pause after repeated no-progress rounds (default 3). |
 | `goal.model` | Optional model alias for goal classifier/judge; empty uses active/default model. |
+| `restrict_workspace` | Jail file tools and the shell working directory to the workspace (the example config sets `true`). |
+| `telegram_allowed_users` | Telegram user IDs allowed to use the bot. Empty = anyone can use it; set your ID to restrict access. |
 
 Legacy `history_token_limit` is still accepted for backward compatibility and normalized to `compaction`.
 
@@ -172,7 +174,7 @@ go build ./...
 - **Goal loop berbasis LLM** — Mendeteksi goal user lewat classifier LLM, menilai selesai/tidak setelah tiap turn, dan melanjutkan otomatis sampai selesai/paused/blocked.
 - **UI bilingual** — Pesan command/menu bot bisa English (`lang: "en"`) atau Indonesia (`lang: "id"`).
 - **Skills** — Katalog `skills/*/SKILL.md` dimuat on demand via `read_file`.
-- **Kontrol keamanan** — Pembatasan workspace, allowlist user Telegram, batas RAM exec.
+- **Kontrol keamanan** — Pembatasan workspace, allowlist user Telegram, batas RAM exec. `telegram_allowed_users` kosong berarti siapa pun bisa memakai bot; isi Telegram user ID Anda untuk membatasi akses.
 
 ### Arsitektur
 
@@ -300,6 +302,8 @@ Field penting:
 | `goal.max_rounds` | Maksimal putaran lanjutan (1-50, default 10). |
 | `goal.max_stalls` | Jeda setelah putaran tanpa kemajuan berulang (default 3). |
 | `goal.model` | Alias model opsional untuk classifier/judge goal; kosong = model aktif/default. |
+| `restrict_workspace` | Kurung tool file dan direktori kerja shell di dalam workspace (contoh config memakai `true`). |
+| `telegram_allowed_users` | ID user Telegram yang boleh memakai bot. Kosong = siapa pun bisa; isi ID Anda untuk membatasi akses. |
 
 `history_token_limit` lama masih diterima untuk kompatibilitas dan dinormalisasi ke `compaction`.
 
