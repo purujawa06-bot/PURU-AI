@@ -36,6 +36,7 @@ const (
 	navClear         = "nav:clear"
 	navClearYes      = "nav:clear:yes"
 	navStop          = "nav:stop"
+	navInit          = "nav:init"
 	navSettings      = "nav:settings"
 	navCancel        = "nav:cancel"
 )
@@ -127,6 +128,7 @@ func (a *App) renderHome(chatID int64) (string, *telegram.InlineKeyboard) {
 		{{Text: m.BtnSched, Data: navSched}, {Text: m.BtnSkills, Data: navSkills}},
 		{{Text: m.BtnToken, Data: navToken}, {Text: m.BtnOpenSettings, Data: navSettings}},
 		{{Text: m.BtnClear, Data: navClear}, {Text: m.BtnStop, Data: navStop}},
+		{{Text: m.BtnInit, Data: navInit}},
 		{{Text: updateBtn, Data: navUpdate}},
 	}
 	rows = append(rows, []telegram.Button{{Text: m.BtnClose, Data: navClose}})
@@ -569,6 +571,21 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 		text = m.MenuClearDone
 		markup = &telegram.InlineKeyboard{Rows: [][]telegram.Button{{{Text: m.BtnHome, Data: navHome}, {Text: m.BtnClose, Data: navClose}}}}
 		return true, a.editNav(ctx, cb, text, markup)
+	case data == navInit:
+		if isGroupChat(cb.Chat.Type) {
+			_ = a.tg.AnswerCallback(ctx, cb.ID, m.MenuPrivateOnly, true)
+			return true, nil
+		}
+		if cb.Chat == nil || cb.From == nil {
+			_ = a.tg.AnswerCallback(ctx, cb.ID, m.SettingsUnknown, true)
+			return true, nil
+		}
+		_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)
+		msg := &telegram.Message{From: cb.From, Chat: cb.Chat}
+		if err := a.startProfileInit(ctx, msg); err != nil {
+			_ = a.safeReplyHTML(ctx, msg, m.MenuActionFailed(err.Error()), false)
+		}
+		return true, nil
 	case data == navStop:
 		if a.stopUser(userID) {
 			text = m.StopStopped

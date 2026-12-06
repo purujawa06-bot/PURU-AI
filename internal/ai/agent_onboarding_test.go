@@ -42,7 +42,7 @@ func lastHumanText(msgs []llms.MessageContent) string {
 	return ""
 }
 
-func TestProcessMessagePrependsOnboardingPreamble(t *testing.T) {
+func TestProcessMessagePrependsProfileSetupWhenInitProfile(t *testing.T) {
 	ws := t.TempDir()
 	if err := workspace.Ensure(ws); err != nil {
 		t.Fatal(err)
@@ -52,19 +52,19 @@ func TestProcessMessagePrependsOnboardingPreamble(t *testing.T) {
 	reg := &ModelRegistry{default_: "test", order: []string{"test"}, models: map[string]llms.Model{"test": m}, info: map[string]ModelInfo{"test": {Name: "test", Provider: config.ProviderOpenAI, ToolsMethod: config.ToolsNative, Default: true}}}
 	agent := &Agent{Client: m, Models: reg, Config: cfg}
 
-	res := agent.ProcessMessage(context.Background(), "halo", nil, &ProcessOptions{ChatID: 1, Model: "test", Channel: "telegram"})
+	res := agent.ProcessMessage(context.Background(), "halo", nil, &ProcessOptions{ChatID: 1, Model: "test", Channel: "telegram", InitProfile: true})
 	if res == nil {
 		t.Fatal("nil result")
 	}
 	got := lastHumanText(m.msgs)
-	if !strings.Contains(got, "First-Contact Onboarding") {
-		t.Fatalf("model input must contain onboarding preamble, got %q", got)
+	if !strings.Contains(got, "Profile Setup") {
+		t.Fatalf("model input must contain profile setup prompt, got %q", got)
 	}
 	if !strings.Contains(got, "---\n\nhalo") {
 		t.Fatalf("model input must place original message below preamble, got %q", got)
 	}
-	if strings.Index(got, "First-Contact Onboarding") > strings.Index(got, "halo") {
-		t.Fatalf("onboarding preamble must be above original user message, got %q", got)
+	if strings.Index(got, "Profile Setup") > strings.Index(got, "halo") {
+		t.Fatalf("profile setup prompt must be above original user message, got %q", got)
 	}
 
 	// Persisted history must keep the original user message clean.
@@ -72,8 +72,8 @@ func TestProcessMessagePrependsOnboardingPreamble(t *testing.T) {
 		if msg == nil || msg.Role != "user" {
 			continue
 		}
-		if strings.Contains(msg.Text(), "First-Contact Onboarding") {
-			t.Fatalf("persisted history must not contain onboarding preamble: %q", msg.Text())
+		if strings.Contains(msg.Text(), "Profile Setup") {
+			t.Fatalf("persisted history must not contain profile setup prompt: %q", msg.Text())
 		}
 	}
 	if len(res.PersistHistory) == 0 || res.PersistHistory[0].Text() != "halo" {
@@ -81,36 +81,37 @@ func TestProcessMessagePrependsOnboardingPreamble(t *testing.T) {
 	}
 }
 
-func TestProcessMessageOmitsOnboardingWhenFilledOrSuppressed(t *testing.T) {
+func TestProcessMessageOmitsProfileSetupByDefault(t *testing.T) {
 	ws := t.TempDir()
 	if err := workspace.Ensure(ws); err != nil {
 		t.Fatal(err)
 	}
-	filled := "# User\n\n## Personal Information\n\n- Name: Budi\n- Language: Indonesian\n- Timezone: Asia/Jakarta\n"
-	if err := os.WriteFile(workspace.UserPath(ws), []byte(filled), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// Even with placeholders present, normal messages must not be prepended.
 	cfg := &config.Config{Workspace: ws, MaxIterations: 2}
 	m := &recordingModel{reply: "ok"}
 	reg := &ModelRegistry{default_: "test", order: []string{"test"}, models: map[string]llms.Model{"test": m}, info: map[string]ModelInfo{"test": {Name: "test", Provider: config.ProviderOpenAI, ToolsMethod: config.ToolsNative, Default: true}}}
 	agent := &Agent{Client: m, Models: reg, Config: cfg}
 
 	_ = agent.ProcessMessage(context.Background(), "halo", nil, &ProcessOptions{ChatID: 1, Model: "test", Channel: "telegram"})
-	if got := lastHumanText(m.msgs); strings.Contains(got, "First-Contact Onboarding") {
-		t.Fatalf("filled profile must not get onboarding preamble, got %q", got)
+	if got := lastHumanText(m.msgs); strings.Contains(got, "Profile Setup") || strings.Contains(got, "First-Contact Onboarding") {
+		t.Fatalf("default message must not get profile setup preamble, got %q", got)
 	}
 
-	// Suppressed synthetic input should not get preamble even with placeholders.
+	// Filled profile also should not get preamble.
 	ws2 := t.TempDir()
 	if err := workspace.Ensure(ws2); err != nil {
+		t.Fatal(err)
+	}
+	filled := "# User\n\n## Personal Information\n\n- Name: Budi\n- Language: Indonesian\n- Timezone: Asia/Jakarta\n"
+	if err := os.WriteFile(workspace.UserPath(ws2), []byte(filled), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg2 := &config.Config{Workspace: ws2, MaxIterations: 2}
 	m2 := &recordingModel{reply: "ok"}
 	reg2 := &ModelRegistry{default_: "test", order: []string{"test"}, models: map[string]llms.Model{"test": m2}, info: map[string]ModelInfo{"test": {Name: "test", Provider: config.ProviderOpenAI, ToolsMethod: config.ToolsNative, Default: true}}}
 	agent2 := &Agent{Client: m2, Models: reg2, Config: cfg2}
-	_ = agent2.ProcessMessage(context.Background(), "kickoff", nil, &ProcessOptions{ChatID: 1, Model: "test", Channel: "telegram", SuppressOnboarding: true})
-	if got := lastHumanText(m2.msgs); strings.Contains(got, "First-Contact Onboarding") {
-		t.Fatalf("suppressed onboarding must not be prepended, got %q", got)
+	_ = agent2.ProcessMessage(context.Background(), "halo", nil, &ProcessOptions{ChatID: 1, Model: "test", Channel: "telegram", InitProfile: false})
+	if got := lastHumanText(m2.msgs); strings.Contains(got, "Profile Setup") {
+		t.Fatalf("filled profile must not get profile setup preamble, got %q", got)
 	}
 }

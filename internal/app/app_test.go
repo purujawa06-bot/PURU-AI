@@ -21,7 +21,7 @@ import (
 )
 
 func TestIsCommandMenu(t *testing.T) {
-	for _, c := range []string{"/help", "/menu", "/help@bot", "/clear", "/token", "/stop", "/stop@bot", "/sched", "/sched remove abc", "/skills", "/model", "/model@bot", "/model gemini-flash", "/goal", "/settings", "/settings@bot", "/start", "/cancel"} {
+	for _, c := range []string{"/help", "/menu", "/help@bot", "/clear", "/token", "/stop", "/stop@bot", "/sched", "/sched remove abc", "/skills", "/model", "/model@bot", "/model gemini-flash", "/goal", "/settings", "/settings@bot", "/start", "/cancel", "/init", "/init@bot"} {
 		if !isCommand(c) {
 			t.Errorf("%q should be recognized as command", c)
 		}

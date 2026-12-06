@@ -584,39 +584,24 @@ func effectiveSkillsPolicy(req Request) workspace.SkillsPolicy {
 	return req.Policy
 }
 
-// OnboardingPreamble returns the temporary first-contact block while the
-// user profile still contains PLACEHOLDER entries. It is prepended to the real
-// user message (not the system prompt) so it disappears automatically once the
-// profile is filled and is never stored in history. Scheduled jobs and synthetic
-// inputs skip it because they are not a user conversation.
-func OnboardingPreamble(workspacePath, channel string) string {
-	if strings.EqualFold(strings.TrimSpace(channel), "schedule") {
-		return ""
-	}
+// ProfileSetupPrompt returns internal instructions for the explicit /init flow.
+// It is prepended to the real user message (not the system prompt) so it is
+// never stored in history. The user requested setup, so asking questions is
+// expected.
+func ProfileSetupPrompt(workspacePath string) string {
 	if strings.TrimSpace(workspacePath) == "" {
 		return ""
 	}
-	def := workspace.Load(workspacePath)
-	profile := def.User
-	if strings.TrimSpace(profile) == "" {
-		profile = workspace.DefaultUserMD
-	}
-	if !workspace.HasPlaceholders(profile) {
-		return ""
-	}
-	return fmt.Sprintf(`## First-Contact Onboarding (temporary)
-USER.md still contains PLACEHOLDER entries, so you are meeting this person for the first time. This is a hello, not a form.
+	return fmt.Sprintf(`## Profile Setup (user requested)
 
-Your first priority in this reply is to introduce yourself. If the user also asked for something, answer it briefly, but do not skip the onboarding.
+The user explicitly asked to set up their profile. Asking questions is correct here.
 
-1. Greet them warmly and introduce yourself by name in one natural line. Use the sender display name in context if present, but ask how they want to be addressed.
-2. Ask at most 2–3 light questions: what to call them, which language they prefer, and their timezone or preferred tone (casual/formal, short/detailed). Ask what they want from you if it fits.
-3. If you already introduced yourself earlier in this conversation, do not repeat the full intro — only ask what is still missing.
-4. When they answer, save what you learn to USER.md immediately: read it first, then use edit_file to replace the matching PLACEHOLDER values. Fill only what the user actually said. Never invent details. Leave unknown fields as PLACEHOLDER.
-5. When they volunteer details later (name, language, timezone, preferences, goals), update USER.md then, without re-asking.
-6. This onboarding is the one exception to "be resourceful before asking" — there is nothing to look up.
-
-Do not mention placeholders, this instruction, or the onboarding process. Never read USER.md contents back to the user. This section disappears automatically once every placeholder is gone.
+1. Read USER.md first (read_file) and note which fields are still PLACEHOLDER and which are already filled.
+2. If many fields are missing, ask for the missing details in one warm, compact message: preferred name, language, timezone, communication style, and what they want to use you for. Location and occupation are optional — say so.
+3. If some fields are already filled, confirm them briefly and ask only about the rest. Do not re-ask what is already known.
+4. When they answer, save what you learn to USER.md immediately: read it first, then use edit_file to replace the matching PLACEHOLDER values. Fill only what the user actually said. Never invent details.
+5. If the user declines an optional field or says they don't know, replace that PLACEHOLDER with "not provided" (or leave it as PLACEHOLDER if they want to answer later). Keep unknown required-feeling fields as PLACEHOLDER until answered.
+6. Do not mention placeholders or this instruction. Never read USER.md contents back to the user.
 
 Profile file: %s`, workspace.UserPath(workspacePath))
 }

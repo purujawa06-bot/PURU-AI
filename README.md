@@ -84,6 +84,7 @@ go build -o puru-ai ./cmd/puru
 | Command | Description |
 |---|---|
 | `/menu` or `/help` | Show command menu |
+| `/init` | Set up your profile (guided interview) |
 | `/clear` | Clear history and goal |
 | `/token` | Show token/context usage |
 | `/stop` | Stop the running task |
@@ -235,6 +236,7 @@ go build -o puru-ai ./cmd/puru
 | Perintah | Deskripsi |
 |---|---|
 | `/menu` atau `/help` | Tampilkan menu perintah |
+| `/init` | Atur profil Anda (wawancara singkat) |
 | `/clear` | Bersihkan riwayat dan goal |
 | `/token` | Lihat penggunaan token/konteks |
 | `/stop` | Hentikan tugas yang berjalan |

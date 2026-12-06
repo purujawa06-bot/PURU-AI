@@ -71,45 +71,28 @@ func TestGetRendersMemory(t *testing.T) {
 	}
 }
 
-func TestOnboardingPreambleUntilProfileFilled(t *testing.T) {
+func TestProfileSetupPrompt(t *testing.T) {
 	ws := t.TempDir()
 	if err := workspace.Ensure(ws); err != nil {
 		t.Fatal(err)
 	}
-	out := OnboardingPreamble(ws, "telegram")
-	if !strings.Contains(out, "First-Contact Onboarding") {
-		t.Fatalf("onboarding preamble must be returned while USER.md has placeholders")
+	out := ProfileSetupPrompt(ws)
+	if !strings.Contains(out, "Profile Setup") {
+		t.Fatalf("profile setup prompt must be returned, got %q", out)
 	}
 	if !strings.Contains(out, workspace.UserPath(ws)) {
-		t.Fatalf("onboarding preamble must point at the USER.md path")
+		t.Fatalf("profile setup prompt must point at USER.md path")
 	}
-
-	renderedWithPlaceholders, err := Build(Request{Workspace: ws, Channel: "telegram"})
-	if err != nil {
-		t.Fatalf("template error: %v", err)
-	}
-	if strings.Contains(renderedWithPlaceholders, "First-Contact Onboarding") {
-		t.Fatalf("system prompt must not contain onboarding block even when USER.md has placeholders")
-	}
-
-	if got := OnboardingPreamble(ws, "schedule"); got != "" {
-		t.Fatalf("scheduled runs must not get onboarding preamble: %q", got)
-	}
-
-	filled := "# User\n\n## Personal Information\n\n- Name: Budi\n- Language: Indonesian\n- Timezone: Asia/Jakarta\n"
-	if err := os.WriteFile(workspace.UserPath(ws), []byte(filled), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := OnboardingPreamble(ws, "telegram"); got != "" {
-		t.Fatalf("onboarding preamble must disappear once USER.md has no placeholders: %q", got)
+	if got := ProfileSetupPrompt("   "); got != "" {
+		t.Fatalf("empty workspace must not produce setup prompt: %q", got)
 	}
 
 	rendered, err := Build(Request{Workspace: ws, Channel: "telegram"})
 	if err != nil {
 		t.Fatalf("template error: %v", err)
 	}
-	if strings.Contains(rendered, "First-Contact Onboarding") {
-		t.Fatalf("system prompt must not contain onboarding block")
+	if strings.Contains(rendered, "Profile Setup") {
+		t.Fatalf("system prompt must not contain profile setup block")
 	}
 }
 

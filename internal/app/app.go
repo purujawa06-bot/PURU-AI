@@ -457,7 +457,7 @@ func isCommandChar(c byte) bool {
 var builtinCommands = map[string]struct{}{
 	"/help": {}, "/menu": {}, "/clear": {}, "/token": {}, "/stop": {},
 	"/sched": {}, "/skills": {}, "/model": {}, "/goal": {}, "/settings": {},
-	"/start": {}, "/cancel": {}, "/update": {},
+	"/start": {}, "/cancel": {}, "/update": {}, "/init": {},
 }
 
 func isCommand(s string) bool {
@@ -513,6 +513,11 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 	case "/start":
 		text, markup := a.renderHome(msg.From.ID)
 		return a.safeReplyScreen(ctx, msg, text, markup)
+	case "/init":
+		if isGroupChat(msg.Chat.Type) {
+			return a.safeReplyScreen(ctx, msg, a.msg().MenuPrivateOnly, nil)
+		}
+		return a.startProfileInit(ctx, msg)
 	case "/settings":
 		return a.handleSettingsCommand(ctx, msg)
 	case "/update":
@@ -768,6 +773,10 @@ func uniqueUploadName(workspace, name string) string {
 }
 
 func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMessage string) error {
+	return a.processMessageWith(ctx, msg, userMessage, false)
+}
+
+func (a *App) processMessageWith(ctx context.Context, msg *telegram.Message, userMessage string, initProfile bool) error {
 	userID := msg.From.ID
 	if !a.modelReady() {
 		return a.safeReplyHTML(ctx, msg, a.msg().ModelNotReady, true)
@@ -859,7 +868,7 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 			currentObjective = ""
 		}
 
-		opts.SuppressOnboarding = round > 0
+		opts.InitProfile = initProfile && round == 0
 		res := a.agent.ProcessMessage(ctx, currentInput, stored, opts)
 		if ctx.Err() != nil {
 			if a.tg != nil {
@@ -1219,6 +1228,34 @@ func (a *App) handleGoalCommand(ctx context.Context, msg *telegram.Message) erro
 	return a.kickoffGoal(ctx, msg, st)
 }
 
+func (a *App) startProfileInit(ctx context.Context, msg *telegram.Message) error {
+	if msg == nil || msg.From == nil || msg.Chat == nil {
+		return nil
+	}
+	if !a.modelReady() {
+		return a.safeReplyHTML(ctx, msg, a.msg().ModelNotReady, true)
+	}
+	userID := msg.From.ID
+	rctx, cancel := context.WithCancel(ctx)
+	sess := &busySession{cancel: cancel}
+	if !a.tryAcquire(userID, sess) {
+		cancel()
+		return a.safeReplyHTML(ctx, msg, a.msg().Busy, true)
+	}
+	go func() {
+		defer cancel()
+		err := a.processMessageWith(rctx, msg, a.msg().InitUserMessage, true)
+		a.releaseCancel(userID, sess)
+		if err != nil {
+			log.Printf("[app] init user %d: %v", userID, err)
+		}
+		owner := ai.ExecOwner{ChatKey: userID, DeliveryChatID: msg.Chat.ID, UserID: userID, Channel: "telegram"}
+		a.flushPendingBackgroundExecNotices(owner)
+		a.flushPendingInjectedPrompts(owner)
+	}()
+	return nil
+}
+
 func (a *App) kickoffGoal(ctx context.Context, msg *telegram.Message, st *goalpkg.State) error {
 	if st == nil || strings.TrimSpace(st.Objective) == "" {
 		return nil
@@ -1263,7 +1300,7 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 	if err != nil {
 		return err
 	}
-	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", Model: loadModelName(userID), TaskGoal: st.Objective, SuppressOnboarding: true}
+	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", Model: loadModelName(userID), TaskGoal: st.Objective}
 	if msg.From != nil {
 		opts.User = &ai.TelegramUser{ID: msg.From.ID, Username: msg.From.Username, FirstName: msg.From.FirstName, LastName: msg.From.LastName}
 	}

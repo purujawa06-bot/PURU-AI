@@ -260,6 +260,7 @@ func botCommands(lang string) []telego.BotCommand {
 	if strings.ToLower(strings.TrimSpace(lang)) == "id" {
 		return []telego.BotCommand{
 			{Command: "menu", Description: "Tampilkan menu"},
+			{Command: "init", Description: "Atur profil Anda"},
 			{Command: "settings", Description: "Atur bot (model, akses, bahasa)"},
 			{Command: "clear", Description: "Bersihkan riwayat dan goal"},
 			{Command: "token", Description: "Lihat penggunaan token"},
@@ -273,6 +274,7 @@ func botCommands(lang string) []telego.BotCommand {
 	}
 	return []telego.BotCommand{
 		{Command: "menu", Description: "Show menu"},
+		{Command: "init", Description: "Set up your profile"},
 		{Command: "settings", Description: "Configure bot (model, access, language)"},
 		{Command: "clear", Description: "Clear history and goal"},
 		{Command: "token", Description: "Show token usage"},

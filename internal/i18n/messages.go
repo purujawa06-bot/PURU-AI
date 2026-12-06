@@ -40,6 +40,7 @@ type Messages struct {
 	ResponseTooLongFile   string
 	Thinking              string
 	Compacting            string
+	InitUserMessage       string
 
 	Help        string
 	MenuCommand string
@@ -120,6 +121,7 @@ type Messages struct {
 	BtnToken               string
 	BtnClear               string
 	BtnStop                string
+	BtnInit                string
 	MenuModel              string
 	MenuGoal               string
 	MenuSched              string
@@ -198,6 +200,7 @@ var english = Messages{
 	ResponseTooLongFile:   "Full response.",
 	Thinking:              "⏳ Working…",
 	Compacting:            "🗜️ Compacting memory…",
+	InitUserMessage:       "Set up my profile.",
 	MenuCommand:           "menu",
 	HelpCommand:           "help",
 	Help: strings.Join([]string{
@@ -206,6 +209,7 @@ var english = Messages{
 		"",
 		"<b>Commands</b>",
 		"<code>/menu</code> — Show this menu",
+		"<code>/init</code> — Set up your profile",
 		"<code>/settings</code> — Configure bot (model, access, language)",
 		"<code>/clear</code> — Clear history and goal",
 		"<code>/token</code> — Show token usage",
@@ -329,6 +333,7 @@ var english = Messages{
 	BtnToken:          "📊 Token",
 	BtnClear:          "🧹 Clear",
 	BtnStop:           "⏹ Stop",
+	BtnInit:           "🧭 Setup profile",
 	MenuModel:         "🤖 <b>Model</b>",
 	MenuGoal:          "🎯 <b>Goal</b>",
 	MenuSched:         "⏰ <b>Schedule</b>",
@@ -411,6 +416,7 @@ var indonesian = Messages{
 	ResponseTooLongFile:   "Respons lengkap.",
 	Thinking:              "⏳ Sedang bekerja…",
 	Compacting:            "🗜️ Meringkas memori…",
+	InitUserMessage:       "Atur profil saya.",
 	MenuCommand:           "menu",
 	HelpCommand:           "help",
 	Help: strings.Join([]string{
@@ -419,6 +425,7 @@ var indonesian = Messages{
 		"",
 		"<b>Perintah</b>",
 		"<code>/menu</code> — Tampilkan menu ini",
+		"<code>/init</code> — Atur profil Anda",
 		"<code>/settings</code> — Atur bot (model, akses, bahasa)",
 		"<code>/clear</code> — Bersihkan riwayat dan goal",
 		"<code>/token</code> — Lihat penggunaan token",
@@ -542,6 +549,7 @@ var indonesian = Messages{
 	BtnToken:          "📊 Token",
 	BtnClear:          "🧹 Clear",
 	BtnStop:           "⏹ Stop",
+	BtnInit:           "🧭 Atur profil",
 	MenuModel:         "🤖 <b>Model</b>",
 	MenuGoal:          "🎯 <b>Goal</b>",
 	MenuSched:         "⏰ <b>Jadwal</b>",
