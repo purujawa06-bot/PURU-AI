@@ -104,6 +104,9 @@ func run(args []string) error {
 	client := update.NewClient(cfg.Update.repo(), hc)
 
 	// Apply any pending update first (core may have requested it).
+	if p, _ := update.LoadPending(binDir); p != nil && p.Version != "" {
+		log.Printf("update: applying pending %s", p.Version)
+	}
 	if err := applyPending(binDir); err != nil {
 		log.Printf("update: apply pending: %v", err)
 	}
@@ -134,6 +137,10 @@ func runCoreLoop(corePath string, args []string, binDir string) error {
 		}
 		// If a pending update exists, apply and restart.
 		if _, err := os.Stat(update.PendingPath(binDir)); err == nil {
+			pending, _ := update.LoadPending(binDir)
+			if pending != nil && pending.Version != "" {
+				log.Printf("update: applying pending %s", pending.Version)
+			}
 			if err := applyPending(binDir); err != nil {
 				log.Printf("update: apply failed: %v", err)
 				os.Exit(exitCode)
@@ -141,6 +148,9 @@ func runCoreLoop(corePath string, args []string, binDir string) error {
 			// refresh core path after apply
 			if cur, err := update.LoadCurrent(binDir); err == nil && strings.TrimSpace(cur.Path) != "" {
 				corePath = cur.Path
+			}
+			if pending != nil && pending.Version != "" {
+				log.Printf("update: core switched to %s", pending.Version)
 			}
 			log.Printf("update: restarting core %s", filepath.Base(corePath))
 			continue

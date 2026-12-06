@@ -40,7 +40,10 @@ func newWithServer(token string, hc *http.Client, serverURL string) (*API, error
 	if hc == nil {
 		hc = &http.Client{} // No timeout, let the API decide
 	}
-	opts := []telego.BotOption{telego.WithHTTPClient(hc)}
+	opts := []telego.BotOption{
+		telego.WithHTTPClient(hc),
+		telego.WithLogger(newTelegoLogger(token)),
+	}
 	if serverURL != "" {
 		opts = append(opts, telego.WithAPIServer(serverURL))
 	}

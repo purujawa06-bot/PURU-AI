@@ -556,7 +556,7 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 			go func() {
 				// give Telegram a moment to deliver the edited message
 				time.Sleep(1500 * time.Millisecond)
-				a.requestShutdown()
+				a.requestShutdown("update staged")
 			}()
 		}
 		return true, nil

@@ -54,7 +54,7 @@ type App struct {
 	latestVersion   string
 	minLauncher     string
 	updateCheckedAt time.Time
-	shutdownFn      func()
+	shutdownFn      func(reason string)
 }
 
 type pendingSettingKind string
@@ -109,7 +109,7 @@ func (a *App) SetVersion(core, launcher string) {
 	a.versionMu.Unlock()
 }
 
-func (a *App) SetShutdown(fn func()) {
+func (a *App) SetShutdown(fn func(reason string)) {
 	if a == nil {
 		return
 	}
@@ -118,7 +118,7 @@ func (a *App) SetShutdown(fn func()) {
 	a.versionMu.Unlock()
 }
 
-func (a *App) requestShutdown() {
+func (a *App) requestShutdown(reason string) {
 	if a == nil {
 		return
 	}
@@ -126,7 +126,7 @@ func (a *App) requestShutdown() {
 	fn := a.shutdownFn
 	a.versionMu.Unlock()
 	if fn != nil {
-		fn()
+		fn(reason)
 	}
 }
 

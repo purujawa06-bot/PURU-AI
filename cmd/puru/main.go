@@ -954,9 +954,15 @@ func runGateway(args []string) error {
 	appSvc.SetHTTPClient(hc)
 	appSvc.SetVersion(effectiveVersion(), launcherVersion())
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	appSvc.SetShutdown(stop)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		sig := <-sigCh
+		cancel(fmt.Errorf("signal: %s", sig))
+	}()
+	appSvc.SetShutdown(func(reason string) { cancel(errors.New(reason)) })
 
 	// Scheduled tasks runner (Picoclaw cron-like, default Asia/Jakarta).
 	go (&schedule.Runner{

@@ -6,7 +6,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -72,9 +74,15 @@ func main() {
 	}
 	appSvc.SetVersion(coreV, os.Getenv("PURU_LAUNCHER_VERSION"))
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	appSvc.SetShutdown(stop)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		sig := <-sigCh
+		cancel(fmt.Errorf("signal: %s", sig))
+	}()
+	appSvc.SetShutdown(func(reason string) { cancel(errors.New(reason)) })
 	// Scheduled tasks runner (Picoclaw cron-like, default Asia/Jakarta).
 	go (&schedule.Runner{
 		Store: schedule.NewStore(cfg.Workspace),

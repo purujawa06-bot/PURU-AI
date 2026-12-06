@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -134,6 +135,7 @@ func (a *App) handleUpdateNow(ctx context.Context, cb *telegram.CallbackQuery) (
 	}
 	// save notify so new core can report back
 	_ = update.SaveNotify(update.BinDir(), &update.NotifyState{ChatID: cb.Chat.ID, Version: st.Latest})
+	log.Printf("update: staged %s, restarting", st.Latest)
 	text := m.MenuUpdateTitle + "\n\n" + m.MenuUpdateStaged(st.Latest)
 	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{a.navBackHomeRow()}}
 	return text, kb, "restart"
