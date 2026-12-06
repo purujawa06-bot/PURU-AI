@@ -241,9 +241,11 @@ func (a *App) renderSettingsMenu() (string, *telegram.InlineKeyboard) {
 	b.WriteString("🤖 Model: " + htmlEscape(modelStatus) + "\n")
 	b.WriteString("👤 Access: " + htmlEscape(access) + "\n")
 	b.WriteString("🌐 General: " + htmlEscape(general) + "\n")
+	gcfg := cfg.EffectiveGoalConfig()
+	ucfg := cfg.EffectiveUpdateConfig()
 	b.WriteString("🧠 Agent: <code>" + htmlEscape(fmt.Sprintf("iter=%d delay=%ds mem=%dMB", cfg.MaxIterations, cfg.LoopDelaySeconds, cfg.ExecMemoryMB)) + "</code>\n")
-	b.WriteString("🎯 Goal: <code>" + htmlEscape(fmt.Sprintf("on=%v rounds=%d", cfg.EffectiveGoalConfig().GoalEnabled(), cfg.EffectiveGoalConfig().MaxRounds)) + "</code>\n")
-	b.WriteString("🔄 Update: <code>" + htmlEscape(fmt.Sprintf("on=%v auto=%v", cfg.EffectiveUpdateConfig().UpdateEnabled(), cfg.EffectiveUpdateConfig().AutoCheckEnabled())) + "</code>\n")
+	b.WriteString("🎯 Goal: <code>" + htmlEscape(fmt.Sprintf("on=%v rounds=%d", gcfg.GoalEnabled(), gcfg.MaxRounds)) + "</code>\n")
+	b.WriteString("🔄 Update: <code>" + htmlEscape(fmt.Sprintf("on=%v auto=%v", ucfg.UpdateEnabled(), ucfg.AutoCheckEnabled())) + "</code>\n")
 	b.WriteString("🔎 Web search: <code>" + htmlEscape(fmt.Sprintf("%v", cfg.WebSearchEnabled())) + "</code>\n")
 	b.WriteString("────────────────\n")
 	if len(cfg.TelegramAllowedUsers) == 0 {
