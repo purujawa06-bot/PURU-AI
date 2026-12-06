@@ -45,8 +45,9 @@ type App struct {
 
 	botUsername string
 
-	settingsMu sync.Mutex
-	pending    map[int64]pendingSetting
+	settingsMu  sync.Mutex
+	pending     map[int64]pendingSetting
+	modelDrafts map[int64]*modelDraft
 
 	versionMu       sync.Mutex
 	coreVersion     string
@@ -60,23 +61,72 @@ type App struct {
 type pendingSettingKind string
 
 const (
-	pendingModelBaseURL     pendingSettingKind = "model.base_url"
-	pendingModelAPIKey      pendingSettingKind = "model.api_key"
-	pendingModelDefault     pendingSettingKind = "model.default"
-	pendingModelTemperature pendingSettingKind = "model.temperature"
-	pendingAllowedUserAdd   pendingSettingKind = "access.add"
-	pendingTimezone         pendingSettingKind = "general.timezone"
-	pendingGoalObjective    pendingSettingKind = "goal.objective"
+	pendingModelBaseURL       pendingSettingKind = "model.base_url"
+	pendingModelAPIKey        pendingSettingKind = "model.api_key"
+	pendingModelDefault       pendingSettingKind = "model.default"
+	pendingModelTemperature   pendingSettingKind = "model.temperature"
+	pendingAllowedUserAdd     pendingSettingKind = "access.add"
+	pendingTimezone           pendingSettingKind = "general.timezone"
+	pendingGoalObjective      pendingSettingKind = "goal.objective"
+	pendingModelEntryName     pendingSettingKind = "model.entry.name"
+	pendingModelEntryModel    pendingSettingKind = "model.entry.model"
+	pendingModelEntryBaseURL  pendingSettingKind = "model.entry.base_url"
+	pendingModelEntryAPIKey   pendingSettingKind = "model.entry.api_key"
+	pendingModelEntryContext  pendingSettingKind = "model.entry.context"
+	pendingModelDraftName     pendingSettingKind = "model.draft.name"
+	pendingModelDraftModel    pendingSettingKind = "model.draft.model"
+	pendingModelDraftBaseURL  pendingSettingKind = "model.draft.base_url"
+	pendingModelDraftAPIKey   pendingSettingKind = "model.draft.api_key"
+	pendingModelDraftContext  pendingSettingKind = "model.draft.context"
+	pendingCompactionCompact  pendingSettingKind = "compaction.compact_at"
+	pendingCompactionKeep     pendingSettingKind = "compaction.keep"
+	pendingAgentMaxIterations pendingSettingKind = "agent.max_iterations"
+	pendingAgentLoopDelay     pendingSettingKind = "agent.loop_delay"
+	pendingAgentExecMemory    pendingSettingKind = "agent.exec_memory"
+	pendingAgentWorkspace     pendingSettingKind = "agent.workspace"
+	pendingAgentSkillsAllow   pendingSettingKind = "agent.skills_allow"
+	pendingGoalMaxRounds      pendingSettingKind = "goal.max_rounds"
+	pendingGoalMaxStalls      pendingSettingKind = "goal.max_stalls"
+	pendingGoalModel          pendingSettingKind = "goal.model"
+	pendingUpdateInterval     pendingSettingKind = "update.interval"
+	pendingUpdateChannel      pendingSettingKind = "update.channel"
+	pendingUpdateRepo         pendingSettingKind = "update.repo"
+	pendingSearchAIModel      pendingSettingKind = "search.aistudio.model"
+	pendingSearchAIKey        pendingSettingKind = "search.aistudio.key"
+	pendingSearchExaKey       pendingSettingKind = "search.exa.key"
 )
 
 type pendingSetting struct {
 	Kind      pendingSettingKind
 	ChatID    int64
 	MessageID int64
+	Index     int
 }
 
+type modelDraft struct {
+	Step          int
+	Name          string
+	Model         string
+	Provider      string
+	BaseURL       string
+	APIKey        string
+	ContextWindow int
+	ToolsMethod   string
+}
+
+const (
+	modelDraftStepName = iota
+	modelDraftStepModel
+	modelDraftStepProvider
+	modelDraftStepBaseURL
+	modelDraftStepAPIKey
+	modelDraftStepContext
+	modelDraftStepTools
+	modelDraftStepConfirm
+)
+
 func New(cfg *config.Config, tg *telegram.API, h *history.Store, a *ai.Agent, m *memory.Manager) *App {
-	app := &App{cfg: cfg, tg: tg, hist: h, agent: a, mem: m, pending: map[int64]pendingSetting{}}
+	app := &App{cfg: cfg, tg: tg, hist: h, agent: a, mem: m, pending: map[int64]pendingSetting{}, modelDrafts: map[int64]*modelDraft{}}
 	app.registerBackgroundExecHandler()
 	return app
 }
@@ -1475,7 +1525,15 @@ func (a *App) handleModelCommand(ctx context.Context, msg *telegram.Message) err
 			if method == "" {
 				method = "puru"
 			}
-			fmt.Fprintf(&b, "%s <code>%s</code> [%s] <code>%s</code> tools=%s%s\n", marker, htmlEscape(mdl.Name), htmlEscape(string(mdl.Provider)), htmlEscape(mdl.Model), htmlEscape(method), def)
+			cw := "40k"
+			if a.cfg != nil {
+				w, assumed := a.cfg.EffectiveContextWindowFor(mdl.Name)
+				cw = fmt.Sprintf("%d", w)
+				if assumed {
+					cw += "a"
+				}
+			}
+			fmt.Fprintf(&b, "%s <code>%s</code> [%s] <code>%s</code> ctx=%s tools=%s%s\n", marker, htmlEscape(mdl.Name), htmlEscape(string(mdl.Provider)), htmlEscape(mdl.Model), htmlEscape(cw), htmlEscape(method), def)
 		}
 		b.WriteString("\n" + mm.ModelListHint)
 		return a.safeReplyHTML(ctx, msg, strings.TrimSpace(b.String()), true)

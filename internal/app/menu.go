@@ -153,7 +153,17 @@ func (a *App) renderModelScreen(chatID int64) (string, *telegram.InlineKeyboard)
 	var b strings.Builder
 	b.WriteString(m.MenuModel + "\n")
 	b.WriteString("────────────────\n")
-	b.WriteString("Current: <code>" + htmlEscape(current) + "</code>\n\n")
+	b.WriteString("Current: <code>" + htmlEscape(current) + "</code>\n")
+	if cfg := a.getCfg(); cfg != nil {
+		cw, assumed := cfg.EffectiveContextWindowFor(current)
+		ca, keep := cfg.CompactionPercents()
+		cwLabel := fmtInt(cw)
+		if assumed {
+			cwLabel += " (assumed)"
+		}
+		b.WriteString("Context: <code>" + htmlEscape(cwLabel) + "</code> | Compact: <code>" + strconv.Itoa(ca) + "%/keep " + strconv.Itoa(keep) + "%</code>\n")
+	}
+	b.WriteString("\n")
 	infos := modelReg.Info()
 	for i, mi := range infos {
 		marker := ""
@@ -166,6 +176,7 @@ func (a *App) renderModelScreen(chatID int64) (string, *telegram.InlineKeyboard)
 		}
 		rows = append(rows, []telegram.Button{{Text: label, Data: navModelSetPref + strconv.Itoa(i)}})
 	}
+	rows = append(rows, []telegram.Button{{Text: "⚙️ Manage models", Data: stModelList}, {Text: "🧠 Context", Data: stModelCtx}})
 	rows = append(rows, []telegram.Button{{Text: m.MenuModelReset, Data: navModelReset}, {Text: m.BtnRefresh, Data: navModel}})
 	rows = append(rows, []telegram.Button{{Text: m.BtnBack, Data: navHome}, {Text: m.BtnOpenSettings, Data: navSettings}, {Text: m.BtnClose, Data: navClose}})
 	return b.String(), &telegram.InlineKeyboard{Rows: rows}
@@ -339,7 +350,7 @@ func (a *App) renderTokenScreen(chatID int64) (string, *telegram.InlineKeyboard)
 	keepBudget := cfg.EffectiveRecentTailBudgetFor(modelName)
 	text := tokenInfo(m, used, limit, window, assumed, compactAt, keep, keepBudget)
 	rows := [][]telegram.Button{
-		{{Text: m.BtnRefresh, Data: navToken}},
+		{{Text: m.BtnRefresh, Data: navToken}, {Text: "🧠 Compaction", Data: stModelCtx}},
 		a.navBackHomeRow(),
 	}
 	return text, &telegram.InlineKeyboard{Rows: rows}
@@ -410,8 +421,12 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 
 	switch {
 	case data == navHome:
+		a.clearPending(userID)
+		a.clearModelDraft(userID)
 		text, markup = a.renderHome(chatID)
 	case data == navClose:
+		a.clearPending(userID)
+		a.clearModelDraft(userID)
 		_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)
 		if cb.MessageID > 0 {
 			_ = a.tg.EditMessageWithMarkup(ctx, chatID, cb.MessageID, m.MenuClosed, nil)
@@ -595,6 +610,7 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 		markup = &telegram.InlineKeyboard{Rows: [][]telegram.Button{{{Text: m.BtnHome, Data: navHome}, {Text: m.BtnClose, Data: navClose}}}}
 	case data == navCancel:
 		a.clearPending(userID)
+		a.clearModelDraft(userID)
 		text, markup = a.renderHome(chatID)
 	default:
 		// unknown nav

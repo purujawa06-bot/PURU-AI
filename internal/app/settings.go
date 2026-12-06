@@ -76,12 +76,20 @@ func (a *App) handleCallback(ctx context.Context, cb *telegram.CallbackQuery) er
 	)
 	switch {
 	case data == cbSettingsClose:
+		a.clearPending(cb.From.ID)
+		a.clearModelDraft(cb.From.ID)
 		_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)
 		if cb.MessageID > 0 {
 			_ = a.tg.EditMessageWithMarkup(ctx, cb.Chat.ID, cb.MessageID, a.msg().SettingsClosed, nil)
 		}
 		return nil
+	case data == stCancel:
+		a.clearPending(cb.From.ID)
+		a.clearModelDraft(cb.From.ID)
+		text, markup = a.renderSettingsMenu()
 	case data == cbSettingsMenu || data == cbSettingsRefresh || data == "st:back:menu":
+		a.clearPending(cb.From.ID)
+		a.clearModelDraft(cb.From.ID)
 		text, markup = a.renderSettingsMenu()
 	case data == cbSettingsCatModel || data == "st:back:model":
 		text, markup = a.renderModelMenu()
@@ -89,6 +97,22 @@ func (a *App) handleCallback(ctx context.Context, cb *telegram.CallbackQuery) er
 		text, markup = a.renderAccessMenu()
 	case data == cbSettingsCatGeneral || data == "st:back:general":
 		text, markup = a.renderGeneralMenu()
+	case data == stCatAgent:
+		text, markup = a.renderAgentMenu()
+	case data == stCatGoal:
+		text, markup = a.renderGoalSettingsMenu()
+	case data == stCatUpdate:
+		text, markup = a.renderUpdateSettingsMenu()
+	case data == stCatSearch:
+		text, markup = a.renderSearchMenu()
+	case data == stModelList || strings.HasPrefix(data, stModelList+":"):
+		page := 0
+		if strings.HasPrefix(data, stModelList+":") {
+			page, _ = strconv.Atoi(strings.TrimPrefix(data, stModelList+":"))
+		}
+		text, markup = a.renderModelListMenu(page)
+	case data == stModelCtx:
+		text, markup = a.renderCompactionMenu()
 	case data == "st:field:model.provider.openai":
 		alert = a.applyQuickSetting(ctx, cb, func(cfg *config.Config) error { cfg.Model.Provider = config.ProviderOpenAI; return nil })
 		text, markup = a.renderModelMenu()
@@ -166,6 +190,11 @@ func (a *App) handleCallback(ctx context.Context, cb *telegram.CallbackQuery) er
 			})
 			text, markup = a.renderAccessMenu()
 		} else {
+			handled, nt, nm, na := a.handleSettingsExtraCallback(ctx, cb, data)
+			if handled {
+				text, markup, alert = nt, nm, na
+				break
+			}
 			_ = a.tg.AnswerCallback(ctx, cb.ID, a.msg().SettingsUnknown, true)
 			return nil
 		}
@@ -212,9 +241,13 @@ func (a *App) renderSettingsMenu() (string, *telegram.InlineKeyboard) {
 	b.WriteString("🤖 Model: " + htmlEscape(modelStatus) + "\n")
 	b.WriteString("👤 Access: " + htmlEscape(access) + "\n")
 	b.WriteString("🌐 General: " + htmlEscape(general) + "\n")
+	b.WriteString("🧠 Agent: <code>" + htmlEscape(fmt.Sprintf("iter=%d delay=%ds mem=%dMB", cfg.MaxIterations, cfg.LoopDelaySeconds, cfg.ExecMemoryMB)) + "</code>\n")
+	b.WriteString("🎯 Goal: <code>" + htmlEscape(fmt.Sprintf("on=%v rounds=%d", cfg.EffectiveGoalConfig().GoalEnabled(), cfg.EffectiveGoalConfig().MaxRounds)) + "</code>\n")
+	b.WriteString("🔄 Update: <code>" + htmlEscape(fmt.Sprintf("on=%v auto=%v", cfg.EffectiveUpdateConfig().UpdateEnabled(), cfg.EffectiveUpdateConfig().AutoCheckEnabled())) + "</code>\n")
+	b.WriteString("🔎 Web search: <code>" + htmlEscape(fmt.Sprintf("%v", cfg.WebSearchEnabled())) + "</code>\n")
 	b.WriteString("────────────────\n")
 	if len(cfg.TelegramAllowedUsers) == 0 {
-		b.WriteString("a.msg().SettingsAddUserWarn\n")
+		b.WriteString(m.SettingsAddUserWarn + "\n")
 	}
 	if cfg.FromEnv {
 		b.WriteString("\n" + m.SettingsReadOnly)
@@ -222,7 +255,9 @@ func (a *App) renderSettingsMenu() (string, *telegram.InlineKeyboard) {
 
 	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{
 		{{Text: "🤖 Model", Data: cbSettingsCatModel}, {Text: "👤 Access", Data: cbSettingsCatAccess}},
-		{{Text: "🌐 General", Data: cbSettingsCatGeneral}, {Text: a.msg().SettingsRefreshBtn, Data: cbSettingsRefresh}},
+		{{Text: "🌐 General", Data: cbSettingsCatGeneral}, {Text: "🧠 Agent", Data: stCatAgent}},
+		{{Text: "🎯 Goal", Data: stCatGoal}, {Text: "🔄 Update", Data: stCatUpdate}},
+		{{Text: "🔎 Web Search", Data: stCatSearch}, {Text: a.msg().SettingsRefreshBtn, Data: cbSettingsRefresh}},
 		{{Text: a.msg().BtnHome, Data: navHome}, {Text: a.msg().SettingsCloseBtn, Data: cbSettingsClose}},
 	}}
 	return b.String(), kb
@@ -249,6 +284,7 @@ func (a *App) renderModelMenu() (string, *telegram.InlineKeyboard) {
 	}
 	method := string(config.NormalizeToolsMethod(string(cfg.Model.ToolsMethod)))
 	temp := fmt.Sprintf("%v", cfg.Model.EffectiveTemperature())
+	ca, keep := cfg.CompactionPercents()
 
 	var b strings.Builder
 	b.WriteString(m.SettingsTitle + " — Model\n")
@@ -259,6 +295,8 @@ func (a *App) renderModelMenu() (string, *telegram.InlineKeyboard) {
 	b.WriteString("Default: <code>" + htmlEscape(def) + "</code>\n")
 	b.WriteString("Tools: <code>" + htmlEscape(method) + "</code>\n")
 	b.WriteString("Temperature: <code>" + htmlEscape(temp) + "</code>\n")
+	b.WriteString("Configured models: <code>" + strconv.Itoa(len(cfg.Model.Models)) + "</code>\n")
+	b.WriteString("Compaction: <code>" + strconv.Itoa(ca) + "% / keep " + strconv.Itoa(keep) + "%</code>\n")
 	if cfg.ModelConfigured() {
 		b.WriteString("\nStatus: ✅ configured")
 	} else {
@@ -273,6 +311,7 @@ func (a *App) renderModelMenu() (string, *telegram.InlineKeyboard) {
 		{{Text: "Base URL", Data: "st:field:model.base_url"}, {Text: "API Key", Data: "st:field:model.api_key"}},
 		{{Text: "Default model", Data: "st:field:model.default"}, {Text: "Temperature", Data: "st:field:model.temperature"}},
 		{{Text: "Tools: native", Data: "st:field:model.tools.native"}, {Text: "Tools: puru", Data: "st:field:model.tools.puru"}, {Text: "Tools: morph", Data: "st:field:model.tools.morph"}},
+		{{Text: "📚 Manage models (" + strconv.Itoa(len(cfg.Model.Models)) + ")", Data: stModelList}, {Text: "🧠 Context/compaction", Data: stModelCtx}},
 		{{Text: a.msg().SettingsBack, Data: cbSettingsMenu}, {Text: a.msg().BtnHome, Data: navHome}, {Text: a.msg().SettingsCloseBtn, Data: cbSettingsClose}},
 	}}
 	return b.String(), kb
@@ -384,12 +423,65 @@ func (a *App) getPending(userID int64) (pendingSetting, bool) {
 	return p, ok
 }
 
+func (a *App) setModelDraft(userID int64, d *modelDraft) {
+	a.settingsMu.Lock()
+	if a.modelDrafts == nil {
+		a.modelDrafts = map[int64]*modelDraft{}
+	}
+	a.modelDrafts[userID] = d
+	a.settingsMu.Unlock()
+}
+
+func (a *App) getModelDraft(userID int64) (*modelDraft, bool) {
+	a.settingsMu.Lock()
+	d, ok := a.modelDrafts[userID]
+	a.settingsMu.Unlock()
+	return d, ok
+}
+
+func (a *App) clearModelDraft(userID int64) bool {
+	a.settingsMu.Lock()
+	_, ok := a.modelDrafts[userID]
+	if ok {
+		delete(a.modelDrafts, userID)
+	}
+	a.settingsMu.Unlock()
+	return ok
+}
+
+func cloneConfigForUpdate(cfg *config.Config) config.Config {
+	clone := *cfg
+	clone.TelegramAllowedUsers = append([]int64(nil), cfg.TelegramAllowedUsers...)
+	clone.Model.Models = append([]config.ModelEntry(nil), cfg.Model.Models...)
+	clone.SkillsAllow = append([]string(nil), cfg.SkillsAllow...)
+	if cfg.ToolsPreview != nil {
+		v := *cfg.ToolsPreview
+		clone.ToolsPreview = &v
+	}
+	if cfg.Model.Temperature != nil {
+		v := *cfg.Model.Temperature
+		clone.Model.Temperature = &v
+	}
+	if cfg.Compaction != nil {
+		v := *cfg.Compaction
+		clone.Compaction = &v
+	}
+	if cfg.Goal != nil {
+		v := *cfg.Goal
+		clone.Goal = &v
+	}
+	if cfg.Update != nil {
+		v := *cfg.Update
+		clone.Update = &v
+	}
+	return clone
+}
+
 func (a *App) maybeHandlePendingSetting(ctx context.Context, msg *telegram.Message) (bool, error) {
 	p, ok := a.getPending(msg.From.ID)
 	if !ok {
 		return false, nil
 	}
-	// Only handle if from same chat (private).
 	if p.ChatID != 0 && msg.Chat != nil && p.ChatID != msg.Chat.ID {
 		return false, nil
 	}
@@ -397,9 +489,9 @@ func (a *App) maybeHandlePendingSetting(ctx context.Context, msg *telegram.Messa
 	if value == "" {
 		return false, nil
 	}
-	// /cancel handled by command router, but just in case.
 	if strings.EqualFold(value, "/cancel") {
 		a.clearPending(msg.From.ID)
+		a.clearModelDraft(msg.From.ID)
 		return true, a.safeReplyHTML(ctx, msg, a.msg().SettingsCancelled, true)
 	}
 
@@ -428,29 +520,28 @@ func (a *App) maybeHandlePendingSetting(ctx context.Context, msg *telegram.Messa
 		return true, a.kickoffGoal(ctx, msg, st)
 	}
 
-	alert := a.applySettingValue(ctx, msg, p.Kind, value)
+	// Model wizard draft steps.
+	if handled, err := a.maybeHandleModelDraftInput(ctx, msg, p, value); handled || err != nil {
+		return handled, err
+	}
+
+	alert := a.applySettingValue(ctx, msg, p.Kind, value, p.Index)
+	if alert != "" {
+		// keep pending so user can retry; show error
+		text, markup := a.renderPendingPrompt(p, alert)
+		_ = a.tg.DeleteMessage(ctx, msg.Chat.ID, msg.MessageID)
+		if p.MessageID > 0 {
+			return true, a.tg.EditMessageWithMarkup(ctx, msg.Chat.ID, p.MessageID, text, markup)
+		}
+		_, err := a.tg.SendMessageWithMarkup(ctx, msg.Chat.ID, text, markup)
+		return true, err
+	}
+
 	a.clearPending(msg.From.ID)
-	// Delete user's input message to keep chat clean (best effort; may fail in private if not allowed).
 	_ = a.tg.DeleteMessage(ctx, msg.Chat.ID, msg.MessageID)
 
-	var text string
-	var markup *telegram.InlineKeyboard
-	switch p.Kind {
-	case pendingModelBaseURL, pendingModelAPIKey, pendingModelDefault, pendingModelTemperature:
-		text, markup = a.renderModelMenu()
-	case pendingAllowedUserAdd:
-		text, markup = a.renderAccessMenu()
-	case pendingTimezone:
-		text, markup = a.renderGeneralMenu()
-	default:
-		text, markup = a.renderSettingsMenu()
-	}
-	if alert != "" {
-		// show error above menu
-		text = "⚠️ " + htmlEscape(alert) + "\n\n" + text
-	} else {
-		text = "✅ " + a.msg().SettingsSaved + "\n\n" + text
-	}
+	text, markup := a.renderAfterSetting(p)
+	text = "✅ " + a.msg().SettingsSaved + "\n\n" + text
 	if p.MessageID > 0 {
 		return true, a.tg.EditMessageWithMarkup(ctx, msg.Chat.ID, p.MessageID, text, markup)
 	}
@@ -466,20 +557,7 @@ func (a *App) applyQuickSetting(ctx context.Context, cb *telegram.CallbackQuery,
 	if cfg.FromEnv {
 		return "config is read-only (CONFIG env)"
 	}
-	// clone
-	clone := *cfg
-	// deep copy slices/maps as needed
-	clone.TelegramAllowedUsers = append([]int64(nil), cfg.TelegramAllowedUsers...)
-	clone.Model.Models = append([]config.ModelEntry(nil), cfg.Model.Models...)
-	clone.SkillsAllow = append([]string(nil), cfg.SkillsAllow...)
-	if cfg.ToolsPreview != nil {
-		v := *cfg.ToolsPreview
-		clone.ToolsPreview = &v
-	}
-	if cfg.Model.Temperature != nil {
-		v := *cfg.Model.Temperature
-		clone.Model.Temperature = &v
-	}
+	clone := cloneConfigForUpdate(cfg)
 	if err := mutate(&clone); err != nil {
 		return err.Error()
 	}
@@ -489,7 +567,7 @@ func (a *App) applyQuickSetting(ctx context.Context, cb *telegram.CallbackQuery,
 	return ""
 }
 
-func (a *App) applySettingValue(ctx context.Context, msg *telegram.Message, kind pendingSettingKind, value string) string {
+func (a *App) applySettingValue(ctx context.Context, msg *telegram.Message, kind pendingSettingKind, value string, index int) string {
 	cfg := a.getCfg()
 	if cfg == nil {
 		return "config not loaded"
@@ -497,18 +575,7 @@ func (a *App) applySettingValue(ctx context.Context, msg *telegram.Message, kind
 	if cfg.FromEnv {
 		return "config is read-only (CONFIG env)"
 	}
-	clone := *cfg
-	clone.TelegramAllowedUsers = append([]int64(nil), cfg.TelegramAllowedUsers...)
-	clone.Model.Models = append([]config.ModelEntry(nil), cfg.Model.Models...)
-	clone.SkillsAllow = append([]string(nil), cfg.SkillsAllow...)
-	if cfg.ToolsPreview != nil {
-		v := *cfg.ToolsPreview
-		clone.ToolsPreview = &v
-	}
-	if cfg.Model.Temperature != nil {
-		v := *cfg.Model.Temperature
-		clone.Model.Temperature = &v
-	}
+	clone := cloneConfigForUpdate(cfg)
 
 	switch kind {
 	case pendingModelBaseURL:
@@ -519,7 +586,6 @@ func (a *App) applySettingValue(ctx context.Context, msg *telegram.Message, kind
 		name := strings.TrimSpace(value)
 		clone.Model.Default = name
 		clone.Model.Model = name
-		// ensure models list contains it
 		found := false
 		for i := range clone.Model.Models {
 			if strings.EqualFold(strings.TrimSpace(clone.Model.Models[i].Name), name) || strings.EqualFold(strings.TrimSpace(clone.Model.Models[i].Model), name) {
@@ -563,6 +629,194 @@ func (a *App) applySettingValue(ctx context.Context, msg *telegram.Message, kind
 			return "timezone tidak dikenal (gunakan IANA, contoh Asia/Jakarta)"
 		}
 		clone.Timezone = tz
+
+	case pendingModelEntryName:
+		if index < 0 || index >= len(clone.Model.Models) {
+			return "model not found"
+		}
+		name := strings.TrimSpace(value)
+		if name == "" {
+			return "name is required"
+		}
+		for i, e := range clone.Model.Models {
+			if i != index && strings.EqualFold(strings.TrimSpace(e.Name), name) {
+				return "model name already exists"
+			}
+		}
+		old := clone.Model.Models[index].Name
+		clone.Model.Models[index].Name = name
+		if strings.TrimSpace(clone.Model.Models[index].Model) == "" {
+			clone.Model.Models[index].Model = name
+		}
+		if strings.EqualFold(strings.TrimSpace(clone.Model.Default), old) {
+			clone.Model.Default = name
+		}
+		if strings.EqualFold(strings.TrimSpace(clone.Model.Model), old) {
+			clone.Model.Model = name
+		}
+	case pendingModelEntryModel:
+		if index < 0 || index >= len(clone.Model.Models) {
+			return "model not found"
+		}
+		v := strings.TrimSpace(value)
+		if v == "" {
+			return "model id is required"
+		}
+		clone.Model.Models[index].Model = v
+	case pendingModelEntryBaseURL:
+		if index < 0 || index >= len(clone.Model.Models) {
+			return "model not found"
+		}
+		clone.Model.Models[index].BaseURL = strings.TrimSpace(value)
+	case pendingModelEntryAPIKey:
+		if index < 0 || index >= len(clone.Model.Models) {
+			return "model not found"
+		}
+		clone.Model.Models[index].APIKey = strings.TrimSpace(value)
+	case pendingModelEntryContext:
+		if index < 0 || index >= len(clone.Model.Models) {
+			return "model not found"
+		}
+		v := strings.TrimSpace(value)
+		if v == "" || v == "0" || strings.EqualFold(v, "default") {
+			clone.Model.Models[index].ContextWindow = 0
+			break
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return "context window must be a positive integer (or 0 to use default)"
+		}
+		clone.Model.Models[index].ContextWindow = n
+
+	case pendingCompactionCompact:
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n < 1 || n > 95 {
+			return "compact_at_percent must be 1-95"
+		}
+		if clone.Compaction == nil {
+			ca, keep := clone.CompactionPercents()
+			clone.Compaction = &config.CompactionConfig{CompactAtPercent: ca, KeepPercent: keep}
+		}
+		clone.Compaction.CompactAtPercent = n
+		if clone.Compaction.KeepPercent >= n {
+			clone.Compaction.KeepPercent = maxInt(1, n/5)
+		}
+	case pendingCompactionKeep:
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n < 1 {
+			return "keep_percent must be >= 1"
+		}
+		if clone.Compaction == nil {
+			ca, keep := clone.CompactionPercents()
+			clone.Compaction = &config.CompactionConfig{CompactAtPercent: ca, KeepPercent: keep}
+		}
+		if n >= clone.Compaction.CompactAtPercent {
+			return "keep_percent must be less than compact_at_percent"
+		}
+		clone.Compaction.KeepPercent = n
+
+	case pendingAgentMaxIterations:
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n <= 0 {
+			return "max_iterations must be a positive integer"
+		}
+		clone.MaxIterations = n
+	case pendingAgentLoopDelay:
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n < 1 || n > 60 {
+			return "loop_delay_seconds must be 1-60"
+		}
+		clone.LoopDelaySeconds = n
+	case pendingAgentExecMemory:
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n < 64 {
+			return "exec_memory_mb must be >= 64"
+		}
+		clone.ExecMemoryMB = n
+	case pendingAgentWorkspace:
+		v := strings.TrimSpace(value)
+		if v == "" {
+			return "workspace is required"
+		}
+		clone.Workspace = v
+	case pendingAgentSkillsAllow:
+		v := strings.TrimSpace(value)
+		if v == "" || strings.EqualFold(v, "(none)") {
+			clone.SkillsAllow = nil
+		} else {
+			parts := strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == '\n' || r == ';' })
+			out := make([]string, 0, len(parts))
+			for _, p := range parts {
+				p = strings.TrimSpace(p)
+				if p != "" {
+					out = append(out, p)
+				}
+			}
+			clone.SkillsAllow = out
+		}
+
+	case pendingGoalMaxRounds:
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n <= 0 || n > config.MaxGoalMaxRounds {
+			return fmt.Sprintf("max_rounds must be 1-%d", config.MaxGoalMaxRounds)
+		}
+		if clone.Goal == nil {
+			clone.Goal = &config.GoalConfig{}
+		}
+		clone.Goal.MaxRounds = n
+	case pendingGoalMaxStalls:
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n <= 0 {
+			return "max_stalls must be > 0"
+		}
+		if clone.Goal == nil {
+			clone.Goal = &config.GoalConfig{}
+		}
+		clone.Goal.MaxStalls = n
+	case pendingGoalModel:
+		v := strings.TrimSpace(value)
+		if strings.EqualFold(v, "default") || strings.EqualFold(v, "(default)") {
+			v = ""
+		}
+		if clone.Goal == nil {
+			clone.Goal = &config.GoalConfig{}
+		}
+		clone.Goal.Model = v
+
+	case pendingUpdateInterval:
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n <= 0 {
+			return "check_interval_hours must be > 0"
+		}
+		if clone.Update == nil {
+			clone.Update = &config.UpdateConfig{}
+		}
+		clone.Update.CheckIntervalHours = n
+	case pendingUpdateChannel:
+		v := strings.TrimSpace(value)
+		if v == "" {
+			return "channel is required"
+		}
+		if clone.Update == nil {
+			clone.Update = &config.UpdateConfig{}
+		}
+		clone.Update.Channel = v
+	case pendingUpdateRepo:
+		v := strings.TrimSpace(value)
+		if v == "" {
+			return "repo is required"
+		}
+		if clone.Update == nil {
+			clone.Update = &config.UpdateConfig{}
+		}
+		clone.Update.Repo = v
+
+	case pendingSearchAIModel:
+		clone.WebSearch.AIStudio.Model = strings.TrimSpace(value)
+	case pendingSearchAIKey:
+		clone.WebSearch.AIStudio.APIKey = strings.TrimSpace(value)
+	case pendingSearchExaKey:
+		clone.WebSearch.Exa.APIKey = strings.TrimSpace(value)
 	default:
 		return "unknown field"
 	}
@@ -571,6 +825,13 @@ func (a *App) applySettingValue(ctx context.Context, msg *telegram.Message, kind
 		return err.Error()
 	}
 	return ""
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 func loadLocationForValidation(tz string) (any, error) {
@@ -663,6 +924,10 @@ func (a *App) saveAndReload(next *config.Config) error {
 			a.mem.Model = reg.Default()
 		} else {
 			a.mem.Model = nil
+		}
+		if strings.TrimSpace(loaded.Workspace) != "" && strings.TrimSpace(loaded.Workspace) != strings.TrimSpace(a.mem.Workspace) {
+			log.Printf("[settings] workspace changed: %s -> %s (restart recommended for full effect)", a.mem.Workspace, loaded.Workspace)
+			a.mem.Workspace = loaded.Workspace
 		}
 	}
 
