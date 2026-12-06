@@ -591,6 +591,28 @@ func TestLoadWarnsOnUnknownKeys(t *testing.T) {
 	}
 }
 
+func TestLoadWarnsWhenAllowlistEmpty(t *testing.T) {
+	p := writeCfg(t, `{"telegram_bot_token":"x"}`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(c.Warnings, "\n"), WarnAllowlistEmpty) {
+		t.Fatalf("expected empty-allowlist warning, got %v", c.Warnings)
+	}
+}
+
+func TestLoadNoAllowlistWarningWhenSet(t *testing.T) {
+	p := writeCfg(t, `{"telegram_bot_token":"x","telegram_allowed_users":[123]}`)
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(c.Warnings, "\n"), WarnAllowlistEmpty) {
+		t.Fatalf("unexpected empty-allowlist warning: %v", c.Warnings)
+	}
+}
+
 func TestExampleConfigIsCanonical(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "example.config.json"))
 	if err != nil {

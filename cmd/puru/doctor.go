@@ -74,10 +74,13 @@ func runDoctor(args []string) error {
 	var workspace string
 	if err == nil {
 		for _, w := range cfg.Warnings {
-			_ = w // already reported via inspect above
+			_ = w // inspect format warnings already reported above
 		}
 		workspace = cfg.Workspace
 		fmt.Printf("     workspace: %s\n", workspace)
+		if len(cfg.TelegramAllowedUsers) == 0 {
+			fmt.Printf("WARN  %-10s %s\n", "allowlist", config.WarnAllowlistEmpty)
+		}
 		if cfg.RestrictWorkspace {
 			fmt.Printf("     restrict_workspace=true: the agent can only read/write inside the workspace above\n")
 		} else {

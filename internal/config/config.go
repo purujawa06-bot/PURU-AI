@@ -696,6 +696,9 @@ func Load(path string) (*Config, error) {
 	if report, err := Inspect(raw); err == nil {
 		c.Warnings = report.Messages()
 	}
+	if len(c.TelegramAllowedUsers) == 0 {
+		c.Warnings = append(c.Warnings, WarnAllowlistEmpty)
+	}
 	if source == "env CONFIG" {
 		c.ConfigDir = DefaultDir()
 		c.FromEnv = true
@@ -779,6 +782,10 @@ func Load(path string) (*Config, error) {
 	}
 	return &c, nil
 }
+
+// WarnAllowlistEmpty is reported when telegram_allowed_users is empty.
+const WarnAllowlistEmpty = "telegram_allowed_users is empty: anyone on Telegram can use this bot " +
+	"(including shell and file tools). Set your Telegram user ID to restrict access."
 
 // IsUserAllowed reports whether a Telegram user id may use the bot.
 // Empty TelegramAllowedUsers = everyone allowed.
