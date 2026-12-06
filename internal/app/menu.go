@@ -96,6 +96,12 @@ func (a *App) renderHome(chatID int64) (string, *telegram.InlineKeyboard) {
 		tokenStatus = fmtPct(pct) + " (" + fmtInt(used) + "/" + fmtInt(limit) + ")"
 	}
 
+	coreV, _, _, _, _ := a.versionInfo()
+	verLabel := strings.TrimSpace(coreV)
+	if verLabel == "" {
+		verLabel = "dev"
+	}
+
 	var b strings.Builder
 	b.WriteString(m.MenuTitle + "\n")
 	b.WriteString("────────────────\n")
@@ -104,10 +110,16 @@ func (a *App) renderHome(chatID int64) (string, *telegram.InlineKeyboard) {
 	b.WriteString("⏰ Sched: <code>" + htmlEscape(schedStatus) + "</code>\n")
 	b.WriteString("🧩 Skills: <code>" + htmlEscape(skillStatus) + "</code>\n")
 	b.WriteString("📊 Token: <code>" + htmlEscape(tokenStatus) + "</code>\n")
+	b.WriteString("⬆️ Version: <code>" + htmlEscape(verLabel) + "</code>\n")
 	b.WriteString("────────────────\n")
 	b.WriteString(m.MenuHomeHint)
 	if cfg != nil && !cfg.ModelConfigured() {
 		b.WriteString("\n\n" + m.ModelNotReady)
+	}
+
+	updateBtn := m.BtnUpdate
+	if ok, latest := a.updateAvailable(); ok && strings.TrimSpace(latest) != "" {
+		updateBtn = m.BtnUpdate + " " + latest
 	}
 
 	rows := [][]telegram.Button{
@@ -115,11 +127,7 @@ func (a *App) renderHome(chatID int64) (string, *telegram.InlineKeyboard) {
 		{{Text: m.BtnSched, Data: navSched}, {Text: m.BtnSkills, Data: navSkills}},
 		{{Text: m.BtnToken, Data: navToken}, {Text: m.BtnOpenSettings, Data: navSettings}},
 		{{Text: m.BtnClear, Data: navClear}, {Text: m.BtnStop, Data: navStop}},
-	}
-	if a.updateEnabled() {
-		if ok, latest := a.updateAvailable(); ok {
-			rows = append(rows, []telegram.Button{{Text: m.BtnUpdate + " " + latest, Data: navUpdate}})
-		}
+		{{Text: updateBtn, Data: navUpdate}},
 	}
 	rows = append(rows, []telegram.Button{{Text: m.BtnClose, Data: navClose}})
 	kb := &telegram.InlineKeyboard{Rows: rows}

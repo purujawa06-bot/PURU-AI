@@ -82,6 +82,7 @@ jobs:
     outputs:
       tag: ${{ steps.bump.outputs.tag }}
       serial: ${{ steps.bump.outputs.serial }}
+      npm_publish: ${{ steps.npm_publish.outputs.npm_publish }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -128,6 +129,27 @@ jobs:
           SERIAL=$(openssl rand -hex 4)
           echo "serial=$SERIAL" >> "$GITHUB_OUTPUT"
           echo "Serial: $SERIAL"
+
+      - name: Decide npm publish (launcher/npm changes only)
+        id: npm_publish
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.bump.outputs.tag }}"
+          PREV=$(git tag --list '[vV][0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -v "^${TAG}$" | head -n1 || true)
+          if [ -z "$PREV" ]; then
+            echo "npm_publish=true" >> "$GITHUB_OUTPUT"
+            echo "No previous version tag found; publish npm."
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only "$PREV" "$TAG" -- cmd/launcher internal/update npm go.mod go.sum Dockerfile .github/workflows/release.yml || true)
+          if [ -n "$CHANGED" ]; then
+            echo "npm_publish=true" >> "$GITHUB_OUTPUT"
+            echo "Launcher/npm-related files changed since $PREV; publish npm."
+            echo "$CHANGED"
+          else
+            echo "npm_publish=false" >> "$GITHUB_OUTPUT"
+            echo "Core-only release since $PREV; skip npm publish."
+          fi
 
   build-binaries:
     needs: tag
@@ -309,6 +331,7 @@ jobs:
 
   npm-publish:
     needs: [tag, github-release]
+    if: needs.tag.outputs.npm_publish == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout tag
