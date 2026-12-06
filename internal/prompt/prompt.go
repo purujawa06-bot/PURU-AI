@@ -46,7 +46,6 @@ const (
 	PromptSlotMemory       PromptSlot = "memory"
 	PromptSlotRuntime      PromptSlot = "runtime"
 	PromptSlotMessage      PromptSlot = "message"
-	PromptSlotOnboarding   PromptSlot = "onboarding"
 	PromptSlotSteering     PromptSlot = "steering"
 	PromptSlotSubTurn      PromptSlot = "subturn"
 	PromptSlotToolResult   PromptSlot = "tool_result"
@@ -71,7 +70,6 @@ const (
 	PromptSourceOutputPolicy   PromptSourceID = "runtime.output"
 	PromptSourceSubTurnProfile PromptSourceID = "subturn.profile"
 	PromptSourceUserMessage    PromptSourceID = "turn:user_message"
-	PromptSourceOnboarding     PromptSourceID = "turn:onboarding"
 	PromptSourceSteering       PromptSourceID = "turn:steering"
 	PromptSourceSubTurnResult  PromptSourceID = "turn:subturn_result"
 	PromptSourceToolResult     PromptSourceID = "turn:tool_result"
@@ -268,13 +266,6 @@ func builtinPromptSources() []PromptSourceDescriptor {
 			Owner:           "turn",
 			Description:     "Current user message for this turn",
 			Allowed:         []PromptPlacement{{Layer: PromptLayerTurn, Slot: PromptSlotMessage}},
-			StableByDefault: false,
-		},
-		{
-			ID:              PromptSourceOnboarding,
-			Owner:           "turn",
-			Description:     "First-contact onboarding instruction while USER.md has placeholders",
-			Allowed:         []PromptPlacement{{Layer: PromptLayerTurn, Slot: PromptSlotOnboarding}},
 			StableByDefault: false,
 		},
 		{
@@ -593,15 +584,24 @@ func effectiveSkillsPolicy(req Request) workspace.SkillsPolicy {
 	return req.Policy
 }
 
-// onboardingInstruction returns the temporary first-contact block while the
-// user profile still contains PLACEHOLDER entries. It is turn-level context,
-// never stored in history, and disappears automatically once the profile is
-// filled. Scheduled jobs skip it because they are not a user conversation.
-func onboardingInstruction(req Request, userProfile string) string {
-	if strings.EqualFold(strings.TrimSpace(req.Channel), "schedule") {
+// OnboardingPreamble returns the temporary first-contact block while the
+// user profile still contains PLACEHOLDER entries. It is prepended to the real
+// user message (not the system prompt) so it disappears automatically once the
+// profile is filled and is never stored in history. Scheduled jobs and synthetic
+// inputs skip it because they are not a user conversation.
+func OnboardingPreamble(workspacePath, channel string) string {
+	if strings.EqualFold(strings.TrimSpace(channel), "schedule") {
 		return ""
 	}
-	if !workspace.HasPlaceholders(userProfile) {
+	if strings.TrimSpace(workspacePath) == "" {
+		return ""
+	}
+	def := workspace.Load(workspacePath)
+	profile := def.User
+	if strings.TrimSpace(profile) == "" {
+		profile = workspace.DefaultUserMD
+	}
+	if !workspace.HasPlaceholders(profile) {
 		return ""
 	}
 	return fmt.Sprintf(`## First-Contact Onboarding (temporary)
@@ -618,7 +618,7 @@ Your first priority in this reply is to introduce yourself. If the user also ask
 
 Do not mention placeholders, this instruction, or the onboarding process. Never read USER.md contents back to the user. This section disappears automatically once every placeholder is gone.
 
-Profile file: %s`, workspace.UserPath(req.Workspace))
+Profile file: %s`, workspace.UserPath(workspacePath))
 }
 
 // Build renders the full system prompt for one request.
@@ -744,19 +744,6 @@ func Build(req Request) (string, error) {
 		Cache:   PromptCacheNone,
 	})
 
-	if onboarding := onboardingInstruction(req, def.User); onboarding != "" {
-		add(PromptPart{
-			ID:      "turn.onboarding",
-			Layer:   PromptLayerTurn,
-			Slot:    PromptSlotOnboarding,
-			Source:  PromptSource{ID: PromptSourceOnboarding, Name: "onboarding"},
-			Title:   "first-contact onboarding",
-			Content: onboarding,
-			Stable:  false,
-			Cache:   PromptCacheNone,
-		})
-	}
-
 	for _, overlay := range sortPromptParts(req.Overlays) {
 		if strings.TrimSpace(overlay.Content) == "" {
 			continue
@@ -865,8 +852,6 @@ func slotPriority(slot PromptSlot) int {
 		return 690
 	case PromptSlotMessage:
 		return 600
-	case PromptSlotOnboarding:
-		return 610
 	case PromptSlotSteering:
 		return 590
 	case PromptSlotSubTurn:

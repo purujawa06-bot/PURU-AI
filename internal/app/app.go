@@ -859,6 +859,7 @@ func (a *App) processMessage(ctx context.Context, msg *telegram.Message, userMes
 			currentObjective = ""
 		}
 
+		opts.SuppressOnboarding = round > 0
 		res := a.agent.ProcessMessage(ctx, currentInput, stored, opts)
 		if ctx.Err() != nil {
 			if a.tg != nil {
@@ -1262,7 +1263,7 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 	if err != nil {
 		return err
 	}
-	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", Model: loadModelName(userID), TaskGoal: st.Objective}
+	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", Model: loadModelName(userID), TaskGoal: st.Objective, SuppressOnboarding: true}
 	if msg.From != nil {
 		opts.User = &ai.TelegramUser{ID: msg.From.ID, Username: msg.From.Username, FirstName: msg.From.FirstName, LastName: msg.From.LastName}
 	}

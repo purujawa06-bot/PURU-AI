@@ -122,6 +122,9 @@ type ProcessOptions struct {
 	// OnMidRunCompact is called before mid-run compaction (overflow or token-limit).
 	// It may create/update a goal and returns the objective to pin in the compacted context.
 	OnMidRunCompact func(ctx context.Context) string
+	// SuppressOnboarding disables the first-contact onboarding preamble for
+	// synthetic inputs (goal kickoff/continuation), not real user messages.
+	SuppressOnboarding bool
 }
 
 type ProcessResult struct {
@@ -819,6 +822,10 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 	}
 	originalInput := userMessage
 	currentInput := userMessage
+	onboarding := ""
+	if opts == nil || !opts.SuppressOnboarding {
+		onboarding = prompt.OnboardingPreamble(workspacePath, processChannel(opts))
+	}
 	accumulatedResp := []*messages.Message{}
 	accumulatedInjected := []string{}
 	allResp := []*messages.Message{}
@@ -879,7 +886,11 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			systemPrompt = ""
 		}
 
-		run, rerr := a.runOnce(ctx, systemPrompt, currentHistory, currentInput, opts, toolMap, protocol)
+		runInput := currentInput
+		if onboarding != "" && currentInput == originalInput {
+			runInput = onboarding + "\n\n---\n\n" + currentInput
+		}
+		run, rerr := a.runOnce(ctx, systemPrompt, currentHistory, runInput, opts, toolMap, protocol)
 		if rerr != nil {
 			if IsContextOverflowError(rerr) && opts != nil && opts.Compact != nil && overflowRetries < 2 && attempt < maxMidRunCompactions {
 				overflowRetries++
