@@ -1,21 +1,21 @@
 github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt
 github.com/purujawa06-bot/PURU-AI/cmd/launcher
-github.com/purujawa06-bot/PURU-AI/cmd/updater
-github.com/purujawa06-bot/PURU-AI
 github.com/purujawa06-bot/PURU-AI/cmd/cli
+github.com/purujawa06-bot/PURU-AI
 github.com/purujawa06-bot/PURU-AI/cmd/dump-tools
 github.com/purujawa06-bot/PURU-AI/cmd/puru
+github.com/purujawa06-bot/PURU-AI/cmd/updater
 TAP version 13
 # Subtest: resolveTag keeps an explicit prefix and adds a missing v
 ok 1 - resolveTag keeps an explicit prefix and adds a missing v
   ---
-  duration_ms: 1.279444
+  duration_ms: 1.500255
   type: 'test'
   ...
 # Subtest: tagVariants also tries the other prefix spelling
 ok 2 - tagVariants also tries the other prefix spelling
   ---
-  duration_ms: 0.528508
+  duration_ms: 0.494053
   type: 'test'
   ...
 1..2
@@ -26,31 +26,31 @@ ok 2 - tagVariants also tries the other prefix spelling
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 103.206174
+# duration_ms 62.529837
 ?   	github.com/purujawa06-bot/PURU-AI	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/cli	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/launcher	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.092s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.063s
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/updater	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	25.063s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	24.585s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.026s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.673s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.027s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.018s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.569s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.020s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.007s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.006s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.024s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.005s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.008s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.035s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.042s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.020s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.005s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.003s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.005s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.037s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.032s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.028s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/update	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.013s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.010s
 go: downloading github.com/tmc/langchaingo v0.1.14
 go: downloading google.golang.org/genai v1.79.1
 go: downloading github.com/purujawa06-bot/PuruToolsParser v0.0.0-20261202113838-ab20c1118fee
@@ -73,7 +73,6 @@ go: downloading go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0
 go: downloading golang.org/x/net v0.56.0
 go: downloading github.com/dlclark/regexp2 v1.10.0
 go: downloading github.com/google/uuid v1.6.0
-go: downloading golang.org/x/sys v0.46.0
 go: downloading github.com/Masterminds/goutils v1.1.1
 go: downloading github.com/Masterminds/semver/v3 v3.5.0
 go: downloading github.com/huandu/xstrings v1.3.3
@@ -82,8 +81,9 @@ go: downloading github.com/mitchellh/copystructure v1.0.0
 go: downloading github.com/shopspring/decimal v1.2.0
 go: downloading github.com/spf13/cast v1.3.1
 go: downloading golang.org/x/crypto v0.53.0
-go: downloading github.com/goph/emperror v0.17.2
+go: downloading golang.org/x/sys v0.46.0
 go: downloading github.com/grbit/go-json v0.11.0
+go: downloading github.com/goph/emperror v0.17.2
 go: downloading github.com/dlclark/regexp2/v2 v2.5.2
 go: downloading github.com/andybalholm/brotli v1.2.1
 go: downloading github.com/klauspost/compress v1.18.6
