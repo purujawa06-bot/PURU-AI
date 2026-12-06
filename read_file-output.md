@@ -6,7 +6,7 @@
 
 ```json
 {
-  "path": "/tmp/puru-tools-dump-3252213057/hello.txt"
+  "path": "/tmp/puru-tools-dump-3608114843/hello.txt"
 }
 ```
 
@@ -18,7 +18,7 @@
   "end_line": 3,
   "next_start_line": null,
   "ok": true,
-  "path": "/tmp/puru-tools-dump-3252213057/hello.txt",
+  "path": "/tmp/puru-tools-dump-3608114843/hello.txt",
   "start_line": 1,
   "tool": "read_file",
   "total_lines": 3,
