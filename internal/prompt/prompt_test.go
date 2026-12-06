@@ -165,3 +165,43 @@ func TestGetSelfHealsMissingFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildIncludesUntrustedContentRule(t *testing.T) {
+	out, err := Build(Request{Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if !strings.Contains(out, "## Untrusted Content") {
+		t.Fatalf("untrusted content rule missing")
+	}
+}
+
+func TestBuildSuppressToolUseRuleOmitsUntrusted(t *testing.T) {
+	out, err := Build(Request{Workspace: t.TempDir(), SuppressToolUseRule: true})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if strings.Contains(out, "## Untrusted Content") {
+		t.Fatalf("untrusted content rule must be omitted when tools are suppressed")
+	}
+}
+
+func TestBuildUsesTimezone(t *testing.T) {
+	out, err := Build(Request{Workspace: t.TempDir(), Timezone: "Asia/Jakarta"})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if !strings.Contains(out, "Asia/Jakarta") || !strings.Contains(out, "+07:00") {
+		t.Fatalf("configured timezone missing from prompt")
+	}
+}
+
+func TestBuildInvalidTimezoneFallsBack(t *testing.T) {
+	out, err := Build(Request{Workspace: t.TempDir(), Timezone: "Bukan/Zona"})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if !strings.Contains(out, "## Current Time") {
+		t.Fatalf("current time section missing")
+	}
+}

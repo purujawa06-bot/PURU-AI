@@ -642,6 +642,7 @@ func (a *App) renderedSystemFor(chatID int64) string {
 		Memory:       mem,
 		ToolProtocol: toolProto,
 		Policy:       a.cfg.SkillsPolicy(),
+		Timezone:     a.cfg.EffectiveTimezone(),
 	})
 	if err != nil {
 		return ""

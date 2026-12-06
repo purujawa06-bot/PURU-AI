@@ -1146,7 +1146,12 @@ func renderedSystemPrompt(cfg *config.Config) string {
 	if b, err := os.ReadFile(cfg.MemoryPath()); err == nil {
 		mem = string(b)
 	}
-	s, err := prompt.Get(mem, cfg.Workspace, cfg.SkillsPolicy())
+	s, err := prompt.Build(prompt.Request{
+		Workspace: cfg.Workspace,
+		Memory:    mem,
+		Policy:    cfg.SkillsPolicy(),
+		Timezone:  cfg.EffectiveTimezone(),
+	})
 	if err != nil {
 		return ""
 	}

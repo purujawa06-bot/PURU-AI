@@ -880,6 +880,7 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			SenderDisplayName: processSenderName(opts),
 			ToolProtocol:      protocol.SystemPrompt(),
 			Policy:            a.Config.SkillsPolicy(),
+			Timezone:          a.Config.EffectiveTimezone(),
 		})
 		if err != nil {
 			log.Printf("[ai] prompt.Build failed: %v", err)

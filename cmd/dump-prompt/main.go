@@ -43,6 +43,7 @@ func main() {
 		SenderID:          "7",
 		SenderDisplayName: "Ricky (@ricky)",
 		Policy:            workspace.SkillsPolicy{},
+		Timezone:          "Asia/Jakarta",
 	})
 	if err != nil {
 		log.Fatalf("prompt.Build: %v", err)
@@ -71,6 +72,7 @@ func main() {
 		"Channel: telegram",
 		"## Context Checkpoints",
 		"## Execution Bias",
+		"## Untrusted Content",
 	} {
 		fmt.Printf("  has %-28q %v\n", marker, strings.Contains(rendered, marker))
 	}
