@@ -205,3 +205,71 @@ func TestBuildInvalidTimezoneFallsBack(t *testing.T) {
 		t.Fatalf("current time section missing")
 	}
 }
+
+func TestBuildIncludesInstructionPriority(t *testing.T) {
+	out, err := Build(Request{Workspace: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if !strings.Contains(out, "## Instruction Priority") {
+		t.Fatalf("instruction priority missing")
+	}
+	id := strings.Index(out, "You are a personal assistant running inside PuruClaw.")
+	prio := strings.Index(out, "## Instruction Priority")
+	agents := strings.Index(out, "## AGENTS.md")
+	if id < 0 || prio < 0 || agents < 0 || !(id < prio && prio < agents) {
+		t.Fatalf("expected identity < instruction priority < AGENTS.md, got id=%d prio=%d agents=%d", id, prio, agents)
+	}
+}
+
+func TestBuildNoDuplicateRuleOwners(t *testing.T) {
+	ws := t.TempDir()
+	if err := workspace.Ensure(ws); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Build(Request{Workspace: ws})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	// Drift guard: kernel-only rules must not be restated in workspace defaults.
+	// Do not count file paths like memory/MEMORY.md (legitimately appears multiple times).
+	for _, phrase := range []string{
+		"Ask before destructive, irreversible",
+		"inspect first, preserve and merge",
+		"Something memorable surfaces",
+	} {
+		if n := strings.Count(out, phrase); n != 1 {
+			t.Fatalf("phrase %q appears %d times, want 1", phrase, n)
+		}
+	}
+}
+
+func TestBuildSuppressToolUseRuleKeepsHierarchy(t *testing.T) {
+	out, err := Build(Request{Workspace: t.TempDir(), SuppressToolUseRule: true})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if !strings.Contains(out, "## Instruction Priority") {
+		t.Fatalf("instruction priority must remain when tools are suppressed")
+	}
+	if strings.Contains(out, "## Untrusted Content") {
+		t.Fatalf("untrusted content rule must be omitted when tools are suppressed")
+	}
+}
+
+func TestBuildInjectsPlaceholderUser(t *testing.T) {
+	ws := t.TempDir()
+	if err := workspace.Ensure(ws); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Build(Request{Workspace: ws})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if !strings.Contains(out, "## USER.md") {
+		t.Fatalf("USER.md section must be injected even when it still has placeholders")
+	}
+	if !strings.Contains(out, "PLACEHOLDER") {
+		t.Fatalf("placeholder user content must still be injected")
+	}
+}
