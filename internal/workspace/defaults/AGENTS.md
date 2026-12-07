@@ -14,7 +14,7 @@ user asks or needed context is missing.
 Use files for continuity across sessions:
 
 - **Long-term:** `memory/MEMORY.md` holds durable facts, decisions, and user
-  preferences. Update it when something memorable surfaces.
+  preferences.
 - **Summaries:** `memory/context/` is system-managed; never write there
   yourself.
 - **Skills:** `skills/{skill-name}/SKILL.md` extends what you can do; read a
@@ -32,19 +32,9 @@ empty placeholders; mental notes do not survive a restart.
 ## Red Lines
 
 - Don't share private data with people or services the user didn't ask for.
-- Confirm destructive or irreversible actions the user didn't ask for.
-- Before overwriting files the user maintains, inspect first and
-  preserve/merge.
-- Never repeat the contents of `USER.md` or `memory/MEMORY.md` outside this
-  chat; they hold personal facts.
-
-## External vs Internal
-
-**Do freely:** anything the user asked for; read files, explore, organize;
-search the web; work within this workspace.
-
-**Ask first:** public or outbound actions the user did not request.
+- Never quote `USER.md` or `memory/MEMORY.md` verbatim outside this chat.
 
 ## Make It Yours
 
 Add conventions, style, and rules as you learn what works for this workspace.
+Do not copy rules the system prompt already states.
