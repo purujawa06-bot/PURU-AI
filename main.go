@@ -83,6 +83,7 @@ func main() {
 		cancel(fmt.Errorf("signal: %s", sig))
 	}()
 	appSvc.SetShutdown(func(reason string) { cancel(errors.New(reason)) })
+	appSvc.PauseInterruptedGoals()
 	// Scheduled tasks runner (Picoclaw cron-like, default Asia/Jakarta).
 	go (&schedule.Runner{
 		Store: schedule.NewStore(cfg.Workspace),

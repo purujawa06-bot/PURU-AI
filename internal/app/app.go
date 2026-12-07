@@ -558,10 +558,10 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 		text, markup := a.renderTokenScreen(msg.From.ID)
 		return a.safeReplyScreen(ctx, msg, text, markup)
 	case "/help", "/menu":
-		text, markup := a.renderHome(msg.From.ID)
+		text, markup := a.renderHome(msg.From.ID, msg.Chat.ID)
 		return a.safeReplyScreen(ctx, msg, text, markup)
 	case "/start":
-		text, markup := a.renderHome(msg.From.ID)
+		text, markup := a.renderHome(msg.From.ID, msg.Chat.ID)
 		return a.safeReplyScreen(ctx, msg, text, markup)
 	case "/init":
 		if isGroupChat(msg.Chat.Type) {

@@ -175,3 +175,73 @@ func NewState(objective string, maxRounds int) *State {
 		UpdatedAt: time.Now().UnixMilli(),
 	}
 }
+
+// PauseAllActive pauses any goal currently marked active. Returns number paused.
+// Used on startup to avoid stale active goals after a restart/crash.
+func PauseAllActive(reason string) (int, error) {
+	d := dir()
+	entries, err := os.ReadDir(d)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	reason = strings.TrimSpace(reason)
+	paused := 0
+	seen := map[int64]bool{}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		var chatID int64
+		var ok bool
+		if strings.HasSuffix(name, ".json") {
+			idStr := strings.TrimSuffix(name, ".json")
+			if idStr == "" || strings.HasSuffix(idStr, ".tmp") {
+				continue
+			}
+			v, err := strconv.ParseInt(idStr, 10, 64)
+			if err != nil {
+				continue
+			}
+			chatID = v
+			ok = true
+		} else if strings.HasSuffix(name, ".txt") {
+			idStr := strings.TrimSuffix(name, ".txt")
+			if idStr == "" {
+				continue
+			}
+			v, err := strconv.ParseInt(idStr, 10, 64)
+			if err != nil {
+				continue
+			}
+			chatID = v
+			ok = true
+		} else {
+			continue
+		}
+		if ok && seen[chatID] {
+			continue
+		}
+		if ok {
+			seen[chatID] = true
+		}
+		st, err := Load(chatID)
+		if err != nil || st == nil {
+			continue
+		}
+		if st.Status != StatusActive {
+			continue
+		}
+		st.Status = StatusPaused
+		st.Reason = reason
+		st.UpdatedAt = time.Now().UnixMilli()
+		if err := Save(chatID, st); err != nil {
+			continue
+		}
+		paused++
+	}
+	return paused, nil
+}

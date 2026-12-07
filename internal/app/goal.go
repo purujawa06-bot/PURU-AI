@@ -202,6 +202,19 @@ func (a *App) goalRuntimeFacts(opts *ai.ProcessOptions) string {
 	return strings.TrimSpace(b.String())
 }
 
+// PauseInterruptedGoals pauses any goals left active from before a restart.
+func (a *App) PauseInterruptedGoals() int {
+	reason := a.msg().GoalPausedByRestart
+	n, err := goalpkg.PauseAllActive(reason)
+	if err != nil {
+		log.Printf("[goal] pause all active on startup: %v", err)
+	}
+	if n > 0 {
+		log.Printf("[goal] paused %d active goal(s) after startup (interrupted by restart)", n)
+	}
+	return n
+}
+
 func sameReason(a, b string) bool {
 	normalize := func(s string) string {
 		return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")

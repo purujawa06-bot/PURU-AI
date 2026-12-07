@@ -46,13 +46,13 @@ func (a *App) navBackHomeRow() []telegram.Button {
 	return []telegram.Button{{Text: m.BtnBack, Data: navHome}, {Text: m.BtnClose, Data: navClose}}
 }
 
-func (a *App) renderHome(chatID int64) (string, *telegram.InlineKeyboard) {
+func (a *App) renderHome(userID, chatID int64) (string, *telegram.InlineKeyboard) {
 	cfg := a.getCfg()
 	m := a.msg()
 
 	modelStatus := m.MenuNoModel
 	if cfg != nil && cfg.ModelConfigured() {
-		name := loadModelName(chatID)
+		name := loadModelName(userID)
 		if strings.TrimSpace(name) == "" {
 			if a.agent != nil && a.agent.Models != nil {
 				name = a.agent.Models.DefaultName()
@@ -64,7 +64,7 @@ func (a *App) renderHome(chatID int64) (string, *telegram.InlineKeyboard) {
 	}
 
 	goalStatus := m.MenuGoalNoneShort
-	if st := loadGoalState(chatID); st != nil && strings.TrimSpace(st.Objective) != "" {
+	if st := loadGoalState(userID); st != nil && strings.TrimSpace(st.Objective) != "" {
 		obj := strings.TrimSpace(st.Objective)
 		if len([]rune(obj)) > 40 {
 			obj = string([]rune(obj)[:40]) + "…"
@@ -87,8 +87,8 @@ func (a *App) renderHome(chatID int64) (string, *telegram.InlineKeyboard) {
 
 	tokenStatus := "-"
 	if cfg != nil && a.hist != nil {
-		modelName := loadModelName(chatID)
-		used := history.TokenCountFull(a.renderedSystemFor(chatID), a.hist.Get(chatID))
+		modelName := loadModelName(userID)
+		used := history.TokenCountFull(a.renderedSystemFor(userID), a.hist.Get(userID))
 		limit := cfg.EffectiveHistoryTokenBudgetFor(modelName)
 		if limit <= 0 {
 			limit = 30000
@@ -136,7 +136,7 @@ func (a *App) renderHome(chatID int64) (string, *telegram.InlineKeyboard) {
 	return b.String(), kb
 }
 
-func (a *App) renderModelScreen(chatID int64) (string, *telegram.InlineKeyboard) {
+func (a *App) renderModelScreen(userID int64) (string, *telegram.InlineKeyboard) {
 	m := a.msg()
 	var rows [][]telegram.Button
 	if a.agent == nil || a.agent.Models == nil {
@@ -146,7 +146,7 @@ func (a *App) renderModelScreen(chatID int64) (string, *telegram.InlineKeyboard)
 		return text, &telegram.InlineKeyboard{Rows: rows}
 	}
 	modelReg := a.agent.Models
-	current := loadModelName(chatID)
+	current := loadModelName(userID)
 	if strings.TrimSpace(current) == "" {
 		current = modelReg.DefaultName()
 	}
@@ -182,10 +182,10 @@ func (a *App) renderModelScreen(chatID int64) (string, *telegram.InlineKeyboard)
 	return b.String(), &telegram.InlineKeyboard{Rows: rows}
 }
 
-func (a *App) renderGoalScreen(chatID int64) (string, *telegram.InlineKeyboard) {
+func (a *App) renderGoalScreen(userID int64) (string, *telegram.InlineKeyboard) {
 	m := a.msg()
 	gc := a.goalCfg()
-	st := loadGoalState(chatID)
+	st := loadGoalState(userID)
 	var b strings.Builder
 	b.WriteString(m.MenuGoal + "\n")
 	b.WriteString("────────────────\n")
@@ -336,14 +336,14 @@ func (a *App) renderSkillsScreen() (string, *telegram.InlineKeyboard) {
 	return b.String(), &telegram.InlineKeyboard{Rows: rows}
 }
 
-func (a *App) renderTokenScreen(chatID int64) (string, *telegram.InlineKeyboard) {
+func (a *App) renderTokenScreen(userID int64) (string, *telegram.InlineKeyboard) {
 	m := a.msg()
 	cfg := a.getCfg()
 	if cfg == nil || a.hist == nil {
 		return m.MenuToken + "\n\n-", &telegram.InlineKeyboard{Rows: [][]telegram.Button{a.navBackHomeRow()}}
 	}
-	modelName := loadModelName(chatID)
-	used := history.TokenCountFull(a.renderedSystemFor(chatID), a.hist.Get(chatID))
+	modelName := loadModelName(userID)
+	used := history.TokenCountFull(a.renderedSystemFor(userID), a.hist.Get(userID))
 	limit := cfg.EffectiveHistoryTokenBudgetFor(modelName)
 	window, assumed := cfg.EffectiveContextWindowFor(modelName)
 	compactAt, keep := cfg.CompactionPercents()
@@ -423,7 +423,7 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 	case data == navHome:
 		a.clearPending(userID)
 		a.clearModelDraft(userID)
-		text, markup = a.renderHome(chatID)
+		text, markup = a.renderHome(userID, chatID)
 	case data == navClose:
 		a.clearPending(userID)
 		a.clearModelDraft(userID)
@@ -433,9 +433,9 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 		}
 		return true, nil
 	case data == navModel:
-		text, markup = a.renderModelScreen(chatID)
+		text, markup = a.renderModelScreen(userID)
 	case data == navModelReset:
-		if err := clearModelName(chatID); err != nil {
+		if err := clearModelName(userID); err != nil {
 			alert = err.Error()
 		} else {
 			def := ""
@@ -444,30 +444,30 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 			}
 			alert = stripHTMLTags(m.ModelReset(def))
 		}
-		text, markup = a.renderModelScreen(chatID)
+		text, markup = a.renderModelScreen(userID)
 	case strings.HasPrefix(data, navModelSetPref):
 		idxStr := strings.TrimPrefix(data, navModelSetPref)
 		idx, err := strconv.Atoi(idxStr)
 		if err != nil || a.agent == nil || a.agent.Models == nil {
 			alert = m.MenuModelUnknown
-			text, markup = a.renderModelScreen(chatID)
+			text, markup = a.renderModelScreen(userID)
 			break
 		}
 		infos := a.agent.Models.Info()
 		if idx < 0 || idx >= len(infos) {
 			alert = m.MenuModelUnknown
-			text, markup = a.renderModelScreen(chatID)
+			text, markup = a.renderModelScreen(userID)
 			break
 		}
 		name := infos[idx].Name
-		if err := saveModelName(chatID, name); err != nil {
+		if err := saveModelName(userID, name); err != nil {
 			alert = err.Error()
 		} else {
 			alert = stripHTMLTags(m.ModelSet(name))
 		}
-		text, markup = a.renderModelScreen(chatID)
+		text, markup = a.renderModelScreen(userID)
 	case data == navGoal:
-		text, markup = a.renderGoalScreen(chatID)
+		text, markup = a.renderGoalScreen(userID)
 	case data == navGoalNew:
 		if isGroupChat(cb.Chat.Type) {
 			_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)
@@ -481,26 +481,26 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 		markup = &telegram.InlineKeyboard{Rows: [][]telegram.Button{{{Text: m.BtnCancel, Data: navHome}}}}
 		return true, a.editNav(ctx, cb, text, markup)
 	case data == navGoalPause:
-		alert = a.pauseGoal(chatID, m)
-		text, markup = a.renderGoalScreen(chatID)
+		alert = a.pauseGoal(userID, m)
+		text, markup = a.renderGoalScreen(userID)
 	case data == navGoalResume:
 		// resume needs to kickoff in background; do it via helper.
-		resumed, alertMsg, st := a.resumeGoal(chatID, m)
+		resumed, alertMsg, st := a.resumeGoal(userID, m)
 		alert = alertMsg
 		if resumed && st != nil {
 			_ = a.tg.AnswerCallback(ctx, cb.ID, alert, alert != "")
-			text, markup = a.renderGoalScreen(chatID)
+			text, markup = a.renderGoalScreen(userID)
 			_ = a.editNav(ctx, cb, text, markup)
 			// kickoff in background using a synthetic message
 			msg := &telegram.Message{From: cb.From, Chat: cb.Chat}
 			go func() { _ = a.kickoffGoal(context.Background(), msg, st) }()
 			return true, nil
 		}
-		text, markup = a.renderGoalScreen(chatID)
+		text, markup = a.renderGoalScreen(userID)
 	case data == navGoalClear:
-		_ = goalpkg.Clear(chatID)
+		_ = goalpkg.Clear(userID)
 		alert = stripHTMLTags(m.GoalCleared)
-		text, markup = a.renderGoalScreen(chatID)
+		text, markup = a.renderGoalScreen(userID)
 	case data == navSched:
 		text, markup = a.renderSchedScreen(chatID)
 	case data == navSchedNew:
@@ -544,7 +544,7 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 	case data == navSkills:
 		text, markup = a.renderSkillsScreen()
 	case data == navToken:
-		text, markup = a.renderTokenScreen(chatID)
+		text, markup = a.renderTokenScreen(userID)
 	case data == navUpdate:
 		if !a.isUpdateAllowed(cb.Chat.Type, userID) {
 			_ = a.tg.AnswerCallback(ctx, cb.ID, m.MenuPrivateOnly, true)
@@ -580,8 +580,8 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 	case data == navClear:
 		text, markup = a.renderClearConfirm()
 	case data == navClearYes:
-		_ = a.hist.Clear(chatID)
-		_ = clearGoal(chatID)
+		_ = a.hist.Clear(userID)
+		_ = clearGoal(userID)
 		_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)
 		text = m.MenuClearDone
 		markup = &telegram.InlineKeyboard{Rows: [][]telegram.Button{{{Text: m.BtnHome, Data: navHome}, {Text: m.BtnClose, Data: navClose}}}}
@@ -611,7 +611,7 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 	case data == navCancel:
 		a.clearPending(userID)
 		a.clearModelDraft(userID)
-		text, markup = a.renderHome(chatID)
+		text, markup = a.renderHome(userID, chatID)
 	default:
 		// unknown nav
 		_ = a.tg.AnswerCallback(ctx, cb.ID, m.SettingsUnknown, true)
@@ -626,20 +626,20 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 	return true, a.editNav(ctx, cb, text, markup)
 }
 
-func (a *App) pauseGoal(chatID int64, m i18n.Messages) string {
-	st := loadGoalState(chatID)
+func (a *App) pauseGoal(userID int64, m i18n.Messages) string {
+	st := loadGoalState(userID)
 	if st == nil || st.Status != goalpkg.StatusActive {
 		return stripHTMLTags(m.GoalNoActive)
 	}
 	st.Status = goalpkg.StatusPaused
 	st.Reason = m.GoalPausedByUser
 	st.UpdatedAt = nowMillis()
-	_ = goalpkg.Save(chatID, st)
+	_ = goalpkg.Save(userID, st)
 	return stripHTMLTags(m.GoalPaused)
 }
 
-func (a *App) resumeGoal(chatID int64, m i18n.Messages) (bool, string, *goalpkg.State) {
-	st := loadGoalState(chatID)
+func (a *App) resumeGoal(userID int64, m i18n.Messages) (bool, string, *goalpkg.State) {
+	st := loadGoalState(userID)
 	if st == nil || (st.Status != goalpkg.StatusPaused && st.Status != goalpkg.StatusBlocked) {
 		return false, stripHTMLTags(m.GoalNoPaused), nil
 	}
@@ -650,7 +650,7 @@ func (a *App) resumeGoal(chatID int64, m i18n.Messages) (bool, string, *goalpkg.
 	st.Rounds = 0
 	st.MaxRounds = gc.MaxRounds
 	st.UpdatedAt = nowMillis()
-	if err := goalpkg.Save(chatID, st); err != nil {
+	if err := goalpkg.Save(userID, st); err != nil {
 		return false, err.Error(), nil
 	}
 	return true, stripHTMLTags(m.GoalResumed), st

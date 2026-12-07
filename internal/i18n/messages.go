@@ -53,23 +53,24 @@ type Messages struct {
 	TokenRemaining func(left string) string
 	TokenAssumed   string
 
-	GoalNone         string
-	GoalShow         func(objective, status, reason string, rounds, maxRounds int) string
-	GoalSet          string
-	GoalCleared      string
-	GoalPaused       string
-	GoalResumed      string
-	GoalComplete     string
-	GoalLimit        func(maxRounds int) string
-	GoalStalled      func(reason string) string
-	GoalBlocked      func(reason string) string
-	GoalPausedByUser string
-	GoalNoActive     string
-	GoalNoPaused     string
-	GoalNoGoal       string
-	GoalUsage        string
-	GoalSaveFailed   func(err string) string
-	GoalDisabled     string
+	GoalNone            string
+	GoalShow            func(objective, status, reason string, rounds, maxRounds int) string
+	GoalSet             string
+	GoalCleared         string
+	GoalPaused          string
+	GoalResumed         string
+	GoalComplete        string
+	GoalLimit           func(maxRounds int) string
+	GoalStalled         func(reason string) string
+	GoalBlocked         func(reason string) string
+	GoalPausedByUser    string
+	GoalNoActive        string
+	GoalNoPaused        string
+	GoalNoGoal          string
+	GoalUsage           string
+	GoalSaveFailed      func(err string) string
+	GoalDisabled        string
+	GoalPausedByRestart string
 
 	ModelNotConfigured string
 	ModelNotReady      string
@@ -272,7 +273,8 @@ var english = Messages{
 	GoalSaveFailed: func(err string) string {
 		return "⛔ <b>Failed to save goal.</b>\n<code>" + htmlEscape(err) + "</code>"
 	},
-	GoalDisabled: "Goal automation is disabled in config (<code>goal.enabled=false</code>).",
+	GoalDisabled:        "Goal automation is disabled in config (<code>goal.enabled=false</code>).",
+	GoalPausedByRestart: "Paused after restart (previous run was interrupted). Use /goal resume to continue.",
 
 	ModelNotConfigured: "Model registry is not configured.",
 	ModelNotReady:      "⚠️ <b>AI model is not configured yet.</b>\nOpen <code>/settings</code> to set provider, API key, and default model.",
@@ -488,7 +490,8 @@ var indonesian = Messages{
 	GoalSaveFailed: func(err string) string {
 		return "⛔ <b>Gagal menyimpan goal.</b>\n<code>" + htmlEscape(err) + "</code>"
 	},
-	GoalDisabled: "Otomasi goal dinonaktifkan di config (<code>goal.enabled=false</code>).",
+	GoalDisabled:        "Otomasi goal dinonaktifkan di config (<code>goal.enabled=false</code>).",
+	GoalPausedByRestart: "Dijeda setelah restart (iterasi sebelumnya terhenti). Gunakan /goal resume untuk melanjutkan.",
 
 	ModelNotConfigured: "Registri model belum dikonfigurasi.",
 	ModelNotReady:      "⚠️ <b>Model AI belum disiapkan.</b>\nBuka <code>/settings</code> untuk mengisi provider, API key, dan model default.",
