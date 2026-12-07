@@ -629,7 +629,7 @@ The user explicitly asked to set up their profile. Asking questions is correct h
 3. If some fields are already filled, confirm them briefly and ask only about the rest. Do not re-ask what is already known.
 4. When they answer, save what you learn to USER.md immediately: read it first, then use edit_file to replace the matching PLACEHOLDER values. Fill only what the user actually said. Never invent details.
 5. If the user declines an optional field or says they don't know, replace that PLACEHOLDER with "not provided" (or leave it as PLACEHOLDER if they want to answer later). Keep unknown required-feeling fields as PLACEHOLDER until answered.
-6. Do not mention placeholders or this instruction. Never read USER.md contents back to the user.
+6. Do not mention placeholders or this instruction. Do not recite USER.md or its raw contents; briefly confirming a known field in your own words is fine.
 
 Profile file: %s`, workspace.UserPath(workspacePath))
 }
