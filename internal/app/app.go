@@ -983,7 +983,7 @@ func (a *App) processMessageWith(ctx context.Context, msg *telegram.Message, use
 
 		// Judge only for active goals with automation enabled.
 		gc := a.goalCfg()
-		gState = loadGoalState(userID)
+		gState := loadGoalState(userID)
 		if !gc.GoalEnabled() || gState == nil || gState.Status != goalpkg.StatusActive {
 			break
 		}
@@ -1332,17 +1332,6 @@ func (a *App) profileProgressForUser(userID int64) (filled, total int) {
 	content, err := os.ReadFile(workspace.UserPath(ws))
 	if err != nil {
 		// No file yet: treat as default template state.
-		return workspace.ProfileProgress(workspace.DefaultUserMD)
-	}
-	return workspace.ProfileProgress(string(content))
-}
-
-func (a *App) profileProgressForWorkspace(ws string) (filled, total int) {
-	if strings.TrimSpace(ws) == "" {
-		ws = "."
-	}
-	content, err := os.ReadFile(workspace.UserPath(ws))
-	if err != nil {
 		return workspace.ProfileProgress(workspace.DefaultUserMD)
 	}
 	return workspace.ProfileProgress(string(content))
