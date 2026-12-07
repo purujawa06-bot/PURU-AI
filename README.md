@@ -114,6 +114,8 @@ PURU-AI goal mode is LLM-driven and compaction-triggered:
 
 Canonical example: `example.config.json`.
 
+Default workspace `AGENTS.md` / `SOUL.md` content was reorganized so each file owns one kind of rule (personality in `SOUL.md`, conventions/workflow in `AGENTS.md`, base safety rules in the system prompt). Existing workspace files are never rewritten; users with an older `SOUL.md` keep their current behavior. To adopt the new wording, copy from `internal/workspace/defaults/` or delete the file and let it be re-seeded.
+
 ```json
 {
   "telegram_bot_token": "your_telegram_bot_token_here",
@@ -267,6 +269,8 @@ Mode goal PURU-AI berbasis LLM dan dipicu saat compaction:
 ### Konfigurasi
 
 Contoh kanonik: `example.config.json`.
+
+Isi default `AGENTS.md` / `SOUL.md` di workspace dirapikan agar tiap file punya satu jenis aturan (kepribadian di `SOUL.md`, konvensi/alur kerja di `AGENTS.md`, aturan dasar keselamatan di system prompt). File workspace yang sudah ada tidak pernah ditimpa; user dengan `SOUL.md` lama tetap memakai perilaku file mereka. Untuk memakai susunan baru, salin dari `internal/workspace/defaults/` atau hapus file itu lalu biarkan di-seed ulang.
 
 ```json
 {
