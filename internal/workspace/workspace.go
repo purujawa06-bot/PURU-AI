@@ -161,6 +161,45 @@ func HasPlaceholders(content string) bool {
 	return strings.Contains(strings.ToUpper(content), "PLACEHOLDER")
 }
 
+// ProfileProgress counts the "## " sections of a user profile: total is the
+// number of sections, filled is the number of sections with no PLACEHOLDER line.
+// Content without headings counts as a single section. Empty content is 0, 0.
+func ProfileProgress(content string) (filled, total int) {
+	content = strings.ReplaceAll(content, "\r\n", "\n")
+	if strings.TrimSpace(content) == "" {
+		return 0, 0
+	}
+	type section struct {
+		body strings.Builder
+	}
+	var sections []section
+	current := -1
+	for _, line := range strings.Split(content, "\n") {
+		if strings.HasPrefix(line, "## ") {
+			sections = append(sections, section{})
+			current = len(sections) - 1
+			continue
+		}
+		if current >= 0 {
+			sections[current].body.WriteString(line)
+			sections[current].body.WriteByte('\n')
+		}
+	}
+	if len(sections) == 0 {
+		if HasPlaceholders(content) {
+			return 0, 1
+		}
+		return 1, 1
+	}
+	total = len(sections)
+	for _, s := range sections {
+		if !HasPlaceholders(s.body.String()) {
+			filled++
+		}
+	}
+	return filled, total
+}
+
 // MemoryDir returns <workspace>/memory.
 func MemoryDir(workspace string) string { return filepath.Join(workspace, DirMemory) }
 

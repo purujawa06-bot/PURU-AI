@@ -37,6 +37,9 @@ User message:
 </user_message>
 `
 
+// judgePrompt is intentionally lenient: it trusts the assistant's final answer and
+// returns "done" when in doubt to avoid infinite continue loops. Evidence verification
+// is enforced by the kickoff/continuation prompts, not by the judge.
 const judgePrompt = `You are a goal reviewer. Decide whether the active goal is met.
 
 Return exactly one JSON object and nothing else:

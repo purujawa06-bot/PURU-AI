@@ -96,6 +96,8 @@ go build -o puru-ai ./cmd/puru
 In groups, use `/ai <question>`.
 Unknown commands return a hint and are not sent to the AI.
 
+`/init` runs as a guided session: it keeps asking until every `USER.md` field is filled, shows profile progress as `n/total` in the menu (✅ when complete), and offers a Stop button. Once the profile is complete, `/init` is no longer needed.
+
 ### Goal Behavior
 
 PURU-AI goal mode is LLM-driven and compaction-triggered:
@@ -251,6 +253,8 @@ go build -o puru-ai ./cmd/puru
 
 Di grup, gunakan `/ai <pertanyaan>`.
 Command yang tidak dikenal akan dibalas dengan petunjuk dan tidak dikirim ke AI.
+
+`/init` berjalan sebagai sesi terpandu: bot terus bertanya sampai semua field `USER.md` terisi, menampilkan progres profil `n/total` di menu (✅ saat selesai), dan menyediakan tombol Hentikan. Setelah profil lengkap, `/init` tidak diperlukan lagi.
 
 ### Perilaku Goal
 

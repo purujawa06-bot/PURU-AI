@@ -23,6 +23,7 @@ import (
 	"github.com/purujawa06-bot/PURU-AI/internal/i18n"
 	"github.com/purujawa06-bot/PURU-AI/internal/memory"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
+	profpkg "github.com/purujawa06-bot/PURU-AI/internal/profile"
 	"github.com/purujawa06-bot/PURU-AI/internal/prompt"
 	"github.com/purujawa06-bot/PURU-AI/internal/telegram"
 	"github.com/purujawa06-bot/PURU-AI/internal/workspace"
@@ -358,6 +359,16 @@ func (a *App) Handle(ctx context.Context, upd *telegram.Update) error {
 		}
 	}
 
+	// Setup session: any non-command message is an answer, never a new task.
+	if !isGroupChat(msg.Chat.Type) && !isCommand(msg.Text) && profpkg.Active(userID) {
+		go func() {
+			if err := a.runProfileInitTurn(ctx, msg); err != nil {
+				log.Printf("[app] init turn user %d: %v", userID, err)
+			}
+		}()
+		return nil
+	}
+
 	// 3. Proceed with command or AI
 	if isGroupChat(msg.Chat.Type) {
 		if isCommand(msg.Text) {
@@ -550,8 +561,16 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 	m := a.msg()
 	switch commandName(msg.Text) {
 	case "/stop":
-		if a.stopUser(msg.From.ID) {
+		stopped := a.stopUser(msg.From.ID)
+		wasInit := profpkg.Active(msg.From.ID)
+		if wasInit {
+			_ = profpkg.Clear(msg.From.ID)
+		}
+		if stopped {
 			return a.safeReplyScreen(ctx, msg, m.StopStopped, a.homeOnlyMarkup())
+		}
+		if wasInit {
+			return a.safeReplyScreen(ctx, msg, m.InitStopped, a.homeOnlyMarkup())
 		}
 		return a.safeReplyScreen(ctx, msg, m.StopNone, a.homeOnlyMarkup())
 	case "/token":
@@ -577,7 +596,15 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 		text, markup := a.renderUpdateScreen()
 		return a.safeReplyScreen(ctx, msg, text, markup)
 	case "/cancel":
-		if a.clearPending(msg.From.ID) {
+		hadPending := a.clearPending(msg.From.ID)
+		wasInit := profpkg.Active(msg.From.ID)
+		if wasInit {
+			_ = profpkg.Clear(msg.From.ID)
+		}
+		if hadPending || wasInit {
+			if wasInit && !hadPending {
+				return a.safeReplyHTML(ctx, msg, m.InitStopped, true)
+			}
 			return a.safeReplyHTML(ctx, msg, m.SettingsCancelled, true)
 		}
 		return a.safeReplyHTML(ctx, msg, m.StopNone, true)
@@ -876,22 +903,30 @@ func (a *App) processMessageWith(ctx context.Context, msg *telegram.Message, use
 		}
 	}
 
-	currentObjective := activeGoalObjective(userID)
-	opts.TaskGoal = currentObjective
+	currentObjective := ""
+	if !initProfile {
+		currentObjective = activeGoalObjective(userID)
+		opts.TaskGoal = currentObjective
+	}
 	opts.Compact = a.makeCompactFunc(userID, func() string {
+		if initProfile {
+			return ""
+		}
 		return activeGoalObjective(userID)
 	})
 	goalEnsured := false
-	opts.OnMidRunCompact = func(ctx context.Context) string {
-		if goalEnsured {
-			return activeGoalObjective(userID)
+	if !initProfile {
+		opts.OnMidRunCompact = func(ctx context.Context) string {
+			if goalEnsured {
+				return activeGoalObjective(userID)
+			}
+			goalEnsured = true
+			obj := a.ensureGoalAtMidRunCompact(ctx, userID, userMessage, opts)
+			if strings.TrimSpace(obj) != "" {
+				opts.TaskGoal = obj
+			}
+			return obj
 		}
-		goalEnsured = true
-		obj := a.ensureGoalAtMidRunCompact(ctx, userID, userMessage, opts)
-		if strings.TrimSpace(obj) != "" {
-			opts.TaskGoal = obj
-		}
-		return obj
 	}
 
 	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, currentObjective)
@@ -910,13 +945,18 @@ func (a *App) processMessageWith(ctx context.Context, msg *telegram.Message, use
 			return ctx.Err()
 		}
 
-		gState := loadGoalState(userID)
-		if gState != nil {
-			opts.TaskGoal = strings.TrimSpace(gState.Objective)
-			currentObjective = opts.TaskGoal
-		} else {
+		if initProfile {
 			opts.TaskGoal = ""
 			currentObjective = ""
+		} else {
+			gState := loadGoalState(userID)
+			if gState != nil {
+				opts.TaskGoal = strings.TrimSpace(gState.Objective)
+				currentObjective = opts.TaskGoal
+			} else {
+				opts.TaskGoal = ""
+				currentObjective = ""
+			}
 		}
 
 		opts.InitProfile = initProfile && round == 0
@@ -935,6 +975,10 @@ func (a *App) processMessageWith(ctx context.Context, msg *telegram.Message, use
 
 		if err := a.safeSend(ctx, msg, res.Text); err != nil {
 			log.Printf("[app] send reply failed: %v", err)
+		}
+
+		if initProfile {
+			break
 		}
 
 		// Judge only for active goals with automation enabled.
@@ -1279,6 +1323,82 @@ func (a *App) handleGoalCommand(ctx context.Context, msg *telegram.Message) erro
 	return a.kickoffGoal(ctx, msg, st)
 }
 
+func (a *App) profileProgressForUser(userID int64) (filled, total int) {
+	_ = userID
+	ws := "."
+	if cfg := a.getCfg(); cfg != nil && strings.TrimSpace(cfg.Workspace) != "" {
+		ws = cfg.Workspace
+	}
+	content, err := os.ReadFile(workspace.UserPath(ws))
+	if err != nil {
+		// No file yet: treat as default template state.
+		return workspace.ProfileProgress(workspace.DefaultUserMD)
+	}
+	return workspace.ProfileProgress(string(content))
+}
+
+func (a *App) profileProgressForWorkspace(ws string) (filled, total int) {
+	if strings.TrimSpace(ws) == "" {
+		ws = "."
+	}
+	content, err := os.ReadFile(workspace.UserPath(ws))
+	if err != nil {
+		return workspace.ProfileProgress(workspace.DefaultUserMD)
+	}
+	return workspace.ProfileProgress(string(content))
+}
+
+func profileComplete(filled, total int) bool {
+	return total > 0 && filled == total
+}
+
+func (a *App) initStopMarkup() *telegram.InlineKeyboard {
+	return &telegram.InlineKeyboard{Rows: [][]telegram.Button{{{Text: a.msg().BtnInitStop, Data: initCancel}}}}
+}
+
+func (a *App) runProfileInitTurn(ctx context.Context, msg *telegram.Message) error {
+	if msg == nil || msg.From == nil || msg.Chat == nil {
+		return nil
+	}
+	userID := msg.From.ID
+	if !a.modelReady() {
+		return a.safeReplyHTML(ctx, msg, a.msg().ModelNotReady, true)
+	}
+	filled, total := a.profileProgressForUser(userID)
+	if profileComplete(filled, total) {
+		_ = profpkg.Clear(userID)
+		return a.safeReplyHTML(ctx, msg, a.msg().InitAlreadyComplete, true)
+	}
+	userMessage := msg.Text
+	rctx, cancel := context.WithCancel(ctx)
+	sess := &busySession{cancel: cancel}
+	if !a.tryAcquire(userID, sess) {
+		cancel()
+		// Never enqueue during setup: queued replay would run without the setup preamble.
+		return a.safeReplyHTML(ctx, msg, a.msg().InitInProgress(filled, total), true)
+	}
+	go func() {
+		defer cancel()
+		err := a.processMessageWith(rctx, msg, userMessage, true)
+		a.releaseCancel(userID, sess)
+		if err != nil {
+			log.Printf("[app] init turn user %d: %v", userID, err)
+		}
+		// Do not flush queued prompts/background notices during setup: they would bypass setup mode.
+		filledNow, totalNow := a.profileProgressForUser(userID)
+		if profileComplete(filledNow, totalNow) {
+			_ = profpkg.Clear(userID)
+			text, markup := a.renderHome(userID, msg.Chat.ID)
+			notice := a.msg().InitComplete
+			if text != "" {
+				notice = notice + "\n\n" + text
+			}
+			_ = a.safeReplyScreen(context.Background(), msg, notice, markup)
+		}
+	}()
+	return nil
+}
+
 func (a *App) startProfileInit(ctx context.Context, msg *telegram.Message) error {
 	if msg == nil || msg.From == nil || msg.Chat == nil {
 		return nil
@@ -1287,11 +1407,29 @@ func (a *App) startProfileInit(ctx context.Context, msg *telegram.Message) error
 		return a.safeReplyHTML(ctx, msg, a.msg().ModelNotReady, true)
 	}
 	userID := msg.From.ID
+	filled, total := a.profileProgressForUser(userID)
+	if profileComplete(filled, total) {
+		_ = profpkg.Clear(userID)
+		text, markup := a.renderHome(userID, msg.Chat.ID)
+		notice := a.msg().InitAlreadyComplete
+		if text != "" {
+			notice = notice + "\n\n" + text
+		}
+		return a.safeReplyScreen(ctx, msg, notice, markup)
+	}
+	if profpkg.Active(userID) {
+		return a.safeReplyScreen(ctx, msg, a.msg().InitInProgress(filled, total), a.initStopMarkup())
+	}
+	_ = profpkg.Save(userID, &profpkg.State{Active: true})
+	if err := a.safeReplyScreen(ctx, msg, a.msg().InitInProgress(filled, total), a.initStopMarkup()); err != nil {
+		log.Printf("[app] init intro user %d: %v", userID, err)
+	}
 	rctx, cancel := context.WithCancel(ctx)
 	sess := &busySession{cancel: cancel}
 	if !a.tryAcquire(userID, sess) {
 		cancel()
-		return a.safeReplyHTML(ctx, msg, a.msg().Busy, true)
+		// Never enqueue during setup.
+		return a.safeReplyHTML(ctx, msg, a.msg().InitInProgress(filled, total), true)
 	}
 	go func() {
 		defer cancel()
@@ -1300,9 +1438,17 @@ func (a *App) startProfileInit(ctx context.Context, msg *telegram.Message) error
 		if err != nil {
 			log.Printf("[app] init user %d: %v", userID, err)
 		}
-		owner := ai.ExecOwner{ChatKey: userID, DeliveryChatID: msg.Chat.ID, UserID: userID, Channel: "telegram"}
-		a.flushPendingBackgroundExecNotices(owner)
-		a.flushPendingInjectedPrompts(owner)
+		// Do not flush queued prompts/background notices during setup.
+		filledNow, totalNow := a.profileProgressForUser(userID)
+		if profileComplete(filledNow, totalNow) {
+			_ = profpkg.Clear(userID)
+			text, markup := a.renderHome(userID, msg.Chat.ID)
+			notice := a.msg().InitComplete
+			if text != "" {
+				notice = notice + "\n\n" + text
+			}
+			_ = a.safeReplyScreen(context.Background(), msg, notice, markup)
+		}
 	}()
 	return nil
 }

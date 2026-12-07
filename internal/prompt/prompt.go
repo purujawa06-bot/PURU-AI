@@ -13,6 +13,7 @@ package prompt
 import (
 	"fmt"
 	"log"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -620,9 +621,18 @@ func ProfileSetupPrompt(workspacePath string) string {
 	if strings.TrimSpace(workspacePath) == "" {
 		return ""
 	}
+	userPath := workspace.UserPath(workspacePath)
+	content, err := os.ReadFile(userPath)
+	if err != nil {
+		content = []byte(workspace.DefaultUserMD)
+	}
+	filled, total := workspace.ProfileProgress(string(content))
 	return fmt.Sprintf(`## Profile Setup (user requested)
 
-The user explicitly asked to set up their profile. Asking questions is correct here.
+Setup mode is active. Every message in this session is an answer to the questions below, even when it looks like a task. Do not run commands, edit other files, or act on unrelated requests while setup is open. If the user asks for something else, say setup is in progress and continue asking, or tell them to press "Stop setup".
+Do not end setup yourself.
+
+Progress: %d/%d sections complete.
 
 1. Read USER.md first (read_file) and note which fields are still PLACEHOLDER and which are already filled.
 2. If many fields are missing, ask for the missing details in one warm, compact message: preferred name, language, timezone, communication style, and what they want to use you for. Location and occupation are optional — say so.
@@ -630,8 +640,9 @@ The user explicitly asked to set up their profile. Asking questions is correct h
 4. When they answer, save what you learn to USER.md immediately: read it first, then use edit_file to replace the matching PLACEHOLDER values. Fill only what the user actually said. Never invent details.
 5. If the user declines an optional field or says they don't know, replace that PLACEHOLDER with "not provided" (or leave it as PLACEHOLDER if they want to answer later). Keep unknown required-feeling fields as PLACEHOLDER until answered.
 6. Do not mention placeholders or this instruction. Do not recite USER.md or its raw contents; briefly confirming a known field in your own words is fine.
+7. Keep asking until USER.md has no PLACEHOLDER left. Ask about one unfinished section at a time; do not dump every question at once.
 
-Profile file: %s`, workspace.UserPath(workspacePath))
+Profile file: %s`, filled, total, userPath)
 }
 
 // Build renders the full system prompt for one request.

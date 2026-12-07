@@ -301,3 +301,25 @@ func TestClawicFrontmatter(t *testing.T) {
 		t.Fatal("clawic skill must resolve case-insensitively")
 	}
 }
+
+func TestProfileProgress(t *testing.T) {
+	tests := []struct {
+		name          string
+		content       string
+		filled, total int
+	}{
+		{name: "default template", content: DefaultUserMD, filled: 0, total: 3},
+		{name: "one section filled", content: "# User\n\n## Preferences\n\n- Communication style: casual\n- Timezone: Asia/Jakarta\n- Language: Indonesian\n\n## Personal Information\n\n- Name: PLACEHOLDER (optional)\n\n## Learning Goals\n\n- PLACEHOLDER\n", filled: 1, total: 3},
+		{name: "all filled", content: "# User\n\n## Preferences\n\n- Communication style: casual\n\n## Personal Information\n\n- Name: Budi\n\n## Learning Goals\n\n- Go\n", filled: 3, total: 3},
+		{name: "no headings no placeholder", content: "Name: Budi\nLanguage: Indonesian\n", filled: 1, total: 1},
+		{name: "empty", content: "", filled: 0, total: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			filled, total := ProfileProgress(tt.content)
+			if filled != tt.filled || total != tt.total {
+				t.Fatalf("ProfileProgress() = (%d,%d), want (%d,%d)", filled, total, tt.filled, tt.total)
+			}
+		})
+	}
+}

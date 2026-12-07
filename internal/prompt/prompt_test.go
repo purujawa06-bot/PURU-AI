@@ -83,6 +83,11 @@ func TestProfileSetupPrompt(t *testing.T) {
 	if !strings.Contains(out, workspace.UserPath(ws)) {
 		t.Fatalf("profile setup prompt must point at USER.md path")
 	}
+	for _, want := range []string{"Setup mode is active", "Do not run commands", "Progress:"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("profile setup prompt missing %q", want)
+		}
+	}
 	if got := ProfileSetupPrompt("   "); got != "" {
 		t.Fatalf("empty workspace must not produce setup prompt: %q", got)
 	}

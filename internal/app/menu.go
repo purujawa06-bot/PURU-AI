@@ -11,6 +11,7 @@ import (
 	goalpkg "github.com/purujawa06-bot/PURU-AI/internal/goal"
 	"github.com/purujawa06-bot/PURU-AI/internal/history"
 	"github.com/purujawa06-bot/PURU-AI/internal/i18n"
+	profpkg "github.com/purujawa06-bot/PURU-AI/internal/profile"
 	"github.com/purujawa06-bot/PURU-AI/internal/telegram"
 	"github.com/purujawa06-bot/PURU-AI/internal/workspace"
 )
@@ -37,6 +38,7 @@ const (
 	navClearYes      = "nav:clear:yes"
 	navStop          = "nav:stop"
 	navInit          = "nav:init"
+	initCancel       = "init:cancel"
 	navSettings      = "nav:settings"
 	navCancel        = "nav:cancel"
 )
@@ -103,6 +105,12 @@ func (a *App) renderHome(userID, chatID int64) (string, *telegram.InlineKeyboard
 		verLabel = "dev"
 	}
 
+	filled, total := a.profileProgressForUser(userID)
+	profileStatus := fmt.Sprintf("%d/%d", filled, total)
+	if profileComplete(filled, total) {
+		profileStatus += " ✅"
+	}
+
 	var b strings.Builder
 	b.WriteString(m.MenuTitle + "\n")
 	b.WriteString("────────────────\n")
@@ -111,6 +119,7 @@ func (a *App) renderHome(userID, chatID int64) (string, *telegram.InlineKeyboard
 	b.WriteString("⏰ Sched: <code>" + htmlEscape(schedStatus) + "</code>\n")
 	b.WriteString("🧩 Skills: <code>" + htmlEscape(skillStatus) + "</code>\n")
 	b.WriteString("📊 Token: <code>" + htmlEscape(tokenStatus) + "</code>\n")
+	b.WriteString("🧾 Profile: <code>" + htmlEscape(profileStatus) + "</code>\n")
 	b.WriteString("⬆️ Version: <code>" + htmlEscape(verLabel) + "</code>\n")
 	b.WriteString("────────────────\n")
 	b.WriteString(m.MenuHomeHint)
@@ -128,9 +137,11 @@ func (a *App) renderHome(userID, chatID int64) (string, *telegram.InlineKeyboard
 		{{Text: m.BtnSched, Data: navSched}, {Text: m.BtnSkills, Data: navSkills}},
 		{{Text: m.BtnToken, Data: navToken}, {Text: m.BtnOpenSettings, Data: navSettings}},
 		{{Text: m.BtnClear, Data: navClear}, {Text: m.BtnStop, Data: navStop}},
-		{{Text: m.BtnInit, Data: navInit}},
-		{{Text: updateBtn, Data: navUpdate}},
 	}
+	if !profileComplete(filled, total) {
+		rows = append(rows, []telegram.Button{{Text: m.BtnInit + " " + fmt.Sprintf("%d/%d", filled, total), Data: navInit}})
+	}
+	rows = append(rows, []telegram.Button{{Text: updateBtn, Data: navUpdate}})
 	rows = append(rows, []telegram.Button{{Text: m.BtnClose, Data: navClose}})
 	kb := &telegram.InlineKeyboard{Rows: rows}
 	return b.String(), kb
@@ -595,12 +606,24 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 			_ = a.tg.AnswerCallback(ctx, cb.ID, m.SettingsUnknown, true)
 			return true, nil
 		}
+		filled, total := a.profileProgressForUser(userID)
+		if profileComplete(filled, total) {
+			_ = profpkg.Clear(userID)
+			_ = a.tg.AnswerCallback(ctx, cb.ID, m.InitAlreadyComplete, true)
+			return true, nil
+		}
 		_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)
 		msg := &telegram.Message{From: cb.From, Chat: cb.Chat}
 		if err := a.startProfileInit(ctx, msg); err != nil {
 			_ = a.safeReplyHTML(ctx, msg, m.MenuActionFailed(err.Error()), false)
 		}
 		return true, nil
+	case data == initCancel:
+		_ = profpkg.Clear(userID)
+		_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)
+		text = m.InitStopped
+		markup = &telegram.InlineKeyboard{Rows: [][]telegram.Button{{{Text: m.BtnHome, Data: navHome}, {Text: m.BtnClose, Data: navClose}}}}
+		return true, a.editNav(ctx, cb, text, markup)
 	case data == navStop:
 		if a.stopUser(userID) {
 			text = m.StopStopped

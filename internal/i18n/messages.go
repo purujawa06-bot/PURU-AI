@@ -41,6 +41,11 @@ type Messages struct {
 	Thinking              string
 	Compacting            string
 	InitUserMessage       string
+	MenuProfile           string
+	InitInProgress        func(filled, total int) string
+	InitComplete          string
+	InitAlreadyComplete   string
+	InitStopped           string
 
 	Help        string
 	MenuCommand string
@@ -123,6 +128,7 @@ type Messages struct {
 	BtnClear               string
 	BtnStop                string
 	BtnInit                string
+	BtnInitStop            string
 	MenuModel              string
 	MenuGoal               string
 	MenuSched              string
@@ -202,8 +208,15 @@ var english = Messages{
 	Thinking:              "⏳ Working…",
 	Compacting:            "🗜️ Compacting memory…",
 	InitUserMessage:       "Set up my profile.",
-	MenuCommand:           "menu",
-	HelpCommand:           "help",
+	MenuProfile:           "Profile",
+	InitInProgress: func(filled, total int) string {
+		return fmt.Sprintf("🧭 <b>Profile setup in progress.</b>\nProgress: <code>%d/%d</code> sections filled.\n\nReply with your answer, or press Stop setup to leave.", filled, total)
+	},
+	InitComplete:        "✅ <b>Profile setup complete.</b>\nYour USER.md is filled in.",
+	InitAlreadyComplete: "✅ Your profile is already complete. /init is no longer needed.",
+	InitStopped:         "⏹️ <b>Profile setup stopped.</b>\nYou can run /init again anytime.",
+	MenuCommand:         "menu",
+	HelpCommand:         "help",
 	Help: strings.Join([]string{
 		"<b>PURU-AI</b>",
 		"Send any message to start a conversation.",
@@ -336,6 +349,7 @@ var english = Messages{
 	BtnClear:          "🧹 Clear",
 	BtnStop:           "⏹ Stop",
 	BtnInit:           "🧭 Setup profile",
+	BtnInitStop:       "⏹ Stop setup",
 	MenuModel:         "🤖 <b>Model</b>",
 	MenuGoal:          "🎯 <b>Goal</b>",
 	MenuSched:         "⏰ <b>Schedule</b>",
@@ -419,8 +433,15 @@ var indonesian = Messages{
 	Thinking:              "⏳ Sedang bekerja…",
 	Compacting:            "🗜️ Meringkas memori…",
 	InitUserMessage:       "Atur profil saya.",
-	MenuCommand:           "menu",
-	HelpCommand:           "help",
+	MenuProfile:           "Profil",
+	InitInProgress: func(filled, total int) string {
+		return fmt.Sprintf("🧭 <b>Setup profil sedang berjalan.</b>\nProgres: <code>%d/%d</code> bagian terisi.\n\nBalas dengan jawaban Anda, atau tekan Hentikan setup untuk keluar.", filled, total)
+	},
+	InitComplete:        "✅ <b>Setup profil selesai.</b>\nUSER.md Anda sudah terisi.",
+	InitAlreadyComplete: "✅ Profil Anda sudah lengkap. /init tidak diperlukan lagi.",
+	InitStopped:         "⏹️ <b>Setup profil dihentikan.</b>\nAnda bisa jalankan /init lagi kapan saja.",
+	MenuCommand:         "menu",
+	HelpCommand:         "help",
 	Help: strings.Join([]string{
 		"<b>PURU-AI</b>",
 		"Kirim pesan apa saja untuk mulai percakapan.",
@@ -553,6 +574,7 @@ var indonesian = Messages{
 	BtnClear:          "🧹 Clear",
 	BtnStop:           "⏹ Stop",
 	BtnInit:           "🧭 Atur profil",
+	BtnInitStop:       "⏹ Hentikan setup",
 	MenuModel:         "🤖 <b>Model</b>",
 	MenuGoal:          "🎯 <b>Goal</b>",
 	MenuSched:         "⏰ <b>Jadwal</b>",
