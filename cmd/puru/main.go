@@ -1346,7 +1346,7 @@ func runMCP(args []string) error {
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		// fallback to defaults
-		cfg = &config.Config{Workspace: config.DefaultWorkspace(), ConfigDir: config.DefaultDir()}
+		cfg = &config.Config{Workspace: filepath.Join(config.DefaultDir(), "workspace"), ConfigDir: config.DefaultDir()}
 	}
 	store := mcp.NewStore(cfg.ConfigDir)
 	mgr := mcp.NewManager(store, cfg.Workspace, cfg.ConfigDir)
