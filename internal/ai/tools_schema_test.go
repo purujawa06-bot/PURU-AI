@@ -1,6 +1,10 @@
 package ai
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/purujawa06-bot/PURU-AI/internal/mcp"
+)
 
 // allParamsDesc + allToolsDesc are the single source of truth.
 // BuildTools must serve exactly what is in toolSchemas.
@@ -26,7 +30,7 @@ func TestToolSchemaJSONSingleSource(t *testing.T) {
 	// Every entry must be consumed by a real tool (no stale entries).
 	for name := range all {
 		if tools[name] == nil {
-			if name == "web_search" {
+			if name == "web_search" || name == "mcp_manage" {
 				continue
 			}
 			t.Errorf("schema %s has no tool", name)
@@ -44,5 +48,17 @@ func TestToolSchemaJSONSingleSource(t *testing.T) {
 	}
 	if ws.Description != all["web_search"].Description {
 		t.Errorf("web_search description drift")
+	}
+
+	// mcp_manage is present when an MCP manager is configured.
+	mcpAgent := testAgent(t.TempDir())
+	mcpAgent.MCP = mcp.NewManager(mcp.NewStore(t.TempDir()), t.TempDir(), t.TempDir())
+	mcpTools := BuildTools(mcpAgent, nil)
+	mt := mcpTools["mcp_manage"]
+	if mt == nil {
+		t.Fatalf("mcp_manage missing when MCP manager is configured")
+	}
+	if mt.Description != all["mcp_manage"].Description {
+		t.Errorf("mcp_manage description drift")
 	}
 }
