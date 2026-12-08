@@ -3,55 +3,24 @@
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/launcher	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.108s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.059s
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/updater	[no test files]
-2026/12/08 03:34:36 [ai] mid-run compact #1 chat=7 msgs=3 tokens=10025 goal_len=4 prev_summary=0
-2026/12/08 03:34:36 [ai] mid-run compact #2 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
-2026/12/08 03:34:36 [ai] mid-run compact #3 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
-2026/12/08 03:34:36 [ai] mid-run compact #4 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
-2026/12/08 03:34:36 [ai] mid-run compact #5 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
-2026/12/08 03:34:36 [ai] mid-run compact #6 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
-2026/12/08 03:34:36 [ai] mid-run compaction unavailable or exhausted (attempt=6)
-2026/12/08 03:34:36 [ai] mid-run compact #1 chat=42 msgs=3 tokens=10053 goal_len=43 prev_summary=0
-2026/12/08 03:34:38 [ai] mid-run compact #2 chat=42 msgs=5 tokens=3139 goal_len=43 prev_summary=114
-2026/12/08 03:34:38 [ai] mid-run compact #2 no progress: before=3139 after=3035
-2026/12/08 03:34:39 [ai] mid-run compact #3 chat=42 msgs=5 tokens=3139 goal_len=43 prev_summary=114
-2026/12/08 03:34:39 [ai] mid-run compact #1 chat=8 msgs=5 tokens=10065 goal_len=41 prev_summary=0
-2026/12/08 03:34:39 [ai] mid-run compact #2 chat=8 msgs=4 tokens=68 goal_len=41 prev_summary=0
-2026/12/08 03:34:39 [ai] mid-run compact #3 chat=8 msgs=4 tokens=68 goal_len=41 prev_summary=0
-2026/12/08 03:34:39 [ai] mid-run compact #4 chat=8 msgs=4 tokens=68 goal_len=41 prev_summary=0
-2026/12/08 03:34:39 [ai] mid-run compact #5 chat=8 msgs=4 tokens=68 goal_len=41 prev_summary=0
-2026/12/08 03:34:39 [ai] mid-run compact #6 chat=8 msgs=4 tokens=68 goal_len=41 prev_summary=0
-2026/12/08 03:34:39 [ai] mid-run compaction unavailable or exhausted (attempt=6)
---- FAIL: TestMidRunCompactionPassesTranscriptToGoalCallback (0.29s)
-    compaction_test.go:220: transcript missing expected content: user=true song=false msgs=user:PINNED USER GOAL (verbatim, do not narrow):
-        Send the On My Way song list to this chat | user:kirim ke sini | user:kirim ke sini
-2026/12/08 03:34:40 [exec] background completion session=sess_a chat=42 exit=0 success=true timed_out=false mem=false
-2026/12/08 03:34:40 [exec] background completion session=sess_1796700880097033929 chat=7 exit=0 success=true timed_out=false mem=false
-2026/12/08 03:34:42 [ai] API error (Call 1/5): API returned unexpected status code: 503 — retrying in 2s
-2026/12/08 03:34:44 [ai] API error (Call 2/5): API returned unexpected status code: 503 — retrying in 2s
-2026/12/08 03:34:46 [ai] API error (Call 1/5): API returned unexpected status code: 503 — retrying in 2s
-2026/12/08 03:34:48 [ai] API error (Call 2/5): API returned unexpected status code: 503 — retrying in 2s
-2026/12/08 03:34:50 [ai] API error (Call 3/5): API returned unexpected status code: 503 — retrying in 2s
-2026/12/08 03:34:52 [ai] API error (Call 4/5): API returned unexpected status code: 503 — retrying in 2s
-FAIL
-FAIL	github.com/purujawa06-bot/PURU-AI/internal/ai	25.639s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	26.666s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.032s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.611s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.014s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.004s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.019s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.019s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.615s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.013s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.010s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.016s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.036s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/internal/mcp	[no test files]
 ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.007s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.005s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.003s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.034s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.205s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.053s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.031s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.002s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.075s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.006s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.039s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.029s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/update	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.011s
-FAIL
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.012s
