@@ -179,7 +179,9 @@ func TestMidRunCompactionPassesTranscriptToGoalCallback(t *testing.T) {
 	opts := &ProcessOptions{ChatID: 8, Compact: func(_ context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
 		return ensureGoalInHistory(messages.KeepLastExchange(msgs), ""), nil
 	}, OnMidRunCompact: func(_ context.Context, transcript []*messages.Message) string {
-		gotTranscript = append([]*messages.Message(nil), transcript...)
+		if gotTranscript == nil {
+			gotTranscript = append([]*messages.Message(nil), transcript...)
+		}
 		return "Send the On My Way song list to this chat"
 	}}
 
