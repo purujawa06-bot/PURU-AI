@@ -68,6 +68,7 @@ const (
 	PromptSourceToolRegistry   PromptSourceID = "tool_registry:native"
 	PromptSourceToolDiscovery  PromptSourceID = "tool_registry:discovery"
 	PromptSourceToolProtocol   PromptSourceID = "tool_registry:protocol"
+	PromptSourceMCP            PromptSourceID = "mcp:catalog"
 	PromptSourceOutputPolicy   PromptSourceID = "runtime.output"
 	PromptSourceSubTurnProfile PromptSourceID = "subturn.profile"
 	PromptSourceUserMessage    PromptSourceID = "turn:user_message"
@@ -142,6 +143,9 @@ type Request struct {
 	// ToolProtocol is extra system-prompt text describing a text-based tool
 	// calling protocol (puru/morph). Empty means native function calling.
 	ToolProtocol string
+
+	// MCP is rendered MCP server/tool catalog context.
+	MCP string
 
 	ToolUseFallback bool
 
@@ -222,6 +226,13 @@ func builtinPromptSources() []PromptSourceDescriptor {
 			Description:     "Text tool-call protocol instructions",
 			Allowed:         []PromptPlacement{{Layer: PromptLayerCapability, Slot: PromptSlotTooling}},
 			StableByDefault: true,
+		},
+		{
+			ID:              PromptSourceMCP,
+			Owner:           "mcp",
+			Description:     "Configured MCP servers and tools",
+			Allowed:         []PromptPlacement{{Layer: PromptLayerCapability, Slot: PromptSlotMCP}},
+			StableByDefault: false,
 		},
 		{
 			ID:              PromptSourceSkillCatalog,
@@ -719,6 +730,19 @@ func Build(req Request) (string, error) {
 			Content: "# Tool Call Protocol\n\n" + strings.TrimSpace(req.ToolProtocol),
 			Stable:  true,
 			Cache:   PromptCacheEphemeral,
+		})
+	}
+
+	if mcpCatalog := strings.TrimSpace(req.MCP); mcpCatalog != "" {
+		add(PromptPart{
+			ID:      "capability.mcp",
+			Layer:   PromptLayerCapability,
+			Slot:    PromptSlotMCP,
+			Source:  PromptSource{ID: PromptSourceMCP, Name: "mcp:catalog"},
+			Title:   "mcp servers",
+			Content: "# MCP Servers\n\n" + mcpCatalog,
+			Stable:  false,
+			Cache:   PromptCacheNone,
 		})
 	}
 

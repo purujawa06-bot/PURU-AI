@@ -309,6 +309,36 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 			})
 	}
 	tools["manage_schedule"] = buildScheduleTool(a, opts, mk, errVal)
+
+	// MCP tools (optional): proxy exposed server tools + mcp_manage.
+	if a != nil && a.MCP != nil {
+		for _, td := range a.MCP.Descriptors() {
+			desc := strings.TrimSpace(td.Description)
+			if desc == "" {
+				desc = fmt.Sprintf("MCP tool %s from server %s", td.Name, td.Server)
+			}
+			params := normalizeMCPParams(td.InputSchema)
+			name := td.ExposedName
+			remoteName := td.Name
+			serverName := td.Server
+			tools[name] = &Tool{
+				Name:        name,
+				Description: desc + fmt.Sprintf(" [MCP server=%s tool=%s]", serverName, remoteName),
+				Parameters:  params,
+				Run: func(ctx context.Context, args map[string]any) (any, error) {
+					if opts != nil && opts.OnTool != nil {
+						opts.OnTool(name, args)
+					}
+					out, err := a.MCP.CallTool(ctx, name, args)
+					if err != nil {
+						return errorResult(name, err), nil
+					}
+					return okResult(name, map[string]any{"output": out}), nil
+				},
+			}
+		}
+		tools["mcp_manage"] = buildMCPManageTool(a, opts, mk, errVal)
+	}
 	return tools
 }
 

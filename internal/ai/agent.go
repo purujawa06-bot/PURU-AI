@@ -34,6 +34,7 @@ import (
 	ptp "github.com/purujawa06-bot/PuruToolsParser"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/config"
+	"github.com/purujawa06-bot/PURU-AI/internal/mcp"
 	"github.com/purujawa06-bot/PURU-AI/internal/memory"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/purujawa06-bot/PURU-AI/internal/prompt"
@@ -92,6 +93,7 @@ type Agent struct {
 	Config   *config.Config
 	HTTP     *http.Client
 	Telegram TelegramClient
+	MCP      *mcp.Manager
 	// ToolsBuild overrides tool construction (default BuildTools).
 	ToolsBuild func(opts *ProcessOptions) (map[string]*Tool, error)
 }
@@ -125,6 +127,9 @@ type ProcessOptions struct {
 	// InitProfile enables the explicit /init profile-setup preamble for this turn.
 	// It is prepended to the model input only and never stored in history.
 	InitProfile bool
+	// Confirm asks the user to approve a sensitive action (e.g. MCP install).
+	// Nil means no interactive confirmation is available.
+	Confirm func(ctx context.Context, title, detail string) (bool, error)
 }
 
 type ProcessResult struct {
@@ -879,6 +884,7 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			SenderID:          processSenderID(opts),
 			SenderDisplayName: processSenderName(opts),
 			ToolProtocol:      protocol.SystemPrompt(),
+			MCP:               a.MCPPromptCatalog(),
 			Policy:            a.Config.SkillsPolicy(),
 			Timezone:          a.Config.EffectiveTimezone(),
 		})

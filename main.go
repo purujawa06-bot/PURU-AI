@@ -67,6 +67,7 @@ func main() {
 		memSvc.Model = reg.Default()
 	}
 	appSvc := app.New(cfg, tg, histStore, agentSvc, memSvc)
+	defer appSvc.Close()
 	appSvc.SetHTTPClient(hc)
 	coreV := os.Getenv("PURU_CORE_VERSION")
 	if strings.TrimSpace(coreV) == "" {

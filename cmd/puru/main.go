@@ -31,6 +31,7 @@ import (
 	"github.com/purujawa06-bot/PURU-AI/internal/config"
 	"github.com/purujawa06-bot/PURU-AI/internal/health"
 	"github.com/purujawa06-bot/PURU-AI/internal/history"
+	"github.com/purujawa06-bot/PURU-AI/internal/mcp"
 	"github.com/purujawa06-bot/PURU-AI/internal/memory"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/purujawa06-bot/PURU-AI/internal/prompt"
@@ -86,6 +87,10 @@ func main() {
 	case "config":
 		if err := runConfig(os.Args[2:]); err != nil {
 			fatal("config", err)
+		}
+	case "mcp":
+		if err := runMCP(os.Args[2:]); err != nil {
+			fatal("mcp", err)
 		}
 	case "-h", "--help", "help":
 		usage()
@@ -152,6 +157,15 @@ Usage:
     Show the canonical config format. Default is dry-run (prints a redacted
     summary). --write creates a .bak backup and rewrites config.json with
     mode 0600. --drop-unknown removes unknown keys; default preserves them.
+
+  puru mcp list [--config PATH]
+    List configured MCP servers.
+
+  puru mcp add <name> <command> [args...] [--config PATH]
+    Add a stdio MCP server (example: npx -y @modelcontextprotocol/server-filesystem ${WORKSPACE}).
+
+  puru mcp remove <name> [--config PATH]
+    Remove an MCP server.
 
 Global flags:
   --config PATH   path to config.json (default ~/.puru/config.json)
@@ -951,6 +965,7 @@ func runGateway(args []string) error {
 		memSvc.Model = reg.Default()
 	}
 	appSvc := app.New(cfg, tg, histStore, agentSvc, memSvc)
+	defer appSvc.Close()
 	appSvc.SetHTTPClient(hc)
 	appSvc.SetVersion(effectiveVersion(), launcherVersion())
 
@@ -1308,3 +1323,85 @@ func logConfigWarnings(cfg *config.Config) {
 		log.Printf("config warning: %s", w)
 	}
 }
+
+func runMCP(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: puru mcp <list|add|remove> ...")
+	}
+	// parse global-ish --config
+	configPath := ""
+	rest := []string{}
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--config" && i+1 < len(args) {
+			configPath = args[i+1]
+			i++
+			continue
+		}
+		rest = append(rest, args[i])
+	}
+	if len(rest) == 0 {
+		return errors.New("usage: puru mcp <list|add|remove> ...")
+	}
+	// config is optional for mcp; we only need config dir/workspace defaults.
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		// fallback to defaults
+		cfg = &config.Config{Workspace: config.DefaultWorkspace(), ConfigDir: config.DefaultDir()}
+	}
+	store := mcp.NewStore(cfg.ConfigDir)
+	mgr := mcp.NewManager(store, cfg.Workspace, cfg.ConfigDir)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	switch rest[0] {
+	case "list":
+		st := mgr.Statuses()
+		if len(st) == 0 {
+			fmt.Println("No MCP servers configured.")
+			fmt.Println("Config:", store.Path)
+			return nil
+		}
+		fmt.Println("Config:", store.Path)
+		for _, s := range st {
+			fmt.Printf("- %s [%s] enabled=%v connected=%v tools=%d\n", s.Name, s.Transport, s.Enabled, s.Connected, s.ToolCount)
+			if s.Command != "" {
+				fmt.Println("  command:", s.Command)
+			}
+			if s.URL != "" {
+				fmt.Println("  url:", s.URL)
+			}
+			if s.LastError != "" {
+				fmt.Println("  last_error:", s.LastError)
+			}
+		}
+		return nil
+	case "add":
+		if len(rest) < 3 {
+			return errors.New("usage: puru mcp add <name> <command> [args...]")
+		}
+		name := rest[1]
+		command := rest[2]
+		var cmdArgs []string
+		if len(rest) > 3 {
+			cmdArgs = rest[3:]
+		}
+		st, err := mgr.AddServer(ctx, name, mcp.ServerConfig{Transport: "stdio", Command: command, Args: cmdArgs, Enabled: boolPtr(true)})
+		if err != nil {
+			fmt.Println("saved with error:", err)
+		}
+		fmt.Printf("server=%s transport=%s enabled=%v connected=%v tools=%d\n", st.Name, st.Transport, st.Enabled, st.Connected, st.ToolCount)
+		return nil
+	case "remove":
+		if len(rest) < 2 {
+			return errors.New("usage: puru mcp remove <name>")
+		}
+		if err := mgr.RemoveServer(rest[1]); err != nil {
+			return err
+		}
+		fmt.Println("removed", rest[1])
+		return nil
+	default:
+		return fmt.Errorf("unknown mcp command %q", rest[0])
+	}
+}
+
+func boolPtr(v bool) *bool { return &v }

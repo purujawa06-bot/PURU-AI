@@ -65,6 +65,23 @@ func (a *App) handleCallback(ctx context.Context, cb *telegram.CallbackQuery) er
 			return err
 		}
 	}
+	if strings.HasPrefix(data, "mcp:confirm:") || strings.HasPrefix(data, "mcp:deny:") {
+		ok := strings.HasPrefix(data, "mcp:confirm:")
+		id := strings.TrimPrefix(strings.TrimPrefix(data, "mcp:confirm:"), "mcp:deny:")
+		if a.resolveMCPConfirm(id, ok) {
+			msg := "Cancelled."
+			if ok {
+				msg = "Approved."
+			}
+			_ = a.tg.AnswerCallback(ctx, cb.ID, msg, false)
+			if cb.MessageID > 0 {
+				_ = a.tg.EditMessageWithMarkup(ctx, cb.Chat.ID, cb.MessageID, "🔌 MCP confirmation: "+msg, nil)
+			}
+		} else {
+			_ = a.tg.AnswerCallback(ctx, cb.ID, "Expired.", true)
+		}
+		return nil
+	}
 	if isGroupChat(cb.Chat.Type) {
 		_ = a.tg.AnswerCallback(ctx, cb.ID, a.msg().MenuPrivateOnly, true)
 		return nil

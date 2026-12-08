@@ -40,6 +40,14 @@ var allParamsDesc = map[string]string{
 	"days":          "How many days the job stays active. Default 0 means no end.",
 	"max_runs":      "Maximum number of runs before the job is removed. Default 0 means unlimited.",
 	"job_id":        "ID of the scheduled job, as returned by action \"list\" or \"add\".",
+
+	// mcp_manage
+	"transport":   "MCP transport: stdio, http, or sse. Default: stdio when command is set, http when url is set.",
+	"args":        "Command arguments for a stdio MCP server (array of strings).",
+	"env":         "Environment variables for a stdio MCP server (object of string values). ${WORKSPACE}/${HOME}/${CONFIG_DIR} are expanded.",
+	"headers":     "HTTP headers for an http/sse MCP server (object of string values). ${ENV} values are expanded.",
+	"tools_allow": "Optional allowlist of remote MCP tool names to expose from this server.",
+	"tools_deny":  "Optional denylist of remote MCP tool names to hide from this server.",
 }
 
 // allToolsDesc is the single source of truth for every tool description.
@@ -57,6 +65,7 @@ var allToolsDesc = map[string]string{
 	"web_fetch":         "Fetch a public http/https URL and return its content as text or HTML, optionally sliced by start_line/length. For discovery use web_search first; this fetches one known URL.",
 	"web_search":        "Search the web and return ranked results. Use to find URLs or current information, then call web_fetch on the most relevant link. Requires web search to be configured (opt-in).",
 	"manage_schedule":   "Create, list, update, remove, and enable/disable scheduled agent jobs. A job runs its prompt on its schedule (once, every N seconds, daily at a time, or cron). Use job_id from action=list/add for get/update/remove/enable/disable. Maximum duration and run limits are set via days/max_runs; both default to no limit.",
+	"mcp_manage":        "Manage MCP (Model Context Protocol) servers and inspect available MCP tools/runtimes. Use action=runtimes to detect npx/uvx/docker/node/python. Use action=add to install/register a server (stdio: command+args, http/sse: url). Adding/removing may require user confirmation. After add/restart, MCP tools appear as mcp__<server>__<tool>.",
 }
 
 // allOutputs is the single source of truth for every message a tool returns:
@@ -346,6 +355,23 @@ var toolSchemas = map[string]toolSchemaEntry{
 			"days":          map[string]any{"type": "integer", "description": allParamsDesc["days"], "default": 0, "minimum": 0, "maximum": 366},
 			"max_runs":      map[string]any{"type": "integer", "description": allParamsDesc["max_runs"], "default": 0, "minimum": 0, "maximum": 10000},
 			"job_id":        strParam("job_id"),
+		},
+	},
+	"mcp_manage": {
+		Description: allToolsDesc["mcp_manage"],
+		Required:    []string{"action"},
+		Properties: map[string]any{
+			"action":      map[string]any{"type": "string", "description": allParamsDesc["action"], "enum": []string{"list", "runtimes", "tools", "add", "remove", "enable", "disable", "restart"}},
+			"name":        strParam("name"),
+			"transport":   map[string]any{"type": "string", "description": allParamsDesc["transport"], "enum": []string{"stdio", "http", "sse"}},
+			"command":     strParam("command"),
+			"args":        map[string]any{"type": "array", "description": allParamsDesc["args"], "items": map[string]any{"type": "string"}},
+			"url":         strParam("url"),
+			"cwd":         strParam("cwd"),
+			"env":         map[string]any{"type": "object", "description": allParamsDesc["env"]},
+			"headers":     map[string]any{"type": "object", "description": allParamsDesc["headers"]},
+			"tools_allow": map[string]any{"type": "array", "description": allParamsDesc["tools_allow"], "items": map[string]any{"type": "string"}},
+			"tools_deny":  map[string]any{"type": "array", "description": allParamsDesc["tools_deny"], "items": map[string]any{"type": "string"}},
 		},
 	},
 }

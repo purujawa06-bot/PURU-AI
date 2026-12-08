@@ -21,6 +21,7 @@ import (
 	goalpkg "github.com/purujawa06-bot/PURU-AI/internal/goal"
 	"github.com/purujawa06-bot/PURU-AI/internal/history"
 	"github.com/purujawa06-bot/PURU-AI/internal/i18n"
+	"github.com/purujawa06-bot/PURU-AI/internal/mcp"
 	"github.com/purujawa06-bot/PURU-AI/internal/memory"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	profpkg "github.com/purujawa06-bot/PURU-AI/internal/profile"
@@ -49,6 +50,9 @@ type App struct {
 	settingsMu  sync.Mutex
 	pending     map[int64]pendingSetting
 	modelDrafts map[int64]*modelDraft
+
+	mcpConfirmMu sync.Mutex
+	mcpConfirms  map[string]chan bool
 
 	versionMu       sync.Mutex
 	coreVersion     string
@@ -127,9 +131,26 @@ const (
 )
 
 func New(cfg *config.Config, tg *telegram.API, h *history.Store, a *ai.Agent, m *memory.Manager) *App {
-	app := &App{cfg: cfg, tg: tg, hist: h, agent: a, mem: m, pending: map[int64]pendingSetting{}, modelDrafts: map[int64]*modelDraft{}}
+	app := &App{cfg: cfg, tg: tg, hist: h, agent: a, mem: m, pending: map[int64]pendingSetting{}, modelDrafts: map[int64]*modelDraft{}, mcpConfirms: map[string]chan bool{}}
+	if a != nil && a.MCP == nil && cfg != nil {
+		store := mcp.NewStore(cfg.ConfigDir)
+		a.MCP = mcp.NewManager(store, cfg.Workspace, cfg.ConfigDir)
+		// Best-effort background refresh so configured servers connect lazily.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_ = a.MCP.Refresh(ctx)
+		}()
+	}
 	app.registerBackgroundExecHandler()
 	return app
+}
+
+func (a *App) Close() {
+	if a == nil || a.agent == nil || a.agent.MCP == nil {
+		return
+	}
+	_ = a.agent.MCP.Close()
 }
 
 func (a *App) SetHTTPClient(hc *http.Client) {
@@ -614,6 +635,8 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 			return a.safeReplyScreen(ctx, msg, text, markup)
 		}
 		return a.handleSchedCommand(ctx, msg)
+	case "/mcp":
+		return a.handleMCPCommand(ctx, msg)
 	case "/skills":
 		text, markup := a.renderSkillsScreen()
 		return a.safeReplyScreen(ctx, msg, text, markup)
@@ -711,13 +734,16 @@ func (a *App) renderedSystemFor(chatID int64) string {
 		opts = &ai.ProcessOptions{ChatID: chatID, Model: loadModelName(chatID)}
 	}
 	toolProto := ""
+	mcpCatalog := ""
 	if a.agent != nil {
 		toolProto = a.agent.ToolProtocolPrompt(opts)
+		mcpCatalog = a.agent.MCPPromptCatalog()
 	}
 	s, err := prompt.Build(prompt.Request{
 		Workspace:    workspace,
 		Memory:       mem,
 		ToolProtocol: toolProto,
+		MCP:          mcpCatalog,
 		Policy:       a.cfg.SkillsPolicy(),
 		Timezone:     a.cfg.EffectiveTimezone(),
 	})
@@ -885,7 +911,7 @@ func (a *App) processMessageWith(ctx context.Context, msg *telegram.Message, use
 		return err
 	}
 
-	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", Model: loadModelName(userID)}
+	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", Model: loadModelName(userID), Confirm: a.makeMCPConfirm(msg.Chat.ID)}
 	if msg.From != nil {
 		opts.User = &ai.TelegramUser{
 			ID: msg.From.ID, Username: msg.From.Username,
@@ -1155,7 +1181,21 @@ func toolArgPreview(name string, args map[string]any) string {
 		return previewStr(args["query"])
 	case "web_fetch":
 		return previewStr(args["url"])
+	case "mcp_manage":
+		return previewStr(args["action"]) + " " + previewStr(args["name"])
 	default:
+		if strings.HasPrefix(name, "mcp__") {
+			// show a compact arg hint
+			if q := previewStr(args["query"]); q != "" {
+				return q
+			}
+			if p := previewStr(args["path"]); p != "" {
+				return p
+			}
+			if u := previewStr(args["url"]); u != "" {
+				return u
+			}
+		}
 		return ""
 	}
 }

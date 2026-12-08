@@ -268,6 +268,7 @@ func botCommands(lang string) []telego.BotCommand {
 			{Command: "model", Description: "Lihat atau ganti model AI"},
 			{Command: "goal", Description: "Lihat, atur, jeda, atau hapus goal"},
 			{Command: "sched", Description: "Daftar jadwal"},
+			{Command: "mcp", Description: "Kelola server MCP"},
 			{Command: "skills", Description: "Daftar skill terpasang"},
 			{Command: "update", Description: "Cek/update versi PURU"},
 		}
@@ -282,6 +283,7 @@ func botCommands(lang string) []telego.BotCommand {
 		{Command: "model", Description: "List or switch AI model"},
 		{Command: "goal", Description: "Show, set, pause, resume, or clear goal"},
 		{Command: "sched", Description: "List scheduled jobs"},
+		{Command: "mcp", Description: "Manage MCP servers"},
 		{Command: "skills", Description: "List installed skills"},
 		{Command: "update", Description: "Check/update PURU version"},
 	}

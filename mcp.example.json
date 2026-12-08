@@ -1,0 +1,19 @@
+{
+  "settings": {
+    "enabled": true,
+    "ai_install": "confirm",
+    "connect_timeout_seconds": 20,
+    "install_timeout_seconds": 180,
+    "call_timeout_seconds": 60,
+    "max_tools_per_server": 40,
+    "allow_launchers": ["npx", "uvx", "docker", "node", "python", "python3", "bun"]
+  },
+  "mcpServers": {
+    "filesystem": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "${WORKSPACE}"],
+      "enabled": true
+    }
+  }
+}

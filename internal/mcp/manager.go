@@ -1,0 +1,631 @@
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os/exec"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const clientVersion = "puru-mcp"
+
+type ToolDescriptor struct {
+	Server      string
+	Name        string
+	ExposedName string
+	Description string
+	InputSchema any
+}
+
+type ServerStatus struct {
+	Name      string   `json:"name"`
+	Transport string   `json:"transport"`
+	Enabled   bool     `json:"enabled"`
+	Connected bool     `json:"connected"`
+	ToolCount int      `json:"tool_count"`
+	Tools     []string `json:"tools,omitempty"`
+	Command   string   `json:"command,omitempty"`
+	URL       string   `json:"url,omitempty"`
+	LastError string   `json:"last_error,omitempty"`
+}
+
+type serverRuntime struct {
+	cfg       ServerConfig
+	session   *sdk.ClientSession
+	tools     []ToolDescriptor
+	lastError string
+}
+
+type Manager struct {
+	mu        sync.Mutex
+	store     *Store
+	workspace string
+	configDir string
+
+	servers map[string]*serverRuntime
+	byTool  map[string]ToolDescriptor
+}
+
+func NewManager(store *Store, workspace, configDir string) *Manager {
+	return &Manager{
+		store:     store,
+		workspace: workspace,
+		configDir: configDir,
+		servers:   map[string]*serverRuntime{},
+		byTool:    map[string]ToolDescriptor{},
+	}
+}
+
+func (m *Manager) StorePath() string {
+	if m == nil || m.store == nil {
+		return ""
+	}
+	return m.store.Path
+}
+
+func (m *Manager) Close() error {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var first error
+	for name, rt := range m.servers {
+		if rt.session != nil {
+			if err := rt.session.Close(); err != nil && first == nil {
+				first = err
+			}
+			rt.session = nil
+			rt.tools = nil
+		}
+		_ = name
+	}
+	m.byTool = map[string]ToolDescriptor{}
+	return first
+}
+
+func (m *Manager) loadFile() (File, error) {
+	if m == nil || m.store == nil {
+		var f File
+		f.normalize()
+		return f, nil
+	}
+	return m.store.Load()
+}
+
+func (m *Manager) saveFile(f File) error {
+	if m == nil || m.store == nil {
+		return fmt.Errorf("mcp store not configured")
+	}
+	return m.store.Save(f)
+}
+
+// Refresh reloads config and reconnects changed/enabled servers. Best-effort.
+func (m *Manager) Refresh(ctx context.Context) error {
+	if m == nil {
+		return nil
+	}
+	f, err := m.loadFile()
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	// close removed/disabled servers
+	for name, rt := range m.servers {
+		cfg, ok := f.MCPServers[name]
+		if !ok || !f.Settings.EnabledValue() || !cfg.EnabledValue() {
+			if rt.session != nil {
+				_ = rt.session.Close()
+			}
+			delete(m.servers, name)
+		}
+		_ = cfg
+	}
+	m.mu.Unlock()
+
+	if !f.Settings.EnabledValue() {
+		m.rebuildIndex()
+		return nil
+	}
+	// connect enabled servers
+	var errs []string
+	names := make([]string, 0, len(f.MCPServers))
+	for name := range f.MCPServers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		cfg := f.MCPServers[name]
+		if !cfg.EnabledValue() {
+			continue
+		}
+		if err := cfg.Validate(name); err != nil {
+			m.setServerError(name, cfg, err)
+			errs = append(errs, err.Error())
+			continue
+		}
+		if err := m.ensureConnected(ctx, name, cfg, f.Settings); err != nil {
+			m.setServerError(name, cfg, err)
+			errs = append(errs, fmt.Sprintf("%s: %v", name, err))
+		}
+	}
+	m.rebuildIndex()
+	if len(errs) > 0 {
+		return fmt.Errorf("%s", strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+func (m *Manager) setServerError(name string, cfg ServerConfig, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rt := m.servers[name]
+	if rt == nil {
+		rt = &serverRuntime{cfg: cfg}
+		m.servers[name] = rt
+	}
+	rt.cfg = cfg
+	rt.lastError = err.Error()
+	rt.tools = nil
+	if rt.session != nil {
+		_ = rt.session.Close()
+		rt.session = nil
+	}
+}
+
+func (m *Manager) ensureConnected(ctx context.Context, name string, cfg ServerConfig, settings Settings) error {
+	m.mu.Lock()
+	rt := m.servers[name]
+	if rt != nil && rt.session != nil {
+		// already connected; update cfg
+		rt.cfg = cfg
+		m.mu.Unlock()
+		return nil
+	}
+	m.mu.Unlock()
+
+	tctx, cancel := context.WithTimeout(ctx, settings.ConnectTimeout())
+	defer cancel()
+
+	tb, err := buildTransport(cfg, m.workspace, m.configDir)
+	if err != nil {
+		return err
+	}
+	client := sdk.NewClient(&sdk.Implementation{Name: "puru-ai", Version: clientVersion}, nil)
+	session, err := client.Connect(tctx, tb.transport, nil)
+	if err != nil {
+		return err
+	}
+
+	tools, err := m.listTools(tctx, session, name, cfg, settings)
+	if err != nil {
+		_ = session.Close()
+		return err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	old := m.servers[name]
+	if old != nil && old.session != nil && old.session != session {
+		_ = old.session.Close()
+	}
+	m.servers[name] = &serverRuntime{cfg: cfg, session: session, tools: tools}
+	return nil
+}
+
+func (m *Manager) listTools(ctx context.Context, session *sdk.ClientSession, serverName string, cfg ServerConfig, settings Settings) ([]ToolDescriptor, error) {
+	res, err := session.ListTools(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("list tools: %w", err)
+	}
+	allow := map[string]bool{}
+	for _, n := range cfg.ToolsAllow {
+		n = strings.TrimSpace(n)
+		if n != "" {
+			allow[n] = true
+		}
+	}
+	deny := map[string]bool{}
+	for _, n := range cfg.ToolsDeny {
+		n = strings.TrimSpace(n)
+		if n != "" {
+			deny[n] = true
+		}
+	}
+	max := settings.MaxToolsPerServer
+	if max <= 0 {
+		max = DefaultMaxToolsPerServer
+	}
+	out := make([]ToolDescriptor, 0, len(res.Tools))
+	for _, t := range res.Tools {
+		if t == nil || strings.TrimSpace(t.Name) == "" {
+			continue
+		}
+		name := t.Name
+		if len(allow) > 0 && !allow[name] {
+			continue
+		}
+		if deny[name] {
+			continue
+		}
+		out = append(out, ToolDescriptor{
+			Server:      serverName,
+			Name:        name,
+			ExposedName: ExposedToolName(serverName, name),
+			Description: strings.TrimSpace(t.Description),
+			InputSchema: t.InputSchema,
+		})
+		if len(out) >= max {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (m *Manager) rebuildIndex() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	by := map[string]ToolDescriptor{}
+	// deterministic order
+	names := make([]string, 0, len(m.servers))
+	for n := range m.servers {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		rt := m.servers[n]
+		for _, td := range rt.tools {
+			// collision: keep first, rename later one with hash
+			name := td.ExposedName
+			if _, exists := by[name]; exists {
+				name = ExposedToolName(td.Server+"_"+td.Name, "tool")
+				td.ExposedName = name
+			}
+			by[name] = td
+		}
+	}
+	m.byTool = by
+}
+
+// Descriptors returns all exposed MCP tools.
+func (m *Manager) Descriptors() []ToolDescriptor {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]ToolDescriptor, 0, len(m.byTool))
+	for _, td := range m.byTool {
+		out = append(out, td)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ExposedName < out[j].ExposedName })
+	return out
+}
+
+func (m *Manager) Statuses() []ServerStatus {
+	if m == nil {
+		return nil
+	}
+	f, _ := m.loadFile()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	names := make([]string, 0, len(f.MCPServers))
+	for n := range f.MCPServers {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	out := make([]ServerStatus, 0, len(names))
+	for _, name := range names {
+		cfg := f.MCPServers[name]
+		st := ServerStatus{
+			Name:      name,
+			Transport: cfg.NormalizedTransport(),
+			Enabled:   cfg.EnabledValue(),
+		}
+		if cfg.Command != "" {
+			st.Command = cfg.Command
+		}
+		if cfg.URL != "" {
+			st.URL = cfg.URL
+		}
+		if rt := m.servers[name]; rt != nil {
+			st.Connected = rt.session != nil
+			st.LastError = rt.lastError
+			st.ToolCount = len(rt.tools)
+			for _, t := range rt.tools {
+				st.Tools = append(st.Tools, t.Name)
+			}
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+// CallTool calls an MCP tool by exposed name.
+func (m *Manager) CallTool(ctx context.Context, exposedName string, args map[string]any) (string, error) {
+	if m == nil {
+		return "", fmt.Errorf("mcp manager not configured")
+	}
+	m.mu.Lock()
+	td, ok := m.byTool[exposedName]
+	rt := m.servers[td.Server]
+	var session *sdk.ClientSession
+	if rt != nil {
+		session = rt.session
+	}
+	m.mu.Unlock()
+	if !ok {
+		return "", fmt.Errorf("unknown MCP tool %q (try mcp_manage action=list)", exposedName)
+	}
+	if session == nil {
+		// try lazy connect
+		f, err := m.loadFile()
+		if err != nil {
+			return "", err
+		}
+		cfg, ok2 := f.MCPServers[td.Server]
+		if !ok2 || !cfg.EnabledValue() || !f.Settings.EnabledValue() {
+			return "", fmt.Errorf("mcp server %q is not enabled", td.Server)
+		}
+		if err := m.ensureConnected(ctx, td.Server, cfg, f.Settings); err != nil {
+			return "", err
+		}
+		m.rebuildIndex()
+		m.mu.Lock()
+		rt = m.servers[td.Server]
+		if rt != nil {
+			session = rt.session
+		}
+		m.mu.Unlock()
+		if session == nil {
+			return "", fmt.Errorf("mcp server %q not connected", td.Server)
+		}
+	}
+
+	f, _ := m.loadFile()
+	cctx, cancel := context.WithTimeout(ctx, f.Settings.CallTimeout())
+	defer cancel()
+	res, err := session.CallTool(cctx, &sdk.CallToolParams{
+		Name:      td.Name,
+		Arguments: args,
+	})
+	if err != nil {
+		return "", err
+	}
+	return flattenResult(res)
+}
+
+func (m *Manager) Catalog() string {
+	statuses := m.Statuses()
+	if len(statuses) == 0 {
+		return "No MCP servers configured. Use mcp_manage action=add to install one (after user confirmation)."
+	}
+	var b strings.Builder
+	b.WriteString("MCP servers:\n")
+	for _, s := range statuses {
+		fmt.Fprintf(&b, "- %s [%s] enabled=%v connected=%v tools=%d\n", s.Name, s.Transport, s.Enabled, s.Connected, s.ToolCount)
+		if s.Command != "" {
+			fmt.Fprintf(&b, "  command: %s\n", s.Command)
+		}
+		if s.URL != "" {
+			fmt.Fprintf(&b, "  url: %s\n", s.URL)
+		}
+		if s.LastError != "" {
+			fmt.Fprintf(&b, "  last_error: %s\n", truncate(s.LastError, 300))
+		}
+		if len(s.Tools) > 0 {
+			fmt.Fprintf(&b, "  tools: %s\n", strings.Join(s.Tools, ", "))
+		}
+	}
+	return b.String()
+}
+
+func (m *Manager) AddServer(ctx context.Context, name string, cfg ServerConfig) (ServerStatus, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ServerStatus{}, fmt.Errorf("server name is required")
+	}
+	if err := cfg.Validate(name); err != nil {
+		return ServerStatus{}, err
+	}
+	f, err := m.loadFile()
+	if err != nil {
+		return ServerStatus{}, err
+	}
+	if f.MCPServers == nil {
+		f.MCPServers = map[string]ServerConfig{}
+	}
+	f.MCPServers[name] = cfg
+	if err := m.saveFile(f); err != nil {
+		return ServerStatus{}, err
+	}
+	// connect best-effort
+	if f.Settings.EnabledValue() && cfg.EnabledValue() {
+		if err := m.ensureConnected(ctx, name, cfg, f.Settings); err != nil {
+			m.setServerError(name, cfg, err)
+			// keep saved config but report error
+			m.rebuildIndex()
+			st := m.statusByName(name)
+			return st, err
+		}
+	}
+	m.rebuildIndex()
+	return m.statusByName(name), nil
+}
+
+func (m *Manager) RemoveServer(name string) error {
+	name = strings.TrimSpace(name)
+	f, err := m.loadFile()
+	if err != nil {
+		return err
+	}
+	if _, ok := f.MCPServers[name]; !ok {
+		return fmt.Errorf("mcp server %q not found", name)
+	}
+	delete(f.MCPServers, name)
+	if err := m.saveFile(f); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	if rt := m.servers[name]; rt != nil && rt.session != nil {
+		_ = rt.session.Close()
+	}
+	delete(m.servers, name)
+	m.mu.Unlock()
+	m.rebuildIndex()
+	return nil
+}
+
+func (m *Manager) SetEnabled(ctx context.Context, name string, enabled bool) (ServerStatus, error) {
+	name = strings.TrimSpace(name)
+	f, err := m.loadFile()
+	if err != nil {
+		return ServerStatus{}, err
+	}
+	cfg, ok := f.MCPServers[name]
+	if !ok {
+		return ServerStatus{}, fmt.Errorf("mcp server %q not found", name)
+	}
+	cfg.Enabled = &enabled
+	f.MCPServers[name] = cfg
+	if err := m.saveFile(f); err != nil {
+		return ServerStatus{}, err
+	}
+	if !enabled {
+		m.mu.Lock()
+		if rt := m.servers[name]; rt != nil && rt.session != nil {
+			_ = rt.session.Close()
+			rt.session = nil
+			rt.tools = nil
+		}
+		m.mu.Unlock()
+		m.rebuildIndex()
+		return m.statusByName(name), nil
+	}
+	if err := m.ensureConnected(ctx, name, cfg, f.Settings); err != nil {
+		m.setServerError(name, cfg, err)
+		m.rebuildIndex()
+		return m.statusByName(name), err
+	}
+	m.rebuildIndex()
+	return m.statusByName(name), nil
+}
+
+func (m *Manager) Restart(ctx context.Context, name string) (ServerStatus, error) {
+	name = strings.TrimSpace(name)
+	f, err := m.loadFile()
+	if err != nil {
+		return ServerStatus{}, err
+	}
+	cfg, ok := f.MCPServers[name]
+	if !ok {
+		return ServerStatus{}, fmt.Errorf("mcp server %q not found", name)
+	}
+	m.mu.Lock()
+	if rt := m.servers[name]; rt != nil && rt.session != nil {
+		_ = rt.session.Close()
+		rt.session = nil
+		rt.tools = nil
+	}
+	m.mu.Unlock()
+	if !cfg.EnabledValue() {
+		return m.statusByName(name), nil
+	}
+	if err := m.ensureConnected(ctx, name, cfg, f.Settings); err != nil {
+		m.setServerError(name, cfg, err)
+		m.rebuildIndex()
+		return m.statusByName(name), err
+	}
+	m.rebuildIndex()
+	return m.statusByName(name), nil
+}
+
+func (m *Manager) statusByName(name string) ServerStatus {
+	for _, s := range m.Statuses() {
+		if s.Name == name {
+			return s
+		}
+	}
+	return ServerStatus{Name: name}
+}
+
+// Runtimes reports which common MCP launchers are available.
+func (m *Manager) Runtimes() map[string]string {
+	candidates := []string{"npx", "npm", "node", "uvx", "uv", "python", "python3", "pip", "docker", "bun", "deno"}
+	out := map[string]string{}
+	for _, c := range candidates {
+		p, err := exec.LookPath(c)
+		if err == nil {
+			out[c] = p
+		}
+	}
+	return out
+}
+
+func (m *Manager) AIInstallMode() string {
+	f, err := m.loadFile()
+	if err != nil {
+		return AIInstallConfirm
+	}
+	mode := strings.ToLower(strings.TrimSpace(f.Settings.AIInstall))
+	if mode == "" {
+		return AIInstallConfirm
+	}
+	return mode
+}
+
+func (m *Manager) IsLauncherAllowed(cmd string) bool {
+	f, err := m.loadFile()
+	if err != nil {
+		return false
+	}
+	cmd = strings.TrimSpace(strings.ToLower(filepathBase(cmd)))
+	allowed := f.Settings.AllowLaunchers
+	if len(allowed) == 0 {
+		allowed = DefaultSettings().AllowLaunchers
+	}
+	for _, a := range allowed {
+		a = strings.TrimSpace(strings.ToLower(a))
+		if a == "" {
+			continue
+		}
+		if cmd == a || cmd == a+".cmd" || cmd == a+".exe" || cmd == a+".bat" {
+			return true
+		}
+	}
+	return false
+}
+
+func filepathBase(p string) string {
+	p = strings.ReplaceAll(p, "\\", "/")
+	if i := strings.LastIndex(p, "/"); i >= 0 {
+		return p[i+1:]
+	}
+	return p
+}
+
+func (m *Manager) ToolNames(server string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rt := m.servers[server]
+	if rt == nil {
+		return nil
+	}
+	out := make([]string, 0, len(rt.tools))
+	for _, t := range rt.tools {
+		out = append(out, t.Name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Logf logs to std logger with mcp prefix.
+func Logf(format string, args ...any) {
+	log.Printf("[mcp] "+format, args...)
+}
