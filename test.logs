@@ -3,23 +3,50 @@
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/launcher	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.056s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.082s
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/updater	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	26.599s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.016s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.576s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.011s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.004s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.005s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.030s
+2026/12/08 02:00:31 [ai] mid-run compact #1 chat=7 msgs=3 tokens=10025 goal_len=4 prev_summary=0
+2026/12/08 02:00:31 [ai] mid-run compact #2 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
+2026/12/08 02:00:31 [ai] mid-run compact #3 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
+2026/12/08 02:00:31 [ai] mid-run compact #4 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
+2026/12/08 02:00:31 [ai] mid-run compact #5 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
+2026/12/08 02:00:31 [ai] mid-run compact #6 chat=7 msgs=4 tokens=44 goal_len=4 prev_summary=0
+2026/12/08 02:00:31 [ai] mid-run compaction unavailable or exhausted (attempt=6)
+2026/12/08 02:00:32 [ai] mid-run compact #1 chat=42 msgs=3 tokens=10053 goal_len=43 prev_summary=0
+2026/12/08 02:00:33 [ai] mid-run compact #2 chat=42 msgs=5 tokens=3139 goal_len=43 prev_summary=114
+2026/12/08 02:00:33 [ai] mid-run compact #2 no progress: before=3139 after=3035
+2026/12/08 02:00:34 [ai] mid-run compact #3 chat=42 msgs=5 tokens=3139 goal_len=43 prev_summary=114
+2026/12/08 02:00:35 [exec] background completion session=sess_a chat=42 exit=0 success=true timed_out=false mem=false
+2026/12/08 02:00:35 [exec] background completion session=sess_1796695235112874468 chat=7 exit=0 success=true timed_out=false mem=false
+2026/12/08 02:00:37 [ai] API error (Call 1/5): API returned unexpected status code: 503 — retrying in 2s
+2026/12/08 02:00:39 [ai] API error (Call 2/5): API returned unexpected status code: 503 — retrying in 2s
+2026/12/08 02:00:41 [ai] API error (Call 1/5): API returned unexpected status code: 503 — retrying in 2s
+2026/12/08 02:00:43 [ai] API error (Call 2/5): API returned unexpected status code: 503 — retrying in 2s
+2026/12/08 02:00:45 [ai] API error (Call 3/5): API returned unexpected status code: 503 — retrying in 2s
+2026/12/08 02:00:47 [ai] API error (Call 4/5): API returned unexpected status code: 503 — retrying in 2s
+--- FAIL: TestToolSchemaJSONSingleSource (0.00s)
+    tools_schema_test.go:32: schema mcp_manage has no tool
+FAIL
+FAIL	github.com/purujawa06-bot/PURU-AI/internal/ai	24.694s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.005s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.009s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.594s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.010s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.009s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.012s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.037s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.010s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.005s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.003s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.090s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.040s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.041s
+?   	github.com/purujawa06-bot/PURU-AI/internal/mcp	[no test files]
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.016s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.006s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.002s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.013s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.003s
+--- FAIL: TestSetCommands (0.00s)
+    telegram_test.go:119: menu must have 11 commands, got [{Command:menu Description:Show menu IsEphemeral:false} {Command:init Description:Set up your profile IsEphemeral:false} {Command:settings Description:Configure bot (model, access, language) IsEphemeral:false} {Command:clear Description:Clear history and goal IsEphemeral:false} {Command:token Description:Show token usage IsEphemeral:false} {Command:stop Description:Stop the running task IsEphemeral:false} {Command:model Description:List or switch AI model IsEphemeral:false} {Command:goal Description:Show, set, pause, resume, or clear goal IsEphemeral:false} {Command:sched Description:List scheduled jobs IsEphemeral:false} {Command:mcp Description:Manage MCP servers IsEphemeral:false} {Command:skills Description:List installed skills IsEphemeral:false} {Command:update Description:Check/update PURU version IsEphemeral:false}]
+FAIL
+FAIL	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.031s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.026s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/update	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.007s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.008s
+FAIL
