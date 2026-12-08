@@ -122,8 +122,11 @@ type ProcessOptions struct {
 	// OnCompacting is called when mid-run compaction starts/ends.
 	OnCompacting func(start bool)
 	// OnMidRunCompact is called before mid-run compaction (overflow or token-limit).
+	// transcript carries recent conversation (history, current user message,
+	// injected prompts, and assistant responses from the running segment) so the
+	// callback can resolve context-dependent messages into a concrete goal.
 	// It may create/update a goal and returns the objective to pin in the compacted context.
-	OnMidRunCompact func(ctx context.Context) string
+	OnMidRunCompact func(ctx context.Context, transcript []*messages.Message) string
 	// InitProfile enables the explicit /init profile-setup preamble for this turn.
 	// It is prepended to the model input only and never stored in history.
 	InitProfile bool
@@ -779,9 +782,20 @@ func ensureGoalInHistory(history []*messages.Message, goal string) []*messages.M
 	return memory.EnsureGoalInHistory(history, goal)
 }
 
-func (a *Agent) midRunGoal(ctx context.Context, opts *ProcessOptions, taskGoal string) string {
+func (a *Agent) midRunTranscript(history []*messages.Message, userMessage string, injected []string, resp []*messages.Message, prevSummary string) []*messages.Message {
+	return memory.BuildTranscript(memory.TranscriptInput{
+		OmitGoal:    true,
+		PrevSummary: prevSummary,
+		History:     history,
+		UserMessage: userMessage,
+		Injected:    injected,
+		Response:    resp,
+	})
+}
+
+func (a *Agent) midRunGoal(ctx context.Context, opts *ProcessOptions, taskGoal string, transcript []*messages.Message) string {
 	if opts != nil && opts.OnMidRunCompact != nil {
-		if g := strings.TrimSpace(opts.OnMidRunCompact(ctx)); g != "" {
+		if g := strings.TrimSpace(opts.OnMidRunCompact(ctx, transcript)); g != "" {
 			return g
 		}
 	}
@@ -902,13 +916,14 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			if IsContextOverflowError(rerr) && opts != nil && opts.Compact != nil && overflowRetries < 2 && attempt < maxMidRunCompactions {
 				overflowRetries++
 				log.Printf("[ai] context overflow, forcing compaction retry=%d: %v", overflowRetries, rerr)
-				taskGoal = a.midRunGoal(ctx, opts, taskGoal)
-				if opts.OnCompacting != nil {
-					opts.OnCompacting(true)
-				}
 				prevSummary := memory.CheckpointSummary(currentHistory)
 				if prevSummary == "" && a.Config != nil {
 					prevSummary = memory.LatestSummary(a.Config.Workspace)
+				}
+				goalTranscript := a.midRunTranscript(currentHistory, originalInput, accumulatedInjected, accumulatedResp, prevSummary)
+				taskGoal = a.midRunGoal(ctx, opts, taskGoal, goalTranscript)
+				if opts.OnCompacting != nil {
+					opts.OnCompacting(true)
 				}
 				compactMsgs := compactMessagesForSummary(currentHistory, originalInput, taskGoal, prevSummary, accumulatedInjected, accumulatedResp)
 				compacted, cerr := opts.Compact(ctx, compactMsgs)
@@ -956,13 +971,14 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 				log.Printf("[ai] mid-run compaction unavailable or exhausted (attempt=%d)", attempt)
 				return makeResult("Token limit reached during execution and compaction could not continue.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
 			}
-			taskGoal = a.midRunGoal(ctx, opts, taskGoal)
-			if opts.OnCompacting != nil {
-				opts.OnCompacting(true)
-			}
 			prevSummary := memory.CheckpointSummary(currentHistory)
 			if prevSummary == "" && a.Config != nil {
 				prevSummary = memory.LatestSummary(a.Config.Workspace)
+			}
+			goalTranscript := a.midRunTranscript(currentHistory, originalInput, accumulatedInjected, accumulatedResp, prevSummary)
+			taskGoal = a.midRunGoal(ctx, opts, taskGoal, goalTranscript)
+			if opts.OnCompacting != nil {
+				opts.OnCompacting(true)
 			}
 			compactMsgs := compactMessagesForSummary(currentHistory, originalInput, taskGoal, prevSummary, accumulatedInjected, accumulatedResp)
 			beforeTokens := tokens.CountConversation(compactMsgs)

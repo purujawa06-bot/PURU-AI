@@ -169,3 +169,44 @@ func TestCompactMessagesForSummaryStripsToolParts(t *testing.T) {
 		t.Fatalf("unexpected assistant msg: %#v", out[5])
 	}
 }
+
+func TestMidRunCompactionPassesTranscriptToGoalCallback(t *testing.T) {
+	ws := t.TempDir()
+	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 2000, MaxIterations: 5}
+	agent := &Agent{Client: doneModel{}, Config: cfg}
+
+	var gotTranscript []*messages.Message
+	opts := &ProcessOptions{ChatID: 8, Compact: func(_ context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+		return ensureGoalInHistory(messages.KeepLastExchange(msgs), ""), nil
+	}, OnMidRunCompact: func(_ context.Context, transcript []*messages.Message) string {
+		gotTranscript = transcript
+		return "Send the On My Way song list to this chat"
+	}}
+
+	history := []*messages.Message{{Role: "assistant"}}
+	messages.SetContentString(history[0], "1. Alan Walker - On My Way\n2. Sabrina Carpenter - On My Way\n"+strings.Repeat("z", 20000))
+	res := agent.ProcessMessage(context.Background(), "kirim ke sini", history, opts)
+	if res == nil || strings.TrimSpace(res.Text) == "" {
+		t.Fatalf("expected result, got %#v", res)
+	}
+	if len(gotTranscript) == 0 {
+		t.Fatalf("expected transcript passed to goal callback")
+	}
+	foundUser := false
+	foundSong := false
+	for _, m := range gotTranscript {
+		if m == nil {
+			continue
+		}
+		txt := m.Text()
+		if m.Role == "user" && strings.Contains(txt, "kirim ke sini") {
+			foundUser = true
+		}
+		if strings.Contains(txt, "Alan Walker - On My Way") {
+			foundSong = true
+		}
+	}
+	if !foundUser || !foundSong {
+		t.Fatalf("transcript missing expected content: user=%v song=%v msgs=%#v", foundUser, foundSong, gotTranscript)
+	}
+}

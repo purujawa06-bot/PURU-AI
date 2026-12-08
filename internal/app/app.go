@@ -943,12 +943,16 @@ func (a *App) processMessageWith(ctx context.Context, msg *telegram.Message, use
 	})
 	goalEnsured := false
 	if !initProfile {
-		opts.OnMidRunCompact = func(ctx context.Context) string {
+		opts.OnMidRunCompact = func(ctx context.Context, transcript []*messages.Message) string {
 			if goalEnsured {
 				return activeGoalObjective(userID)
 			}
 			goalEnsured = true
-			obj := a.ensureGoalAtMidRunCompact(ctx, userID, userMessage, opts)
+			convo := goalpkg.FormatTranscript(transcript)
+			if strings.TrimSpace(convo) == "" {
+				convo = goalpkg.FormatConversation(stored, userMessage, nil)
+			}
+			obj := a.ensureGoalAtMidRunCompact(ctx, userID, userMessage, convo, opts)
 			if strings.TrimSpace(obj) != "" {
 				opts.TaskGoal = obj
 			}
@@ -1544,7 +1548,7 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 	opts.Compact = a.makeCompactFunc(userID, func() string {
 		return activeGoalObjective(userID)
 	})
-	opts.OnMidRunCompact = func(ctx context.Context) string {
+	opts.OnMidRunCompact = func(ctx context.Context, _ []*messages.Message) string {
 		return activeGoalObjective(userID)
 	}
 	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, activeGoalObjective(userID))

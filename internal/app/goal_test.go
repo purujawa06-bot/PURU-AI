@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tmc/langchaingo/llms"
@@ -14,15 +15,25 @@ import (
 )
 
 type fakeClassifyModel struct {
-	resp  string
-	calls int
+	resp     string
+	calls    int
+	lastText string
 }
 
 func (m *fakeClassifyModel) Call(context.Context, string, ...llms.CallOption) (string, error) {
 	return m.resp, nil
 }
-func (m *fakeClassifyModel) GenerateContent(context.Context, []llms.MessageContent, ...llms.CallOption) (*llms.ContentResponse, error) {
+func (m *fakeClassifyModel) GenerateContent(_ context.Context, msgs []llms.MessageContent, _ ...llms.CallOption) (*llms.ContentResponse, error) {
 	m.calls++
+	var b strings.Builder
+	for _, msg := range msgs {
+		for _, p := range msg.Parts {
+			if t, ok := p.(llms.TextContent); ok {
+				b.WriteString(t.Text)
+			}
+		}
+	}
+	m.lastText = b.String()
 	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: m.resp}}}, nil
 }
 
@@ -91,7 +102,7 @@ func testAppWithFakeModel(t *testing.T, resp string) (*App, *fakeClassifyModel) 
 
 func TestEnsureGoalAtMidRunCompact_CreatesWhenNone(t *testing.T) {
 	a, fm := testAppWithFakeModel(t, `{"action":"new","objective":"Fix bug","reason":"task"}`)
-	got := a.ensureGoalAtMidRunCompact(context.Background(), 1, "tolong fix bug", &ai.ProcessOptions{ChatID: 1})
+	got := a.ensureGoalAtMidRunCompact(context.Background(), 1, "tolong fix bug", "", &ai.ProcessOptions{ChatID: 1})
 	if got != "Fix bug" {
 		t.Fatalf("got %q", got)
 	}
@@ -110,7 +121,7 @@ func TestEnsureGoalAtMidRunCompact_ActiveNoLLM(t *testing.T) {
 	if err := goal.Save(2, st); err != nil {
 		t.Fatal(err)
 	}
-	got := a.ensureGoalAtMidRunCompact(context.Background(), 2, "pesan baru", &ai.ProcessOptions{ChatID: 2})
+	got := a.ensureGoalAtMidRunCompact(context.Background(), 2, "pesan baru", "", &ai.ProcessOptions{ChatID: 2})
 	if got != "Keep this" {
 		t.Fatalf("got %q", got)
 	}
@@ -128,7 +139,7 @@ func TestEnsureGoalAtMidRunCompact_PausedOverwritten(t *testing.T) {
 	if err := goal.Save(3, st); err != nil {
 		t.Fatal(err)
 	}
-	got := a.ensureGoalAtMidRunCompact(context.Background(), 3, "kerjakan hal baru", &ai.ProcessOptions{ChatID: 3})
+	got := a.ensureGoalAtMidRunCompact(context.Background(), 3, "kerjakan hal baru", "", &ai.ProcessOptions{ChatID: 3})
 	if got != "New goal" {
 		t.Fatalf("got %q", got)
 	}
@@ -148,7 +159,7 @@ func TestEnsureGoalAtMidRunCompact_BlockedOverwritten(t *testing.T) {
 	if err := goal.Save(4, st); err != nil {
 		t.Fatal(err)
 	}
-	got := a.ensureGoalAtMidRunCompact(context.Background(), 4, "kerjakan hal baru", &ai.ProcessOptions{ChatID: 4})
+	got := a.ensureGoalAtMidRunCompact(context.Background(), 4, "kerjakan hal baru", "", &ai.ProcessOptions{ChatID: 4})
 	if got != "New goal" {
 		t.Fatalf("got %q", got)
 	}
@@ -165,7 +176,7 @@ func TestEnsureGoalAtMidRunCompact_Disabled(t *testing.T) {
 	a, fm := testAppWithFakeModel(t, `{"action":"new","objective":"X","reason":"x"}`)
 	enabled := false
 	a.cfg.Goal = &config.GoalConfig{Enabled: &enabled}
-	got := a.ensureGoalAtMidRunCompact(context.Background(), 5, "do something", &ai.ProcessOptions{ChatID: 5})
+	got := a.ensureGoalAtMidRunCompact(context.Background(), 5, "do something", "", &ai.ProcessOptions{ChatID: 5})
 	if got != "" {
 		t.Fatalf("got %q", got)
 	}
@@ -174,5 +185,23 @@ func TestEnsureGoalAtMidRunCompact_Disabled(t *testing.T) {
 	}
 	if st := loadGoalState(5); st != nil {
 		t.Fatalf("state=%+v", st)
+	}
+}
+
+func TestEnsureGoalAtMidRunCompact_PassesTranscript(t *testing.T) {
+	a, fm := testAppWithFakeModel(t, `{"action":"new","objective":"Mengirim daftar lagu On My Way yang sudah disusun ke chat user ini","reason":"context"}`)
+	transcript := "user: Cari lagu On My Way\n\nassistant: 1. Alan Walker - On My Way\n2. Sabrina Carpenter - On My Way\n\nuser: kirim ke sini"
+	got := a.ensureGoalAtMidRunCompact(context.Background(), 6, "kirim ke sini", transcript, &ai.ProcessOptions{ChatID: 6})
+	if got == "" {
+		t.Fatalf("expected objective")
+	}
+	if fm.calls != 1 {
+		t.Fatalf("calls=%d", fm.calls)
+	}
+	if !strings.Contains(fm.lastText, "<conversation>") || !strings.Contains(fm.lastText, "Alan Walker - On My Way") {
+		t.Fatalf("classifier prompt missing conversation transcript:\n%s", fm.lastText)
+	}
+	if !strings.Contains(fm.lastText, "kirim ke sini") {
+		t.Fatalf("classifier prompt missing user message:\n%s", fm.lastText)
 	}
 }

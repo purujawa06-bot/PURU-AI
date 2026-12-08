@@ -15,6 +15,9 @@ const (
 
 // TranscriptInput holds the pieces needed to build a compaction transcript.
 type TranscriptInput struct {
+	// OmitGoal skips the pinned goal message. Used when building a transcript
+	// for the goal classifier, which must not see a goal it has not created yet.
+	OmitGoal    bool
 	Goal        string
 	PrevSummary string
 	History     []*messages.Message
@@ -26,15 +29,15 @@ type TranscriptInput struct {
 // BuildTranscript builds a deterministic compaction transcript. It pins the
 // goal, includes the previous summary for merge, then appends history, the
 // current user message, injected prompts, and assistant response text.
-// BuildTranscript builds a deterministic compaction transcript. It pins the
-// goal, includes the previous summary for merge, then appends history, the
-// current user message, injected prompts, and assistant response text.
 // Checkpoint messages in history are stripped; their summary is used as
 // PreviousSummary fallback so compaction can merge incrementally.
 func BuildTranscript(in TranscriptInput) []*messages.Message {
-	goal := strings.TrimSpace(in.Goal)
-	if goal == "" {
-		goal = strings.TrimSpace(in.UserMessage)
+	goal := ""
+	if !in.OmitGoal {
+		goal = strings.TrimSpace(in.Goal)
+		if goal == "" {
+			goal = strings.TrimSpace(in.UserMessage)
+		}
 	}
 	history := WithoutCheckpoint(in.History)
 	prevSummary := strings.TrimSpace(in.PrevSummary)

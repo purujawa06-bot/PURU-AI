@@ -86,7 +86,7 @@ func activeGoalObjective(chatID int64) string {
 
 // ensureGoalAtMidRunCompact creates or replaces a goal only when mid-run compaction is needed.
 // Active goals are kept (no LLM call). Paused/blocked goals may be replaced by the classifier.
-func (a *App) ensureGoalAtMidRunCompact(ctx context.Context, chatID int64, turnMessage string, opts *ai.ProcessOptions) string {
+func (a *App) ensureGoalAtMidRunCompact(ctx context.Context, chatID int64, turnMessage, transcript string, opts *ai.ProcessOptions) string {
 	gc := a.goalCfg()
 	if !gc.GoalEnabled() {
 		return ""
@@ -112,7 +112,7 @@ func (a *App) ensureGoalAtMidRunCompact(ctx context.Context, chatID int64, turnM
 		currentObj = current.Objective
 		currentStatus = current.Status
 	}
-	res, err := goalpkg.Classify(ctx, model, currentObj, currentStatus, msg)
+	res, err := goalpkg.Classify(ctx, model, currentObj, currentStatus, msg, transcript)
 	if err != nil {
 		log.Printf("[goal] mid-run classify chat=%d: %v", chatID, err)
 		return ""
