@@ -3,24 +3,24 @@
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/launcher	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.059s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.066s
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/updater	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	26.666s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.019s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.615s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.013s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.010s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.016s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.036s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	24.802s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.016s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.021s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.592s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.015s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.009s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.010s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.031s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
-?   	github.com/purujawa06-bot/PURU-AI/internal/mcp	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.005s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.002s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.075s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.039s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.029s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.008s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.012s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.012s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.009s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.051s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.012s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.028s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.020s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/update	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.012s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.011s
