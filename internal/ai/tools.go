@@ -337,7 +337,7 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 				},
 			}
 		}
-		tools["mcp_manage"] = buildMCPManageTool(a, opts, mk, errVal)
+		tools["mcp_manage"] = buildMCPManageTool(a, opts, errVal)
 	}
 	return tools
 }

@@ -3,7 +3,6 @@ package ai
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/mcp"
