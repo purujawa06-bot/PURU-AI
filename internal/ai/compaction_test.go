@@ -179,12 +179,14 @@ func TestMidRunCompactionPassesTranscriptToGoalCallback(t *testing.T) {
 	opts := &ProcessOptions{ChatID: 8, Compact: func(_ context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
 		return ensureGoalInHistory(messages.KeepLastExchange(msgs), ""), nil
 	}, OnMidRunCompact: func(_ context.Context, transcript []*messages.Message) string {
-		gotTranscript = transcript
+		gotTranscript = append([]*messages.Message(nil), transcript...)
 		return "Send the On My Way song list to this chat"
 	}}
 
-	history := []*messages.Message{{Role: "assistant"}}
-	messages.SetContentString(history[0], "1. Alan Walker - On My Way\n2. Sabrina Carpenter - On My Way\n"+strings.Repeat("z", 20000))
+	history := []*messages.Message{{Role: "user"}, {Role: "assistant"}, {Role: "assistant"}}
+	messages.SetContentString(history[0], "Cari lagu On My Way")
+	messages.SetContentString(history[1], "1. Alan Walker - On My Way\n2. Sabrina Carpenter - On My Way")
+	messages.SetContentString(history[2], strings.Repeat("z", 20000))
 	res := agent.ProcessMessage(context.Background(), "kirim ke sini", history, opts)
 	if res == nil || strings.TrimSpace(res.Text) == "" {
 		t.Fatalf("expected result, got %#v", res)
@@ -207,6 +209,14 @@ func TestMidRunCompactionPassesTranscriptToGoalCallback(t *testing.T) {
 		}
 	}
 	if !foundUser || !foundSong {
-		t.Fatalf("transcript missing expected content: user=%v song=%v msgs=%#v", foundUser, foundSong, gotTranscript)
+		var dump []string
+		for _, m := range gotTranscript {
+			if m == nil {
+				dump = append(dump, "<nil>")
+				continue
+			}
+			dump = append(dump, m.Role+":"+m.Text())
+		}
+		t.Fatalf("transcript missing expected content: user=%v song=%v msgs=%v", foundUser, foundSong, strings.Join(dump, " | "))
 	}
 }
