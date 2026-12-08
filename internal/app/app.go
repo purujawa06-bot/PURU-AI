@@ -73,6 +73,7 @@ const (
 	pendingAllowedUserAdd     pendingSettingKind = "access.add"
 	pendingTimezone           pendingSettingKind = "general.timezone"
 	pendingGoalObjective      pendingSettingKind = "goal.objective"
+	pendingMCPAddServer       pendingSettingKind = "mcp.add"
 	pendingModelEntryName     pendingSettingKind = "model.entry.name"
 	pendingModelEntryModel    pendingSettingKind = "model.entry.model"
 	pendingModelEntryBaseURL  pendingSettingKind = "model.entry.base_url"

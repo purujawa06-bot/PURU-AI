@@ -17,30 +17,37 @@ import (
 )
 
 const (
-	navHome          = "nav:home"
-	navClose         = "nav:close"
-	navModel         = "nav:model"
-	navModelReset    = "nav:model:reset"
-	navModelSetPref  = "nav:model:set:"
-	navGoal          = "nav:goal"
-	navGoalNew       = "nav:goal:new"
-	navGoalPause     = "nav:goal:pause"
-	navGoalResume    = "nav:goal:resume"
-	navGoalClear     = "nav:goal:clear"
-	navSched         = "nav:sched"
-	navSchedNew      = "nav:sched:new"
-	navSchedTogglePr = "nav:sched:toggle:"
-	navSchedRmPref   = "nav:sched:rm:"
-	navSchedRmOkPref = "nav:sched:rmok:"
-	navSkills        = "nav:skills"
-	navToken         = "nav:token"
-	navClear         = "nav:clear"
-	navClearYes      = "nav:clear:yes"
-	navStop          = "nav:stop"
-	navInit          = "nav:init"
-	initCancel       = "init:cancel"
-	navSettings      = "nav:settings"
-	navCancel        = "nav:cancel"
+	navHome           = "nav:home"
+	navClose          = "nav:close"
+	navModel          = "nav:model"
+	navModelReset     = "nav:model:reset"
+	navModelSetPref   = "nav:model:set:"
+	navGoal           = "nav:goal"
+	navGoalNew        = "nav:goal:new"
+	navGoalPause      = "nav:goal:pause"
+	navGoalResume     = "nav:goal:resume"
+	navGoalClear      = "nav:goal:clear"
+	navSched          = "nav:sched"
+	navSchedNew       = "nav:sched:new"
+	navSchedTogglePr  = "nav:sched:toggle:"
+	navSchedRmPref    = "nav:sched:rm:"
+	navSchedRmOkPref  = "nav:sched:rmok:"
+	navSkills         = "nav:skills"
+	navToken          = "nav:token"
+	navMCP            = "nav:mcp"
+	navMCPAdd         = "nav:mcp:add"
+	navMCPRuntimes    = "nav:mcp:runtimes"
+	navMCPTogglePref  = "nav:mcp:toggle:"
+	navMCPRestartPref = "nav:mcp:restart:"
+	navMCPRmPref      = "nav:mcp:rm:"
+	navMCPRmOkPref    = "nav:mcp:rmok:"
+	navClear          = "nav:clear"
+	navClearYes       = "nav:clear:yes"
+	navStop           = "nav:stop"
+	navInit           = "nav:init"
+	initCancel        = "init:cancel"
+	navSettings       = "nav:settings"
+	navCancel         = "nav:cancel"
 )
 
 func (a *App) navBackHomeRow() []telegram.Button {
@@ -87,6 +94,17 @@ func (a *App) renderHome(userID, chatID int64) (string, *telegram.InlineKeyboard
 		skillStatus = strconv.Itoa(len(skills))
 	}
 
+	mcpStatus := "-"
+	if a.agent != nil && a.agent.MCP != nil {
+		n := 0
+		for _, s := range a.agent.MCP.Statuses() {
+			if s.Enabled {
+				n++
+			}
+		}
+		mcpStatus = strconv.Itoa(n)
+	}
+
 	tokenStatus := "-"
 	if cfg != nil && a.hist != nil {
 		modelName := loadModelName(userID)
@@ -119,6 +137,7 @@ func (a *App) renderHome(userID, chatID int64) (string, *telegram.InlineKeyboard
 	b.WriteString("⏰ Sched: <code>" + htmlEscape(schedStatus) + "</code>\n")
 	b.WriteString("🧩 Skills: <code>" + htmlEscape(skillStatus) + "</code>\n")
 	b.WriteString("📊 Token: <code>" + htmlEscape(tokenStatus) + "</code>\n")
+	b.WriteString("🔌 MCP: <code>" + htmlEscape(mcpStatus) + "</code>\n")
 	b.WriteString("🧾 Profile: <code>" + htmlEscape(profileStatus) + "</code>\n")
 	b.WriteString("⬆️ Version: <code>" + htmlEscape(verLabel) + "</code>\n")
 	b.WriteString("────────────────\n")
@@ -135,8 +154,9 @@ func (a *App) renderHome(userID, chatID int64) (string, *telegram.InlineKeyboard
 	rows := [][]telegram.Button{
 		{{Text: m.BtnModel, Data: navModel}, {Text: m.BtnGoal, Data: navGoal}},
 		{{Text: m.BtnSched, Data: navSched}, {Text: m.BtnSkills, Data: navSkills}},
-		{{Text: m.BtnToken, Data: navToken}, {Text: m.BtnOpenSettings, Data: navSettings}},
-		{{Text: m.BtnClear, Data: navClear}, {Text: m.BtnStop, Data: navStop}},
+		{{Text: m.BtnToken, Data: navToken}, {Text: m.BtnMCP, Data: navMCP}},
+		{{Text: m.BtnOpenSettings, Data: navSettings}, {Text: m.BtnClear, Data: navClear}},
+		{{Text: m.BtnStop, Data: navStop}},
 	}
 	if !profileComplete(filled, total) {
 		rows = append(rows, []telegram.Button{{Text: m.BtnInit + " " + fmt.Sprintf("%d/%d", filled, total), Data: navInit}})
@@ -556,6 +576,46 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 		text, markup = a.renderSkillsScreen()
 	case data == navToken:
 		text, markup = a.renderTokenScreen(userID)
+	case data == navMCP:
+		text, markup = a.renderMCPScreen()
+	case data == navMCPRuntimes:
+		text, markup = a.renderMCPRuntimesScreen()
+	case data == navMCPAdd:
+		if isGroupChat(cb.Chat.Type) {
+			_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)
+			text = m.MenuMCP + "\n\nUse <code>/mcp add &lt;name&gt; &lt;command&gt; [args...]</code> in this group."
+			markup = &telegram.InlineKeyboard{Rows: [][]telegram.Button{a.navBackHomeRow()}}
+			return true, a.editNav(ctx, cb, text, markup)
+		}
+		a.setPending(userID, pendingSetting{Kind: pendingMCPAddServer, ChatID: chatID, MessageID: cb.MessageID})
+		_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)
+		text = m.MenuMCP + "\n\nSend: <code>&lt;name&gt; &lt;command&gt; [args...]</code>\nExample: <code>filesystem npx -y @modelcontextprotocol/server-filesystem ${WORKSPACE}</code>\n\nType <code>/cancel</code> to cancel."
+		markup = &telegram.InlineKeyboard{Rows: [][]telegram.Button{{{Text: m.BtnCancel, Data: navMCP}}}}
+		return true, a.editNav(ctx, cb, text, markup)
+	case strings.HasPrefix(data, navMCPTogglePref):
+		name := strings.TrimPrefix(data, navMCPTogglePref)
+		_ = a.tg.AnswerCallback(ctx, cb.ID, "Working...", false)
+		go a.runMCPNavAction(chatID, cb.MessageID, name, "toggle")
+		return true, nil
+	case strings.HasPrefix(data, navMCPRestartPref):
+		name := strings.TrimPrefix(data, navMCPRestartPref)
+		_ = a.tg.AnswerCallback(ctx, cb.ID, "Restarting...", false)
+		go a.runMCPNavAction(chatID, cb.MessageID, name, "restart")
+		return true, nil
+	case strings.HasPrefix(data, navMCPRmOkPref):
+		name := strings.TrimPrefix(data, navMCPRmOkPref)
+		_ = a.tg.AnswerCallback(ctx, cb.ID, "Removing...", false)
+		go a.runMCPNavAction(chatID, cb.MessageID, name, "remove")
+		return true, nil
+	case strings.HasPrefix(data, navMCPRmPref):
+		name := strings.TrimPrefix(data, navMCPRmPref)
+		_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)
+		text = m.MenuMCP + "\n\n🗑 <b>Remove MCP server?</b>\n<code>" + htmlEscape(name) + "</code>"
+		markup = &telegram.InlineKeyboard{Rows: [][]telegram.Button{
+			{{Text: "✅ Yes, remove", Data: navMCPRmOkPref + name}, {Text: m.BtnCancel, Data: navMCP}},
+			{{Text: m.BtnBack, Data: navMCP}},
+		}}
+		return true, a.editNav(ctx, cb, text, markup)
 	case data == navUpdate:
 		if !a.isUpdateAllowed(cb.Chat.Type, userID) {
 			_ = a.tg.AnswerCallback(ctx, cb.ID, m.MenuPrivateOnly, true)

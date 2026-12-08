@@ -539,6 +539,15 @@ func (a *App) maybeHandlePendingSetting(ctx context.Context, msg *telegram.Messa
 		return true, a.kickoffGoal(ctx, msg, st)
 	}
 
+	if p.Kind == pendingMCPAddServer {
+		a.clearPending(msg.From.ID)
+		if a.tg != nil {
+			_ = a.tg.DeleteMessage(ctx, msg.Chat.ID, msg.MessageID)
+		}
+		go a.handleMCPAddPending(context.Background(), msg.Chat.ID, p.MessageID, value)
+		return true, nil
+	}
+
 	// Model wizard draft steps.
 	if handled, err := a.maybeHandleModelDraftInput(ctx, msg, p, value); handled || err != nil {
 		return handled, err

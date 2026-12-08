@@ -329,8 +329,9 @@ func (a *API) GetUpdates(ctx context.Context, offset int64, timeout int) ([]Upda
 	return out, nil
 }
 
-// SendMessage sends text; opts supports "parse_mode" (string) and
-// "reply_to_message_id" (int/int64). Returns the sent message id.
+// SendMessage sends text; opts supports "parse_mode" (string),
+// "reply_to_message_id" (int/int64), and "reply_markup" (*InlineKeyboard).
+// Returns the sent message id.
 func (a *API) SendMessage(ctx context.Context, chatID int64, text string, opts map[string]any) (int64, error) {
 	p := &telego.SendMessageParams{
 		ChatID: telego.ChatID{ID: chatID},
@@ -342,6 +343,11 @@ func (a *API) SendMessage(ctx context.Context, chatID int64, text string, opts m
 	if id := optInt(opts["reply_to_message_id"]); id > 0 {
 		p.ReplyParameters = &telego.ReplyParameters{MessageID: int(id)}
 	}
+	if kb, ok := opts["reply_markup"].(*InlineKeyboard); ok {
+		if m := toTelegoMarkup(kb); m != nil {
+			p.ReplyMarkup = m
+		}
+	}
 	m, err := a.bot.SendMessage(ctx, p)
 	if err != nil {
 		return 0, wrapErr("sendMessage", err)
@@ -351,19 +357,10 @@ func (a *API) SendMessage(ctx context.Context, chatID int64, text string, opts m
 
 // SendMessageWithMarkup sends an HTML message with inline keyboard markup.
 func (a *API) SendMessageWithMarkup(ctx context.Context, chatID int64, text string, kb *InlineKeyboard) (int64, error) {
-	p := &telego.SendMessageParams{
-		ChatID:    telego.ChatID{ID: chatID},
-		Text:      sanitizeText(text),
-		ParseMode: "HTML",
-	}
-	if m := toTelegoMarkup(kb); m != nil {
-		p.ReplyMarkup = m
-	}
-	m, err := a.bot.SendMessage(ctx, p)
-	if err != nil {
-		return 0, wrapErr("sendMessage", err)
-	}
-	return int64(m.MessageID), nil
+	return a.SendMessage(ctx, chatID, text, map[string]any{
+		"parse_mode":   "HTML",
+		"reply_markup": kb,
+	})
 }
 
 func (a *API) DeleteMessage(ctx context.Context, chatID int64, messageID int64) error {

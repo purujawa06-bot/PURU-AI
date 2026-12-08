@@ -125,6 +125,7 @@ type Messages struct {
 	BtnSched               string
 	BtnSkills              string
 	BtnToken               string
+	BtnMCP                 string
 	BtnClear               string
 	BtnStop                string
 	BtnInit                string
@@ -134,6 +135,7 @@ type Messages struct {
 	MenuSched              string
 	MenuSkills             string
 	MenuToken              string
+	MenuMCP                string
 	MenuClearConfirm       string
 	MenuClearYes           string
 	MenuClearDone          string
@@ -347,6 +349,7 @@ var english = Messages{
 	BtnSched:          "⏰ Schedule",
 	BtnSkills:         "🧩 Skills",
 	BtnToken:          "📊 Token",
+	BtnMCP:            "🔌 MCP",
 	BtnClear:          "🧹 Clear",
 	BtnStop:           "⏹ Stop",
 	BtnInit:           "🧭 Setup profile",
@@ -356,6 +359,7 @@ var english = Messages{
 	MenuSched:         "⏰ <b>Schedule</b>",
 	MenuSkills:        "🧩 <b>Skills</b>",
 	MenuToken:         "📊 <b>Token</b>",
+	MenuMCP:           "🔌 <b>MCP</b>",
 	MenuClearConfirm:  "🧹 <b>Clear history & goal?</b>\nThis will remove conversation history and the active goal for this chat.",
 	MenuClearYes:      "✅ Yes, clear",
 	MenuClearDone:     "✅ <b>History and goal cleared.</b>",
@@ -573,6 +577,7 @@ var indonesian = Messages{
 	BtnSched:          "⏰ Jadwal",
 	BtnSkills:         "🧩 Skill",
 	BtnToken:          "📊 Token",
+	BtnMCP:            "🔌 MCP",
 	BtnClear:          "🧹 Clear",
 	BtnStop:           "⏹ Stop",
 	BtnInit:           "🧭 Atur profil",
@@ -582,6 +587,7 @@ var indonesian = Messages{
 	MenuSched:         "⏰ <b>Jadwal</b>",
 	MenuSkills:        "🧩 <b>Skill</b>",
 	MenuToken:         "📊 <b>Token</b>",
+	MenuMCP:           "🔌 <b>MCP</b>",
 	MenuClearConfirm:  "🧹 <b>Hapus riwayat & goal?</b>\nIni akan menghapus riwayat percakapan dan goal aktif untuk chat ini.",
 	MenuClearYes:      "✅ Ya, hapus",
 	MenuClearDone:     "✅ <b>Riwayat dan goal dibersihkan.</b>",
