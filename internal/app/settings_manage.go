@@ -486,7 +486,6 @@ func (a *App) handleSettingsExtraCallback(ctx context.Context, cb *telegram.Call
 			}
 			n := c.Model.Models[idx].Name
 			c.Model.Default = n
-			c.Model.Model = n
 			return nil
 		})
 		if alert == "" {
@@ -521,7 +520,6 @@ func (a *App) handleSettingsExtraCallback(ctx context.Context, cb *telegram.Call
 			c.Model.Models = append(c.Model.Models[:idx], c.Model.Models[idx+1:]...)
 			if strings.EqualFold(strings.TrimSpace(c.Model.Default), strings.TrimSpace(removed.Name)) || strings.TrimSpace(c.Model.Default) == "" {
 				c.Model.Default = c.Model.Models[0].Name
-				c.Model.Model = c.Model.Models[0].Name
 			}
 			return nil
 		})
@@ -697,7 +695,6 @@ func (a *App) handleSettingsExtraCallback(ctx context.Context, cb *telegram.Call
 			c.Model.Models = append(c.Model.Models, entry)
 			if strings.TrimSpace(c.Model.Default) == "" {
 				c.Model.Default = name
-				c.Model.Model = name
 			}
 			return nil
 		})

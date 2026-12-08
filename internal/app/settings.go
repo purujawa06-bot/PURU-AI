@@ -614,7 +614,6 @@ func (a *App) applySettingValue(ctx context.Context, msg *telegram.Message, kind
 	case pendingModelDefault:
 		name := strings.TrimSpace(value)
 		clone.Model.Default = name
-		clone.Model.Model = name
 		found := false
 		for i := range clone.Model.Models {
 			if strings.EqualFold(strings.TrimSpace(clone.Model.Models[i].Name), name) || strings.EqualFold(strings.TrimSpace(clone.Model.Models[i].Model), name) {
@@ -679,9 +678,6 @@ func (a *App) applySettingValue(ctx context.Context, msg *telegram.Message, kind
 		}
 		if strings.EqualFold(strings.TrimSpace(clone.Model.Default), old) {
 			clone.Model.Default = name
-		}
-		if strings.EqualFold(strings.TrimSpace(clone.Model.Model), old) {
-			clone.Model.Model = name
 		}
 	case pendingModelEntryModel:
 		if index < 0 || index >= len(clone.Model.Models) {
@@ -907,6 +903,10 @@ func (a *App) saveAndReload(next *config.Config) error {
 		return fmt.Errorf("marshal config: %w", err)
 	}
 	raw = append(raw, '\n')
+	raw, err = config.Normalize(raw, config.NormalizeOptions{})
+	if err != nil {
+		return fmt.Errorf("normalize config: %w", err)
+	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("mkdir config dir: %w", err)
