@@ -15,6 +15,7 @@ import (
 	"github.com/purujawa06-bot/PURU-AI/internal/ai"
 	"github.com/purujawa06-bot/PURU-AI/internal/config"
 	goalpkg "github.com/purujawa06-bot/PURU-AI/internal/goal"
+	"github.com/purujawa06-bot/PURU-AI/internal/mcp"
 	"github.com/purujawa06-bot/PURU-AI/internal/telegram"
 )
 
@@ -877,6 +878,16 @@ func maskSecret(s string) string {
 	return s[:4] + "..." + s[len(s)-4:]
 }
 
+// sameMCPRuntimePaths reports whether an MCP manager can survive a config
+// reload unchanged (same config dir and workspace for ${WORKSPACE} expansion).
+func sameMCPRuntimePaths(a, b *config.Config) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.TrimSpace(a.ConfigDir) == strings.TrimSpace(b.ConfigDir) &&
+		strings.TrimSpace(a.Workspace) == strings.TrimSpace(b.Workspace)
+}
+
 func (a *App) saveAndReload(next *config.Config) error {
 	if next == nil {
 		return errors.New("nil config")
@@ -941,11 +952,37 @@ func (a *App) saveAndReload(next *config.Config) error {
 		newAgent.Models = reg
 	}
 
+	// Preserve the live MCP manager across config reloads. Replacing the agent
+	// without it silently drops mcp_manage and makes /mcp report "MCP manager
+	// not configured". Recreate only when the runtime paths changed.
+	var oldMCP *mcp.Manager
 	a.mu.Lock()
 	oldCfg := a.cfg
+	oldAgent := a.agent
+	if oldAgent != nil {
+		newAgent.ToolsBuild = oldAgent.ToolsBuild
+		if oldAgent.MCP != nil && sameMCPRuntimePaths(oldCfg, loaded) {
+			newAgent.MCP = oldAgent.MCP
+		}
+	}
+	if newAgent.MCP == nil && loaded != nil {
+		newAgent.MCP = mcp.NewManager(mcp.NewStore(loaded.ConfigDir), loaded.Workspace, loaded.ConfigDir)
+		if oldAgent != nil && oldAgent.MCP != nil {
+			oldMCP = oldAgent.MCP
+		}
+		created := newAgent.MCP
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_ = created.Refresh(ctx)
+		}()
+	}
 	a.cfg = loaded
 	a.agent = newAgent
 	a.mu.Unlock()
+	if oldMCP != nil {
+		_ = oldMCP.Close()
+	}
 
 	if a.mem != nil {
 		if reg != nil {

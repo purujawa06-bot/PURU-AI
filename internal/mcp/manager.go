@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -66,6 +67,52 @@ func (m *Manager) StorePath() string {
 		return ""
 	}
 	return m.store.Path
+}
+
+// ConfigError reports a broken/unreadable mcp.json. Statuses() intentionally
+// returns best-effort data, so callers that show UI/prompt state should check
+// this to avoid reporting "no servers" when the config is actually invalid.
+func (m *Manager) ConfigError() error {
+	if m == nil {
+		return nil
+	}
+	_, err := m.loadFile()
+	return err
+}
+
+// SetAIInstallMode updates settings.ai_install (confirm|auto|off). This is a
+// user-facing setting; it is intentionally not exposed as an mcp_manage action
+// so the model cannot disable its own confirmation gate.
+func (m *Manager) SetAIInstallMode(mode string) error {
+	if m == nil || m.store == nil {
+		return fmt.Errorf("mcp store not configured")
+	}
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	switch mode {
+	case AIInstallConfirm, AIInstallAuto, AIInstallOff:
+	default:
+		return fmt.Errorf("unsupported ai_install mode %q (use confirm|auto|off)", mode)
+	}
+	f, err := m.loadFile()
+	if err != nil {
+		return err
+	}
+	f.Settings.AIInstall = mode
+	return m.saveFile(f)
+}
+
+// RestoreBackup replaces mcp.json with the last known good backup and reloads
+// enabled servers.
+func (m *Manager) RestoreBackup() error {
+	if m == nil || m.store == nil {
+		return fmt.Errorf("mcp store not configured")
+	}
+	if err := m.store.RestoreBackup(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return m.Refresh(ctx)
 }
 
 func (m *Manager) Close() error {

@@ -35,7 +35,7 @@ func (a *App) makeMCPConfirm(chatID int64) func(context.Context, string, string)
 		if len(detailShow) > 3500 {
 			detailShow = detailShow[:3500] + "..."
 		}
-		msg := fmt.Sprintf("🔌 <b>MCP confirmation</b>\n\n<b>%s</b>\n<pre>%s</pre>\n\nApprove this action?", htmlEscape(title), htmlEscape(detailShow))
+		msg := fmt.Sprintf("🔌 <b>MCP confirmation</b>\n\n<b>%s</b>\n<pre>%s</pre>\n\nApprove this action? Cancel skips only this attempt; PuruClaw can ask again later.", htmlEscape(title), htmlEscape(detailShow))
 		markup := &telegram.InlineKeyboard{Rows: [][]telegram.Button{{
 			{Text: "✅ Approve", Data: "mcp:confirm:" + id},
 			{Text: "❌ Cancel", Data: "mcp:deny:" + id},
@@ -77,6 +77,27 @@ func randomID() string {
 	return hex.EncodeToString(b[:])
 }
 
+// ensureMCP lazily wires the MCP manager if a config reload (or a partially
+// initialized app) left it nil. Keeps /mcp and mcp_manage usable.
+func (a *App) ensureMCP() *mcp.Manager {
+	if a == nil || a.agent == nil || a.cfg == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.agent.MCP != nil {
+		return a.agent.MCP
+	}
+	mgr := mcp.NewManager(mcp.NewStore(a.cfg.ConfigDir), a.cfg.Workspace, a.cfg.ConfigDir)
+	a.agent.MCP = mgr
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = mgr.Refresh(ctx)
+	}()
+	return mgr
+}
+
 func (a *App) handleMCPCommand(ctx context.Context, msg *telegram.Message) error {
 	if a == nil || msg == nil || msg.Chat == nil {
 		return nil
@@ -84,15 +105,32 @@ func (a *App) handleMCPCommand(ctx context.Context, msg *telegram.Message) error
 	if a.cfg == nil || msg.From == nil || !a.cfg.IsUserAllowed(msg.From.ID) {
 		return a.safeReplyHTML(ctx, msg, "Access denied.", true)
 	}
-	if a.agent == nil || a.agent.MCP == nil {
+	if a.agent == nil || a.ensureMCP() == nil {
 		return a.safeReplyHTML(ctx, msg, "MCP manager not configured.", true)
 	}
 	parts := strings.Fields(strings.TrimSpace(msg.Text))
-	// /mcp [list|runtimes|remove|enable|disable|restart|add ...]
+	// /mcp [list|runtimes|mode|repair|remove|enable|disable|restart|add ...]
 	if len(parts) <= 1 || parts[1] == "list" {
 		return a.replyMCPStatus(ctx, msg)
 	}
 	switch parts[1] {
+	case "mode":
+		mode := ""
+		if len(parts) > 2 {
+			mode = parts[2]
+		}
+		if mode == "" {
+			return a.safeReplyHTML(ctx, msg, "MCP ai_install mode: <code>"+htmlEscape(a.agent.MCP.AIInstallMode())+"</code>\nUsage: <code>/mcp mode confirm|auto|off</code>", true)
+		}
+		if err := a.agent.MCP.SetAIInstallMode(mode); err != nil {
+			return a.safeReplyHTML(ctx, msg, "MCP error: "+htmlEscape(err.Error()), true)
+		}
+		return a.replyMCPStatus(ctx, msg)
+	case "repair":
+		if err := a.agent.MCP.RestoreBackup(); err != nil {
+			return a.safeReplyHTML(ctx, msg, "MCP repair failed: "+htmlEscape(err.Error()), true)
+		}
+		return a.replyMCPStatus(ctx, msg)
 	case "runtimes":
 		rt := a.agent.MCP.Runtimes()
 		if len(rt) == 0 {
@@ -152,7 +190,7 @@ func (a *App) handleMCPCommand(ctx context.Context, msg *telegram.Message) error
 		}
 		return a.replyMCPStatus(ctx, msg)
 	default:
-		return a.safeReplyHTML(ctx, msg, "Usage: /mcp [list|runtimes|add|remove|enable|disable|restart]", true)
+		return a.safeReplyHTML(ctx, msg, "Usage: /mcp [list|runtimes|mode|repair|add|remove|enable|disable|restart]", true)
 	}
 }
 
@@ -166,7 +204,7 @@ func (a *App) replyMCPStatus(ctx context.Context, msg *telegram.Message) error {
 
 func (a *App) renderMCPRuntimesScreen() (string, *telegram.InlineKeyboard) {
 	m := a.msg()
-	if a == nil || a.agent == nil || a.agent.MCP == nil {
+	if a == nil || a.agent == nil || a.ensureMCP() == nil {
 		return m.MenuMCP + "\n\nMCP manager not configured.", &telegram.InlineKeyboard{Rows: [][]telegram.Button{a.navBackHomeRow()}}
 	}
 	rt := a.agent.MCP.Runtimes()
@@ -197,7 +235,7 @@ func (a *App) renderMCPRuntimesScreen() (string, *telegram.InlineKeyboard) {
 }
 
 func (a *App) handleMCPAddPending(ctx context.Context, chatID int64, menuMessageID int64, value string) {
-	if a == nil || a.agent == nil || a.agent.MCP == nil {
+	if a == nil || a.agent == nil || a.ensureMCP() == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
@@ -231,7 +269,7 @@ func (a *App) handleMCPAddPending(ctx context.Context, chatID int64, menuMessage
 }
 
 func (a *App) runMCPNavAction(chatID int64, messageID int64, name, action string) {
-	if a == nil || a.agent == nil || a.agent.MCP == nil || a.tg == nil {
+	if a == nil || a.agent == nil || a.ensureMCP() == nil || a.tg == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -274,12 +312,19 @@ func (a *App) runMCPNavAction(chatID int64, messageID int64, name, action string
 
 func (a *App) renderMCPScreen() (string, *telegram.InlineKeyboard) {
 	m := a.msg()
-	if a == nil || a.agent == nil || a.agent.MCP == nil {
+	if a == nil || a.agent == nil || a.ensureMCP() == nil {
 		return m.MenuMCP + "\n\nMCP manager not configured.", &telegram.InlineKeyboard{Rows: [][]telegram.Button{a.navBackHomeRow()}}
 	}
 	statuses := a.agent.MCP.Statuses()
 	var b strings.Builder
 	b.WriteString(m.MenuMCP + "\n")
+	b.WriteString("────────────────\n")
+	cfgErr := a.agent.MCP.ConfigError()
+	if cfgErr != nil {
+		b.WriteString("⚠️ <b>mcp.json error:</b> <code>" + htmlEscape(truncPreview(cfgErr.Error())) + "</code>\n")
+		b.WriteString("Restore the last good config with <code>/mcp repair</code>.\n\n")
+	}
+	b.WriteString("ai_install: <code>" + htmlEscape(a.agent.MCP.AIInstallMode()) + "</code> — <code>/mcp mode confirm|auto|off</code>\n")
 	b.WriteString("────────────────\n")
 	if len(statuses) == 0 {
 		b.WriteString("No MCP servers configured.\n")

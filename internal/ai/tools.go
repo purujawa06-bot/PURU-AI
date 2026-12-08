@@ -53,6 +53,10 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 		ws = a.Config.Workspace
 		restrict = a.Config.RestrictWorkspace
 	}
+	mcpConfigPath := ""
+	if a != nil && a.MCP != nil {
+		mcpConfigPath = a.MCP.StorePath()
+	}
 	mk := func(name string, run func(ctx context.Context, args map[string]any) (any, error)) *Tool {
 		// Single source of truth: allParamsDesc + allToolsDesc in tools_schema.go.
 		desc := toolDescription(name)
@@ -87,6 +91,9 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 					return errVal("write_file", outputErr("fs.content_required"))
 				}
 				path := argStr(args, "path")
+				if mcpProtectedPath(path, mcpConfigPath) {
+					return errVal("write_file", outputErr("mcp.config_write_blocked", path))
+				}
 				created, err := writeLocalFile(ws, restrict, path, content, argBool(args, "overwrite"))
 				if err != nil {
 					return errVal("write_file", err)
@@ -116,6 +123,9 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 					return errVal("edit_file", outputErr("edit_file.new_required"))
 				}
 				path := argStr(args, "path")
+				if mcpProtectedPath(path, mcpConfigPath) {
+					return errVal("edit_file", outputErr("mcp.config_write_blocked", path))
+				}
 				if err := editLocalFile(ws, restrict, path, oldText, newText); err != nil {
 					return errVal("edit_file", err)
 				}
@@ -128,6 +138,9 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 					return errVal("edit_file_by_line", outputErr("fs.content_required"))
 				}
 				path := argStr(args, "path")
+				if mcpProtectedPath(path, mcpConfigPath) {
+					return errVal("edit_file_by_line", outputErr("mcp.config_write_blocked", path))
+				}
 				start := argInt(args, "start_line")
 				end := argInt(args, "end_line")
 				if err := editLocalFileByLine(ws, restrict, path, start, end, content); err != nil {
@@ -142,6 +155,9 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 					return errVal("append_file", outputErr("fs.content_required"))
 				}
 				path := argStr(args, "path")
+				if mcpProtectedPath(path, mcpConfigPath) {
+					return errVal("append_file", outputErr("mcp.config_write_blocked", path))
+				}
 				if err := appendLocalFile(ws, restrict, path, content); err != nil {
 					return errVal("append_file", err)
 				}
@@ -187,6 +203,9 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 					command := argStr(args, "command")
 					if command == "" {
 						return errVal("run_shell_command", outputErr("run_shell_command.command_required"))
+					}
+					if mcpShellTouchesConfig(command, mcpConfigPath) {
+						return errVal("run_shell_command", outputErr("mcp.shell_config_blocked"))
 					}
 					dir, err := resolveWorkdir(ws, restrict, argStr(args, "cwd"))
 					if err != nil {

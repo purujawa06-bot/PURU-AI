@@ -65,7 +65,7 @@ var allToolsDesc = map[string]string{
 	"web_fetch":         "Fetch a public http/https URL and return its content as text or HTML, optionally sliced by start_line/length. For discovery use web_search first; this fetches one known URL.",
 	"web_search":        "Search the web and return ranked results. Use to find URLs or current information, then call web_fetch on the most relevant link. Requires web search to be configured (opt-in).",
 	"manage_schedule":   "Create, list, update, remove, and enable/disable scheduled agent jobs. A job runs its prompt on its schedule (once, every N seconds, daily at a time, or cron). Use job_id from action=list/add for get/update/remove/enable/disable. Maximum duration and run limits are set via days/max_runs; both default to no limit.",
-	"mcp_manage":        "Manage MCP (Model Context Protocol) servers and inspect available MCP tools/runtimes. Use action=runtimes to detect npx/uvx/docker/node/python. Use action=add to install/register a server (stdio: command+args, http/sse: url). Adding/removing may require user confirmation. After add/restart, MCP tools appear as mcp__<server>__<tool>.",
+	"mcp_manage":        "Manage MCP (Model Context Protocol) servers and inspect available MCP tools/runtimes. Use action=runtimes to detect npx/uvx/docker/node/python. Use action=add to install/register a server (stdio: command+args, http/sse: url). Adding/removing may require user confirmation; a cancelled confirmation applies only to that attempt, so retry later if the user asks. Never edit mcp.json directly with file/shell tools. After add/restart, MCP tools appear as mcp__<server>__<tool> on the next user message (no gateway restart needed).",
 }
 
 // allOutputs is the single source of truth for every message a tool returns:
@@ -199,6 +199,10 @@ var allOutputs = map[string]string{
 	"manage_schedule.days_max":           "days must be under 366",
 	"manage_schedule.max_runs_negative":  "max_runs cannot be negative",
 	"manage_schedule.max_runs_max":       "max_runs must be under 10000",
+
+	// MCP config protection (file/shell write guards).
+	"mcp.config_write_blocked": "MCP config is managed by the MCP manager; do not edit %s directly. Use mcp_manage (action=add|remove|enable|disable|restart) or read_file to inspect it.",
+	"mcp.shell_config_blocked": "run_shell_command cannot touch mcp.json because it is managed by the MCP manager. Use mcp_manage instead (action=add|remove|enable|disable|restart|list|tools), or read_file to inspect the config.",
 }
 
 // outputText returns the message template for key. A missing or empty key

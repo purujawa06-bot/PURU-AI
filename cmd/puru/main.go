@@ -167,6 +167,12 @@ Usage:
   puru mcp remove <name> [--config PATH]
     Remove an MCP server.
 
+  puru mcp mode [confirm|auto|off] [--config PATH]
+    Show or set settings.ai_install. confirm asks before AI-driven changes.
+
+  puru mcp repair [--config PATH]
+    Restore mcp.json from the last known good mcp.json.bak.
+
 Global flags:
   --config PATH   path to config.json (default ~/.puru/config.json)
   CONFIG env      inline JSON config, e.g. CONFIG='{"telegram_bot_token":"..."}'
@@ -1064,7 +1070,14 @@ func runChat(args []string) error {
 	hist := history.New(cfg.HistoryDir())
 	mem := memory.New(cfg.Workspace)
 	mem.Model = llm
-	agent := &ai.Agent{Client: llm, Models: reg, Config: cfg, HTTP: hc}
+	mgr := mcp.NewManager(mcp.NewStore(cfg.ConfigDir), cfg.Workspace, cfg.ConfigDir)
+	defer mgr.Close()
+	{
+		rctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_ = mgr.Refresh(rctx)
+		cancel()
+	}
+	agent := &ai.Agent{Client: llm, Models: reg, Config: cfg, HTTP: hc, MCP: mgr}
 	ctx := context.Background()
 
 	if o.reset {
@@ -1340,7 +1353,7 @@ func runMCP(args []string) error {
 		rest = append(rest, args[i])
 	}
 	if len(rest) == 0 {
-		return errors.New("usage: puru mcp <list|add|remove> ...")
+		return errors.New("usage: puru mcp <list|add|remove|mode|repair> ...")
 	}
 	// config is optional for mcp; we only need config dir/workspace defaults.
 	cfg, err := config.Load(configPath)
@@ -1354,6 +1367,9 @@ func runMCP(args []string) error {
 	defer cancel()
 	switch rest[0] {
 	case "list":
+		if err := mgr.ConfigError(); err != nil {
+			fmt.Println("config error:", err)
+		}
 		st := mgr.Statuses()
 		if len(st) == 0 {
 			fmt.Println("No MCP servers configured.")
@@ -1398,6 +1414,22 @@ func runMCP(args []string) error {
 			return err
 		}
 		fmt.Println("removed", rest[1])
+		return nil
+	case "mode":
+		if len(rest) < 2 {
+			fmt.Println("ai_install mode:", mgr.AIInstallMode())
+			return nil
+		}
+		if err := mgr.SetAIInstallMode(rest[1]); err != nil {
+			return err
+		}
+		fmt.Println("ai_install mode:", mgr.AIInstallMode())
+		return nil
+	case "repair":
+		if err := mgr.RestoreBackup(); err != nil {
+			return err
+		}
+		fmt.Println("restored config from backup:", store.Path+".bak")
 		return nil
 	default:
 		return fmt.Errorf("unknown mcp command %q", rest[0])

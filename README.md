@@ -91,7 +91,7 @@ go build -o puru-ai ./cmd/puru
 | `/model` | List or switch AI model (`/model <name>`, `/model default`) |
 | `/goal` | Show/set/pause/resume/clear goal |
 | `/sched` | List scheduled jobs (`/sched remove <id>`) |
-| `/mcp` | Manage MCP servers (`/mcp list|add|remove|enable|disable|runtimes`) |
+| `/mcp` | Manage MCP servers (`/mcp list|add|remove|enable|disable|runtimes|mode|repair`) |
 | `/skills` | List installed skills |
 
 In groups, use `/ai <question>`.
@@ -250,7 +250,7 @@ go build -o puru-ai ./cmd/puru
 | `/model` | Lihat atau ganti model AI (`/model <nama>`, `/model default`) |
 | `/goal` | Lihat/atur/jeda/lanjutkan/hapus goal |
 | `/sched` | Daftar jadwal (`/sched remove <id>`) |
-| `/mcp` | Kelola server MCP (`/mcp list|add|remove|enable|disable|runtimes`) |
+| `/mcp` | Kelola server MCP (`/mcp list|add|remove|enable|disable|runtimes|mode|repair`) |
 | `/skills` | Daftar skill terpasang |
 
 Di grup, gunakan `/ai <pertanyaan>`.

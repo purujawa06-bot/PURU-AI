@@ -1531,7 +1531,7 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 	if err != nil {
 		return err
 	}
-	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", Model: loadModelName(userID), TaskGoal: st.Objective}
+	opts := &ai.ProcessOptions{ChatID: userID, DeliveryChatID: msg.Chat.ID, Channel: "telegram", Model: loadModelName(userID), TaskGoal: st.Objective, Confirm: a.makeMCPConfirm(msg.Chat.ID)}
 	if msg.From != nil {
 		opts.User = &ai.TelegramUser{ID: msg.From.ID, Username: msg.From.Username, FirstName: msg.From.FirstName, LastName: msg.From.LastName}
 	}

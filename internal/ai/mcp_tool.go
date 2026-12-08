@@ -2,11 +2,29 @@ package ai
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/mcp"
 )
+
+// errMCPUserCancelled marks a deliberate "no" from the user. Callers convert it
+// into a soft tool result so a single cancel never looks like a permanent MCP
+// failure (models otherwise stop using mcp_manage for the rest of the session).
+var errMCPUserCancelled = errors.New("cancelled by user")
+
+func cancelledMCPResult(name, hint string) map[string]any {
+	return map[string]any{
+		"ok":        true,
+		"tool":      name,
+		"cancelled": true,
+		"applied":   false,
+		"retryable": true,
+		"reason":    "user_declined",
+		"hint":      hint,
+	}
+}
 
 func normalizeMCPParams(schema any) map[string]any {
 	if schema == nil {
@@ -47,6 +65,9 @@ func buildMCPManageTool(a *Agent, opts *ProcessOptions, errVal func(string, erro
 			action := strings.ToLower(strings.TrimSpace(argStr(args, "action")))
 			switch action {
 			case "list":
+				if err := a.MCP.ConfigError(); err != nil {
+					return errVal("mcp_manage", err)
+				}
 				return okResult("mcp_manage", map[string]any{"servers": a.MCP.Statuses(), "config_path": a.MCP.StorePath()}), nil
 			case "runtimes":
 				return okResult("mcp_manage", map[string]any{"runtimes": a.MCP.Runtimes()}), nil
@@ -62,6 +83,9 @@ func buildMCPManageTool(a *Agent, opts *ProcessOptions, errVal func(string, erro
 					return errVal("mcp_manage", fmt.Errorf("name is required"))
 				}
 				if err := confirmMCPAction(ctx, a, opts, "Remove MCP server", name); err != nil {
+					if errors.Is(err, errMCPUserCancelled) {
+						return cancelledMCPResult("mcp_manage", "Remove was declined for this attempt only; no server was removed. MCP is still available. If the user asks again, call mcp_manage action=remove again. Never edit mcp.json directly."), nil
+					}
 					return errVal("mcp_manage", err)
 				}
 				if err := a.MCP.RemoveServer(name); err != nil {
@@ -75,6 +99,9 @@ func buildMCPManageTool(a *Agent, opts *ProcessOptions, errVal func(string, erro
 				}
 				st, err := a.MCP.SetEnabled(ctx, name, action == "enable")
 				if err != nil {
+					if st.Name != "" {
+						return okResult("mcp_manage", map[string]any{"server": st, "saved": true, "connected": false, "warning": err.Error(), "hint": "Config saved, but the server did not connect. Check mcp_manage action=list or retry action=restart; do not edit mcp.json directly."}), nil
+					}
 					return errVal("mcp_manage", err)
 				}
 				return okResult("mcp_manage", map[string]any{"server": st}), nil
@@ -85,6 +112,9 @@ func buildMCPManageTool(a *Agent, opts *ProcessOptions, errVal func(string, erro
 				}
 				st, err := a.MCP.Restart(ctx, name)
 				if err != nil {
+					if st.Name != "" {
+						return okResult("mcp_manage", map[string]any{"server": st, "connected": false, "warning": err.Error(), "hint": "Restart failed to connect. Check mcp_manage action=list and the server command/logs; do not edit mcp.json directly."}), nil
+					}
 					return errVal("mcp_manage", err)
 				}
 				return okResult("mcp_manage", map[string]any{"server": st}), nil
@@ -110,13 +140,27 @@ func buildMCPManageTool(a *Agent, opts *ProcessOptions, errVal func(string, erro
 				// Confirmation gate
 				detail := fmt.Sprintf("name=%s transport=%s command=%s args=%v url=%s", name, cfg.NormalizedTransport(), cfg.Command, cfg.Args, cfg.URL)
 				if err := confirmMCPInstall(ctx, a, opts, name, cfg, detail); err != nil {
+					if errors.Is(err, errMCPUserCancelled) {
+						return cancelledMCPResult("mcp_manage", fmt.Sprintf("Install of %q was declined for this attempt only; nothing was saved. MCP remains available and is not disabled. Ask the user first, then call mcp_manage action=add again if they want to retry. Never edit mcp.json directly.", name)), nil
+					}
 					return errVal("mcp_manage", err)
 				}
 				st, err := a.MCP.AddServer(ctx, name, cfg)
 				if err != nil {
+					if st.Name != "" {
+						// Config was saved but the server did not connect. Report a
+						// partial success so the model does not "fix" mcp.json by hand.
+						return okResult("mcp_manage", map[string]any{
+							"server":    st,
+							"saved":     true,
+							"connected": false,
+							"warning":   err.Error(),
+							"hint":      "Config saved; the server has not connected yet. Its mcp__ tools appear on the next user message (no gateway restart needed). Check mcp_manage action=list or retry action=restart. Never edit mcp.json directly.",
+						}), nil
+					}
 					return errVal("mcp_manage", err)
 				}
-				return okResult("mcp_manage", map[string]any{"server": st, "hint": "MCP server saved. Its tools are available as mcp__" + sanitizeMCPName(name) + "__<tool> on the next tool lookup."}), nil
+				return okResult("mcp_manage", map[string]any{"server": st, "saved": true, "connected": st.Connected, "hint": "MCP server saved and enabled. Its tools are available as mcp__" + sanitizeMCPName(name) + "__<tool> on the next user message (no gateway restart needed); use mcp_manage action=tools to inspect them now."}), nil
 			default:
 				return errVal("mcp_manage", fmt.Errorf("unsupported action %q (use list|runtimes|tools|add|remove|enable|disable|restart)", action))
 			}
@@ -140,7 +184,7 @@ func confirmMCPAction(ctx context.Context, a *Agent, opts *ProcessOptions, title
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("action cancelled by user")
+		return errMCPUserCancelled
 	}
 	return nil
 }
@@ -153,21 +197,21 @@ func confirmMCPInstall(ctx context.Context, a *Agent, opts *ProcessOptions, name
 	// Basic launcher allowlist check for stdio.
 	if cfg.NormalizedTransport() == mcp.TransportStdio {
 		if !a.MCP.IsLauncherAllowed(cfg.Command) {
-			return fmt.Errorf("launcher %q is not allowed; allowed launchers: %v (edit mcp.json settings.allow_launchers)", cfg.Command, a.MCPIsLauncherAllowedList())
+			return fmt.Errorf("launcher %q is not allowed; allowed launchers: %v. Ask the user to update settings.allow_launchers in mcp.json (do not edit it yourself)", cfg.Command, a.MCPIsLauncherAllowedList())
 		}
 	}
 	if mode == mcp.AIInstallAuto {
 		return nil
 	}
 	if opts == nil || opts.Confirm == nil {
-		return fmt.Errorf("confirmation required to install MCP server %q. Ask the user to approve, or use /mcp / `puru mcp add`", name)
+		return fmt.Errorf("confirmation required to install MCP server %q, but this context has no interactive confirmation. Ask the user to run /mcp add or `puru mcp add`, or enable ai_install=auto via /mcp mode auto", name)
 	}
 	ok, err := opts.Confirm(ctx, "Install MCP server", detail)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("MCP install cancelled by user")
+		return errMCPUserCancelled
 	}
 	return nil
 }
