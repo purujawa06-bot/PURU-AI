@@ -5,12 +5,12 @@ import "testing"
 // Command names end at the first non-word character, so longer words
 // sharing a prefix ("/stopwatch") are plain user text for the agent.
 func TestIsCommandBoundary(t *testing.T) {
-	for _, c := range []string{"/help", "/help@bot", "/clear", "/token", "/stop", "/stop@bot", "/sched", "/sched remove abc", "/stop.", "/skills", "/skills@bot", "/start", "/settings", "/cancel", "/init", "/init@bot"} {
+	for _, c := range []string{"/help", "/help@bot", "/clear", "/token", "/stop", "/stop@bot", "/sched", "/sched remove abc", "/stop.", "/skills", "/skills@bot", "/start", "/settings", "/cancel", "/init", "/init@bot", "/mcp", "/mcp@bot", "/mcp list", "/mcp."} {
 		if !isCommand(c) {
 			t.Errorf("isCommand(%q) = false, want true", c)
 		}
 	}
-	for _, c := range []string{"/stopwatch", "/clearance", "/tokenize x", "/helpdesk", "/scheduler", "halo"} {
+	for _, c := range []string{"/stopwatch", "/clearance", "/tokenize x", "/helpdesk", "/scheduler", "/mcpx", "/mcpserver", "halo"} {
 		if isCommand(c) {
 			t.Errorf("isCommand(%q) = true, want false", c)
 		}
@@ -18,12 +18,12 @@ func TestIsCommandBoundary(t *testing.T) {
 }
 
 func TestIsUnknownCommand(t *testing.T) {
-	for _, c := range []string{"/menusss", "/reset", "/menusss arg", "/menusss@purubot", "/helpdesk", "/stopwatch", "/aid", "/settingss", "/startx"} {
+	for _, c := range []string{"/menusss", "/reset", "/menusss arg", "/menusss@purubot", "/helpdesk", "/stopwatch", "/aid", "/settingss", "/startx", "/mcpx", "/mcpserver"} {
 		if !isUnknownCommand(c) {
 			t.Errorf("isUnknownCommand(%q) = false, want true", c)
 		}
 	}
-	for _, c := range []string{"/help", "/menu@bot", "/stop.", "/ai", "/ai halo", "/ai@purubot halo", "/home/user/file.txt", "/usr/bin/env", "halo", "/", ""} {
+	for _, c := range []string{"/help", "/menu@bot", "/stop.", "/ai", "/ai halo", "/ai@purubot halo", "/mcp", "/mcp list", "/mcp@bot add x y", "/home/user/file.txt", "/usr/bin/env", "halo", "/", ""} {
 		if isUnknownCommand(c) {
 			t.Errorf("isUnknownCommand(%q) = true, want false", c)
 		}

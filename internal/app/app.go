@@ -540,7 +540,7 @@ func isCommandChar(c byte) bool {
 var builtinCommands = map[string]struct{}{
 	"/help": {}, "/menu": {}, "/clear": {}, "/token": {}, "/stop": {},
 	"/sched": {}, "/skills": {}, "/model": {}, "/goal": {}, "/settings": {},
-	"/start": {}, "/cancel": {}, "/update": {}, "/init": {},
+	"/start": {}, "/cancel": {}, "/update": {}, "/init": {}, "/mcp": {},
 }
 
 func isCommand(s string) bool {
