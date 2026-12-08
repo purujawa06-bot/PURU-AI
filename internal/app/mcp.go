@@ -40,7 +40,7 @@ func (a *App) makeMCPConfirm(chatID int64) func(context.Context, string, string)
 			{Text: "✅ Approve", Data: "mcp:confirm:" + id},
 			{Text: "❌ Cancel", Data: "mcp:deny:" + id},
 		}}}
-		if err := a.tg.SendMessage(ctx, chatID, msg, map[string]any{
+		if _, err := a.tg.SendMessage(ctx, chatID, msg, map[string]any{
 			"parse_mode":               "HTML",
 			"disable_web_page_preview": true,
 			"reply_markup":             markup,
@@ -86,7 +86,7 @@ func (a *App) handleMCPCommand(ctx context.Context, msg *telegram.Message) error
 		return nil
 	}
 	if a.cfg == nil || msg.From == nil || !a.cfg.IsUserAllowed(msg.From.ID) {
-		return a.safeReplyHTML(ctx, msg, a.msg().AccessDenied, true)
+		return a.safeReplyHTML(ctx, msg, "Access denied.", true)
 	}
 	if a.agent == nil || a.agent.MCP == nil {
 		return a.safeReplyHTML(ctx, msg, "MCP manager not configured.", true)
