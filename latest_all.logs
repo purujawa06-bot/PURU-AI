@@ -1,21 +1,21 @@
 github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt
 github.com/purujawa06-bot/PURU-AI/cmd/launcher
-github.com/purujawa06-bot/PURU-AI/cmd/updater
-github.com/purujawa06-bot/PURU-AI
 github.com/purujawa06-bot/PURU-AI/cmd/cli
+github.com/purujawa06-bot/PURU-AI
 github.com/purujawa06-bot/PURU-AI/cmd/dump-tools
 github.com/purujawa06-bot/PURU-AI/cmd/puru
+github.com/purujawa06-bot/PURU-AI/cmd/updater
 TAP version 13
 # Subtest: resolveTag keeps an explicit prefix and adds a missing v
 ok 1 - resolveTag keeps an explicit prefix and adds a missing v
   ---
-  duration_ms: 1.314831
+  duration_ms: 1.349666
   type: 'test'
   ...
 # Subtest: tagVariants also tries the other prefix spelling
 ok 2 - tagVariants also tries the other prefix spelling
   ---
-  duration_ms: 0.520944
+  duration_ms: 0.565473
   type: 'test'
   ...
 1..2
@@ -26,33 +26,33 @@ ok 2 - tagVariants also tries the other prefix spelling
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 130.210869
+# duration_ms 58.424556
 ?   	github.com/purujawa06-bot/PURU-AI	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/cli	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/launcher	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.061s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.089s
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/updater	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	25.126s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.012s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.016s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.576s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.010s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.008s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.026s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	13.901s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.032s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.041s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.648s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.032s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.004s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.007s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.021s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.010s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.013s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.003s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.017s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.003s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.030s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.022s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.011s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.008s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.004s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.006s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.028s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.005s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.039s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.029s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/update	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.007s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.015s
 go: downloading github.com/tmc/langchaingo v0.1.14
 go: downloading google.golang.org/genai v1.79.1
 go: downloading github.com/purujawa06-bot/PuruToolsParser v0.0.0-20261202113838-ab20c1118fee
