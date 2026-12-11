@@ -67,7 +67,7 @@ Rules:
 
 type Manager struct {
 	Workspace string
-	// Model summarizes history (retryModel: non-streaming call, 5x retry).
+	// Model summarizes history (retryModel: non-streaming call, 10x retry).
 	// Nil = Compact fails closed (history is kept, next message retries).
 	Model llms.Model
 }

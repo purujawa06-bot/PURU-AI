@@ -7,9 +7,9 @@
 // is ready in config.json), no
 // fallback: one executor run per request, max iterations from config (default
 // 500), pause between iterations from config (loop_delay_seconds, default 3s).
-// Every model call streams, and API errors are retried up to 5x total (2s
-// delay) per call — failed tools are never re-run because retries happen
-// inside the model call, not the run.
+// Every model call streams, and API errors plus empty responses are retried
+// up to 10x total (2s delay) per call — failed tools are never re-run because
+// retries happen inside the model call, not the run.
 package ai
 
 import (
@@ -454,20 +454,45 @@ func (ra *requestAgent) Plan(
 	}
 
 	generate := func(ctx context.Context, mlist []llms.MessageContent, rlist []string) (*llms.ContentResponse, error) {
+		call := func() (*llms.ContentResponse, error) {
+			var r *llms.ContentResponse
+			var gerr error
+			if rc, ok := ra.llm.(reasoningClient); ok {
+				r, gerr = rc.GenerateContentWithReasoning(ctx, mlist, rlist, callOpts...)
+			} else {
+				r, gerr = ra.llm.GenerateContent(ctx, mlist, callOpts...)
+			}
+			if gerr != nil {
+				log.Printf("[ai] GenerateContent failed: %v", gerr)
+				return nil, gerr
+			}
+			if r == nil || len(r.Choices) == 0 {
+				log.Printf("[ai] model returned empty response")
+				return nil, errors.New("empty model response")
+			}
+			return r, nil
+		}
 		var r *llms.ContentResponse
-		var gerr error
-		if rc, ok := ra.llm.(reasoningClient); ok {
-			r, gerr = rc.GenerateContentWithReasoning(ctx, mlist, rlist, callOpts...)
-		} else {
-			r, gerr = ra.llm.GenerateContent(ctx, mlist, callOpts...)
-		}
-		if gerr != nil {
-			log.Printf("[ai] GenerateContent failed: %v", gerr)
-			return nil, gerr
-		}
-		if r == nil || len(r.Choices) == 0 {
-			log.Printf("[ai] model returned empty response")
-			return nil, errors.New("empty model response")
+		for attempt := 1; ; attempt++ {
+			var gerr error
+			r, gerr = call()
+			if gerr != nil {
+				return nil, gerr
+			}
+			if responseHasFinalOutput(r) {
+				break
+			}
+			// retryModel already retries API errors and totally empty payloads.
+			// A reasoning-only payload is non-empty for summarizers but yields no
+			// final answer here, so retry it with the same total attempt budget.
+			if attempt >= maxAPIAttempts {
+				log.Printf("[ai] model returned no final answer after %d attempts (finish_reason=%q)", attempt, r.Choices[0].StopReason)
+				return nil, errEmptyModelResponse
+			}
+			log.Printf("[ai] empty final answer (finish_reason=%q, attempt=%d/%d) — retrying in %v", r.Choices[0].StopReason, attempt, maxAPIAttempts, apiRetryDelay)
+			if !sleepOrDone(ctx, apiRetryDelay) {
+				return nil, ctx.Err()
+			}
 		}
 		ra.totalTokens += usageFromChoices(r)
 		ra.lastUsage = lastUsageFrom(r)

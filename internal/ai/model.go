@@ -3,6 +3,7 @@ package ai
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -17,16 +18,24 @@ import (
 func noopStream(context.Context, []byte) error { return nil }
 
 const (
-	// maxAPIAttempts: tiap pemanggilan API yang error diulang sampai total 5x.
-	maxAPIAttempts = 5
-	// apiRetryDelay: jeda antar percobaan ulang.
-	apiRetryDelay = 2 * time.Second
+	// maxAPIAttempts: tiap pemanggilan API yang error atau mengembalikan
+	// respons kosong diulang sampai total 10x.
+	maxAPIAttempts = 10
 )
 
+// apiRetryDelay is the pause between retries. It is a variable so tests can
+// shorten it.
+var apiRetryDelay = 2 * time.Second
+
+// errEmptyModelResponse marks a successful API call whose payload carries no
+// usable content (no text, tool/function call, or reasoning). It is treated
+// like an API error so the wrapper retries it.
+var errEmptyModelResponse = errors.New("empty model response")
+
 // retryModel wraps an llms.Model: every GenerateContent/Call that returns an
-// API error is retried up to maxAPIAttempts total with apiRetryDelay between
-// attempts. Retries happen per model call (inside one executor step), so
-// already-executed tools are never re-run.
+// API error or an empty response is retried up to maxAPIAttempts total with
+// apiRetryDelay between attempts. Retries happen per model call (inside one
+// executor step), so already-executed tools are never re-run.
 type retryModel struct {
 	inner llms.Model
 }
@@ -41,6 +50,61 @@ func sleepOrDone(ctx context.Context, d time.Duration) bool {
 	case <-t.C:
 		return true
 	}
+}
+
+// choiceHasUsefulContent reports whether a choice carries anything the agent
+// can act on: text, tool/function calls, or reasoning/thinking text.
+func choiceHasUsefulContent(c *llms.ContentChoice) bool {
+	if c == nil {
+		return false
+	}
+	if strings.TrimSpace(c.Content) != "" {
+		return true
+	}
+	if len(c.ToolCalls) > 0 || c.FuncCall != nil {
+		return true
+	}
+	if strings.TrimSpace(c.ReasoningContent) != "" {
+		return true
+	}
+	for _, key := range []string{"ThinkingContent", "ReasoningContent"} {
+		if v, ok := c.GenerationInfo[key].(string); ok && strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// isEmptyModelResponse reports whether the provider returned a response
+// object with no usable content (e.g. finish_reason="" with empty text).
+// Tool-call-only responses are not empty: the agent needs to execute them.
+func isEmptyModelResponse(resp *llms.ContentResponse) bool {
+	if resp == nil || len(resp.Choices) == 0 {
+		return true
+	}
+	for _, c := range resp.Choices {
+		if choiceHasUsefulContent(c) {
+			return false
+		}
+	}
+	return true
+}
+
+// responseHasFinalOutput reports whether any choice carries text or a
+// tool/function call. Reasoning alone is not a final answer for the agent.
+func responseHasFinalOutput(resp *llms.ContentResponse) bool {
+	if resp == nil || len(resp.Choices) == 0 {
+		return false
+	}
+	for _, c := range resp.Choices {
+		if c == nil {
+			continue
+		}
+		if strings.TrimSpace(c.Content) != "" || len(c.ToolCalls) > 0 || c.FuncCall != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // IsContextOverflowError reports provider errors indicating the prompt/context
@@ -85,7 +149,7 @@ func (r *retryModel) do(ctx context.Context, what string, fn func() error) error
 		if attempt == maxAPIAttempts {
 			break
 		}
-		log.Printf("[ai] API error (%s %d/%d): %v — retrying in %v", what, attempt, maxAPIAttempts, err, apiRetryDelay)
+		log.Printf("[ai] API call failed (%s %d/%d): %v — retrying in %v", what, attempt, maxAPIAttempts, err, apiRetryDelay)
 		if !sleepOrDone(ctx, apiRetryDelay) {
 			return ctx.Err()
 		}
@@ -99,7 +163,13 @@ func (r *retryModel) Call(ctx context.Context, prompt string, options ...llms.Ca
 	err := r.do(ctx, "Call", func() error {
 		var e error
 		out, e = r.inner.Call(ctx, prompt, options...)
-		return e
+		if e != nil {
+			return e
+		}
+		if strings.TrimSpace(out) == "" {
+			return errEmptyModelResponse
+		}
+		return nil
 	})
 	return out, err
 }
@@ -110,7 +180,13 @@ func (r *retryModel) GenerateContent(ctx context.Context, messages []llms.Messag
 	err := r.do(ctx, "GenerateContent", func() error {
 		var e error
 		out, e = r.inner.GenerateContent(ctx, messages, options...)
-		return e
+		if e != nil {
+			return e
+		}
+		if isEmptyModelResponse(out) {
+			return errEmptyModelResponse
+		}
+		return nil
 	})
 	return out, err
 }
@@ -127,7 +203,13 @@ func (r *retryModel) GenerateContentWithReasoning(ctx context.Context, messages 
 	err := r.do(ctx, "GenerateContent", func() error {
 		var e error
 		out, e = rc.GenerateContentWithReasoning(ctx, messages, reasonings, options...)
-		return e
+		if e != nil {
+			return e
+		}
+		if isEmptyModelResponse(out) {
+			return errEmptyModelResponse
+		}
+		return nil
 	})
 	return out, err
 }
