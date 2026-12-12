@@ -8,7 +8,7 @@
 {
   "content": "hi\nthere\n",
   "overwrite": true,
-  "path": "/tmp/puru-tools-dump-121222607/written.txt"
+  "path": "/tmp/puru-tools-dump-552689925/written.txt"
 }
 ```
 
@@ -19,7 +19,7 @@
   "bytes": 9,
   "created": true,
   "ok": true,
-  "path": "/tmp/puru-tools-dump-121222607/written.txt",
+  "path": "/tmp/puru-tools-dump-552689925/written.txt",
   "tool": "write_file"
 }
 ```
