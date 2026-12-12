@@ -777,6 +777,13 @@ func (a *App) compactNeededFor(chatID int64, stored []*messages.Message) bool {
 // prepends a checkpoint user message, and pins the goal. On failure history is
 // kept as-is for retry.
 func (a *App) runCompact(ctx context.Context, userID int64, stored []*messages.Message, goal string) []*messages.Message {
+	return a.runCompactBudget(ctx, userID, stored, goal, 0)
+}
+
+// runCompactBudget is runCompact with a target token size for the returned
+// history (0 = default tail). Mid-run compaction lowers the target across
+// retries instead of failing when the newest turn is large.
+func (a *App) runCompactBudget(ctx context.Context, userID int64, stored []*messages.Message, goal string, budget int) []*messages.Message {
 	if a.mem == nil {
 		return stored
 	}
@@ -792,7 +799,7 @@ func (a *App) runCompact(ctx context.Context, userID int64, stored []*messages.M
 		PrevSummary: prevSummary,
 		History:     stored,
 	})
-	rel, summary, err := a.mem.CompactWithSummary(ctx, transcript)
+	rel, summary, err := a.mem.CompactWithSummaryBudget(ctx, transcript, a.compactInputBudget(loadModelName(userID)))
 	if err != nil {
 		log.Printf("[memory] compact failed: %v", err)
 		return stored
@@ -800,14 +807,37 @@ func (a *App) runCompact(ctx context.Context, userID int64, stored []*messages.M
 	if strings.TrimSpace(summary) == "" {
 		return stored
 	}
-	base := memory.WithoutCheckpoint(stored)
-	kept := history.KeepRecentTail(base, a.tailBudgetFor(loadModelName(userID)))
-	kept = memory.PrependCheckpoint(kept, summary)
-	kept = ensureGoalKept(kept, goal)
+	kept := a.keepAfterCompact(stored, summary, goal, budget, loadModelName(userID))
 	if err := a.hist.Set(userID, kept); err != nil {
 		log.Printf("[memory] save note failed: %v", err)
 	}
-	log.Printf("[memory] compacted -> %s for user %d", rel, userID)
+	log.Printf("[memory] compacted -> %s for user %d tokens=%d budget=%d", rel, userID, history.TokenCount(kept), budget)
+	return kept
+}
+
+// keepAfterCompact builds checkpoint + goal + recent tail and fits the result
+// into budget when one is given. The tail is reduced first; oversized message
+// payloads are truncated as a last resort so a single huge turn cannot defeat
+// compaction.
+func (a *App) keepAfterCompact(msgs []*messages.Message, summary, goal string, budget int, model string) []*messages.Message {
+	base := memory.WithoutCheckpoint(msgs)
+	tail := a.tailBudgetFor(model)
+	if budget > 0 {
+		reserve := history.TokenCount([]*messages.Message{memory.CheckpointMessage(summary)}) + 64
+		room := budget - reserve
+		if room < 512 {
+			room = 512
+		}
+		if room < tail {
+			tail = room
+		}
+	}
+	kept := history.KeepRecentTail(base, tail)
+	kept = memory.PrependCheckpoint(kept, summary)
+	kept = ensureGoalKept(kept, goal)
+	if budget > 0 {
+		kept = history.FitMessagesToBudget(kept, budget)
+	}
 	return kept
 }
 
@@ -816,6 +846,24 @@ func (a *App) tailBudgetFor(model string) int {
 		return a.cfg.EffectiveRecentTailBudgetFor(model)
 	}
 	return history.DefaultTailTokenBudget
+}
+
+// compactInputBudget is the largest summarizer request the configured window
+// can take, leaving room for the reply. It mirrors opencode's summaryRoom:
+// never aim the summary at the full context window.
+func (a *App) compactInputBudget(model string) int {
+	if a.cfg == nil {
+		return 0
+	}
+	window, _ := a.cfg.EffectiveContextWindowFor(model)
+	if window <= 0 {
+		return 0
+	}
+	budget := window * 75 / 100
+	if b := a.cfg.EffectiveHistoryTokenBudgetFor(model); b > 0 && b < budget {
+		budget = b
+	}
+	return budget
 }
 
 // editThinking updates the shared status message, ignoring nil Telegram.
@@ -935,7 +983,7 @@ func (a *App) processMessageWith(ctx context.Context, msg *telegram.Message, use
 		currentObjective = activeGoalObjective(userID)
 		opts.TaskGoal = currentObjective
 	}
-	opts.Compact = a.makeCompactFunc(userID, func() string {
+	a.wireMidRunCompact(opts, userID, func() string {
 		if initProfile {
 			return ""
 		}
@@ -1115,27 +1163,44 @@ func persistResultHistory(stored []*messages.Message, userMessage string, res *a
 }
 
 func (a *App) makeCompactFunc(userID int64, goalFn func() string) func(context.Context, []*messages.Message) ([]*messages.Message, error) {
+	withBudget := a.makeCompactFuncBudget(userID, goalFn)
 	return func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+		return withBudget(ctx, msgs, 0)
+	}
+}
+
+// makeCompactFuncBudget returns a compactor that aims the compacted history at
+// budget tokens (0 = default tail). The agent uses it to shrink across retries.
+func (a *App) makeCompactFuncBudget(userID int64, goalFn func() string) func(context.Context, []*messages.Message, int) ([]*messages.Message, error) {
+	return func(ctx context.Context, msgs []*messages.Message, budget int) ([]*messages.Message, error) {
 		if a.mem == nil {
 			return msgs, nil
 		}
 		if a.mem.Model == nil && a.agent != nil {
 			a.mem.Model = a.agent.DefaultModel()
 		}
-		_, summary, err := a.mem.CompactWithSummary(ctx, msgs)
+		model := loadModelName(userID)
+		_, summary, err := a.mem.CompactWithSummaryBudget(ctx, msgs, a.compactInputBudget(model))
 		if err != nil {
 			return nil, err
 		}
 		if strings.TrimSpace(summary) == "" {
 			return msgs, nil
 		}
-		base := memory.WithoutCheckpoint(msgs)
-		kept := history.KeepRecentTail(base, a.tailBudgetFor(loadModelName(userID)))
-		kept = memory.PrependCheckpoint(kept, summary)
-		kept = ensureGoalKept(kept, goalFn())
+		kept := a.keepAfterCompact(msgs, summary, goalFn(), budget, model)
 		_ = a.hist.Set(userID, kept)
 		return kept, nil
 	}
+}
+
+// wireMidRunCompact installs both compact callbacks. CompactWithBudget lets the
+// agent lower the target across retries; Compact stays for older callers/tests.
+func (a *App) wireMidRunCompact(opts *ai.ProcessOptions, userID int64, goalFn func() string) {
+	withBudget := a.makeCompactFuncBudget(userID, goalFn)
+	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+		return withBudget(ctx, msgs, 0)
+	}
+	opts.CompactWithBudget = withBudget
 }
 
 func (a *App) sendThinking(ctx context.Context, msg *telegram.Message) (int64, error) {
@@ -1545,7 +1610,7 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 			a.editThinking(ctx, msg.Chat.ID, thID, a.msg().Thinking)
 		}
 	}
-	opts.Compact = a.makeCompactFunc(userID, func() string {
+	a.wireMidRunCompact(opts, userID, func() string {
 		return activeGoalObjective(userID)
 	})
 	opts.OnMidRunCompact = func(ctx context.Context, _ []*messages.Message) string {

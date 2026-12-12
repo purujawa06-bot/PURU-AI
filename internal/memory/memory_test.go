@@ -197,6 +197,31 @@ func TestBuildTranscriptPinsGoalAndPrevSummary(t *testing.T) {
 	}
 }
 
+func TestHistoryTextLevelDropsToolOutputs(t *testing.T) {
+	call := messages.Part{}
+	call.Set("type", "tool-call")
+	call.Set("toolName", "read_file")
+	call.Set("input", map[string]any{"path": "a.txt"})
+	result := messages.Part{}
+	result.Set("type", "tool-result")
+	result.Set("output", map[string]any{"type": "text", "value": strings.Repeat("x", 20000)})
+	m := &messages.Message{Role: "assistant"}
+	messages.SetContentParts(m, []messages.Part{call, result})
+
+	full := historyTextLevel([]*messages.Message{m}, transcriptFull, 0)
+	if !strings.Contains(full, "[tool-result]") || strings.Contains(full, strings.Repeat("x", 2000)) {
+		t.Fatalf("full level should include a clipped tool result, got %d chars", len(full))
+	}
+	dropped := historyTextLevel([]*messages.Message{m}, transcriptDropTools, 0)
+	if !strings.Contains(dropped, "[omitted for summary]") {
+		t.Fatalf("drop-tools level should mark the omission: %q", dropped)
+	}
+	userOnly := historyTextLevel([]*messages.Message{m}, transcriptUserOnly, 0)
+	if strings.Contains(userOnly, "tool") {
+		t.Fatalf("user-only level should not include tool details: %q", userOnly)
+	}
+}
+
 func TestSummaryHasRequiredHeadingsAcceptsLegacy(t *testing.T) {
 	if !summaryHasRequiredHeadings("# goal\nx\n# complete\nx\n# next-move\nx\n# relevant-file\nx") {
 		t.Fatalf("legacy format should be accepted")

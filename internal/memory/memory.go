@@ -29,6 +29,7 @@ import (
 	"github.com/tmc/langchaingo/llms"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
+	"github.com/purujawa06-bot/PURU-AI/internal/tokens"
 )
 
 // MaxSummaries keeps only this many newest files in memory/context/.
@@ -88,6 +89,15 @@ func (m *Manager) ContextDir() string {
 // to summarize; returns an error (history kept) when no model is set or
 // summarization fails.
 func (m *Manager) CompactWithSummary(ctx context.Context, msgs []*messages.Message) (string, string, error) {
+	return m.CompactWithSummaryBudget(ctx, msgs, 0)
+}
+
+// CompactWithSummaryBudget is CompactWithSummary with an input-token budget
+// for the summarizer request. When the transcript is larger than the budget
+// it is shortened progressively (clip large tool outputs, drop tool outputs,
+// keep user text, omit oldest messages) instead of overflowing the model.
+// A budget <= 0 keeps the legacy behavior (minimal clipping only).
+func (m *Manager) CompactWithSummaryBudget(ctx context.Context, msgs []*messages.Message, maxInputTokens int) (string, string, error) {
 	var live []*messages.Message
 	for _, msg := range msgs {
 		if msg != nil {
@@ -100,7 +110,7 @@ func (m *Manager) CompactWithSummary(ctx context.Context, msgs []*messages.Messa
 	if m.Model == nil {
 		return "", "", errNoModel
 	}
-	summary, err := m.summarize(ctx, live)
+	summary, err := m.summarize(ctx, live, maxInputTokens)
 	if err != nil {
 		return "", "", err
 	}
@@ -171,20 +181,46 @@ func summaryText(resp *llms.ContentResponse) string {
 	return strings.TrimSpace(out)
 }
 
+// Summary transcript levels, mirroring opencode's flattenAndDropOldest:
+// 0 keeps everything (tool results clipped), then tool outputs get clipped,
+// dropped, the transcript keeps user text only, and finally the oldest
+// messages are omitted. The goal and previous summary stay pinned throughout.
+const (
+	transcriptFull = iota
+	transcriptClip
+	transcriptDropTools
+	transcriptUserOnly
+	transcriptOmitOldest
+	transcriptLevels = transcriptOmitOldest + 1
+)
+
 // summarize calls the model (non-streaming) over the transcript. If the model
 // ignores the required format, it gets one nudge before failing closed.
-func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message) (string, error) {
-	transcript := summarizePrompt + historyText(msgs)
-	req := []llms.MessageContent{{
-		Role:  llms.ChatMessageTypeHuman,
-		Parts: []llms.ContentPart{llms.TextContent{Text: transcript}},
-	}}
-	resp, err := m.Model.GenerateContent(ctx, req)
+// maxInputTokens > 0 shrinks the transcript before and after a context
+// overflow error, so the summarizer request itself never has to be the
+// largest one in the session.
+func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxInputTokens int) (string, error) {
+	level := 0
+	transcript := summarizePrompt + historyTextLevel(msgs, level, maxInputTokens)
+	if maxInputTokens > 0 {
+		for level < transcriptOmitOldest && tokens.Count(transcript) > maxInputTokens {
+			level++
+			transcript = summarizePrompt + historyTextLevel(msgs, level, maxInputTokens)
+		}
+	}
+	log.Printf("[memory] summarize level=%d tokens=%d budget=%d msgs=%d", level, tokens.Count(transcript), maxInputTokens, len(msgs))
+
+	out, err := m.generateSummary(ctx, transcript)
+	for err != nil && level < transcriptOmitOldest && looksLikeContextOverflow(err) {
+		level++
+		transcript = summarizePrompt + historyTextLevel(msgs, level, maxInputTokens)
+		log.Printf("[memory] summarize retry level=%d tokens=%d after overflow: %v", level, tokens.Count(transcript), err)
+		out, err = m.generateSummary(ctx, transcript)
+	}
 	if err != nil {
 		return "", err
 	}
-	out := summaryText(resp)
-	if out == "" {
+	if strings.TrimSpace(out) == "" {
 		return "", errEmptySummary
 	}
 	if summaryHasRequiredHeadings(out) {
@@ -212,41 +248,154 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message) (stri
 	return out2 + "\n", nil
 }
 
+// generateSummary asks the model for a summary; it returns only the text so
+// summarize can retry with a shorter transcript on context overflow.
+func (m *Manager) generateSummary(ctx context.Context, transcript string) (string, error) {
+	req := []llms.MessageContent{{
+		Role:  llms.ChatMessageTypeHuman,
+		Parts: []llms.ContentPart{llms.TextContent{Text: transcript}},
+	}}
+	resp, err := m.Model.GenerateContent(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	return summaryText(resp), nil
+}
+
+// looksLikeContextOverflow mirrors ai.IsContextOverflowError without importing
+// the ai package (ai imports memory, so that would be an import cycle).
+func looksLikeContextOverflow(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	for _, p := range []string{
+		"context length", "context window", "too many tokens", "maximum context",
+		"token limit", "prompt is too long", "input is too long",
+		"request too large", "content too large", "exceeds the model",
+		"reduce the length", "max_tokens", "context_length_exceeded",
+		"request entity too large", "status code: 413",
+	} {
+		if strings.Contains(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // historyText flattens messages to "role: text" lines, including tool-call
-// names+args and tool-result outputs (reasoning excluded).
+// names+args and tool-result outputs (reasoning excluded). It is the level-0
+// transcript: tool results are clipped so a single huge output cannot bloat
+// the summary request.
 func historyText(msgs []*messages.Message) string {
+	return historyTextLevel(msgs, transcriptFull, 0)
+}
+
+// historyTextLevel flattens messages at the requested shortening level.
+// budget > 0 lets the final level drop the oldest messages (after the pinned
+// goal/previous summary) until the flattened text fits.
+func historyTextLevel(msgs []*messages.Message, level, budget int) string {
+	clip := func(s string, n int) string {
+		if n <= 0 || len(s) <= n {
+			return s
+		}
+		if n < 2 {
+			n = 2
+		}
+		return s[:n/2] + " ... [truncated for summary] ... " + s[len(s)-n/2:]
+	}
+
+	// Decide which messages survive the final (omit-oldest) level.
+	var selected []int
+	for i, m := range msgs {
+		if m != nil {
+			selected = append(selected, i)
+		}
+	}
+	if level >= transcriptOmitOldest && budget > 0 {
+		// Keep the pinned prefix (goal + previous summary) and the newest
+		// messages that fit; drop from the middle/oldest first.
+		pinned := 0
+		for pinned < len(selected) && pinned < 2 {
+			txt := strings.TrimSpace(msgs[selected[pinned]].Text())
+			if strings.HasPrefix(txt, PinnedGoalPrefix) || strings.HasPrefix(txt, PreviousSummaryPrefix) {
+				pinned++
+				continue
+			}
+			break
+		}
+		keep := append([]int{}, selected[:pinned]...)
+		rest := selected[pinned:]
+		var keptTail []int
+		total := tokens.Count(summarizePrompt)
+		for j := len(rest) - 1; j >= 0; j-- {
+			n := tokens.Count(textForSummary(msgs[rest[j]], level, clip))
+			if total+n > budget {
+				break
+			}
+			total += n
+			keptTail = append(keptTail, rest[j])
+		}
+		for j := len(keptTail) - 1; j >= 0; j-- {
+			keep = append(keep, keptTail[j])
+		}
+		selected = keep
+	}
+
 	var sb strings.Builder
-	for _, m := range msgs {
+	for _, i := range selected {
+		m := msgs[i]
 		if m == nil {
 			continue
 		}
-		text := m.Text()
-		if messages.IsParts(m) {
-			for _, p := range messages.ContentParts(m) {
-				switch p.Type() {
-				case "tool-call":
-					if t := p.ToolCallText(); t != "" {
-						text += "\n[tool-call] " + t
-					}
-				case "tool-result":
-					if t := p.ResultText(); t != "" {
-						// Context optimization: limit tool result length sent to summarizer
-						// to prevent large outputs from bloating the summary request.
-						if len(t) > 1000 {
-							t = t[:1000] + " ... [truncated for summary]"
-						}
-						text += "\n[tool-result] " + t
-					}
-				}
-			}
-		}
-		text = strings.TrimSpace(text)
-		if text == "" {
+		text := textForSummary(m, level, clip)
+		if strings.TrimSpace(text) == "" {
 			continue
 		}
 		sb.WriteString(m.Role + ": " + text + "\n\n")
 	}
 	return sb.String()
+}
+
+// textForSummary renders one message at a shortening level. level >=
+// transcriptUserOnly keeps only user-authored text (tool details dropped).
+func textForSummary(m *messages.Message, level int, clip func(string, int) string) string {
+	if m == nil {
+		return ""
+	}
+	if level >= transcriptUserOnly {
+		if m.Role != "user" {
+			return ""
+		}
+		return clip(strings.TrimSpace(m.Text()), 1000)
+	}
+	text := m.Text()
+	if messages.IsParts(m) {
+		for _, p := range messages.ContentParts(m) {
+			switch p.Type() {
+			case "tool-call":
+				if t := p.ToolCallText(); t != "" {
+					text += "\n[tool-call] " + clip(t, 2000)
+				}
+			case "tool-result":
+				if level >= transcriptDropTools {
+					text += "\n[tool-result] [omitted for summary]"
+					continue
+				}
+				if t := p.ResultText(); t != "" {
+					limit := 1000
+					if level >= transcriptClip {
+						limit = 500
+					}
+					text += "\n[tool-result] " + clip(t, limit)
+				}
+			}
+		}
+	}
+	if level >= transcriptClip {
+		text = clip(text, 2000)
+	}
+	return strings.TrimSpace(text)
 }
 
 // Latest returns the content of the newest summary in memory/context/ ("" when

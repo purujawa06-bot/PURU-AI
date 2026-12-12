@@ -1,6 +1,7 @@
 package history
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
@@ -58,5 +59,24 @@ func TestKeepRecentTailCutsAtUserBoundary(t *testing.T) {
 	all := KeepRecentTail(msgs, 100000)
 	if len(all) != len(msgs) {
 		t.Fatalf("large budget should keep all, got %d", len(all))
+	}
+}
+
+func TestKeepRecentTailTruncatesOversizedNewestTurn(t *testing.T) {
+	var msgs []*messages.Message
+	msgs = append(msgs, mkMsg("user", "do the task"))
+	for i := 0; i < 12; i++ {
+		msgs = append(msgs, mkMsg("assistant", strings.Repeat("z", messages.MaxStoredContent)))
+	}
+	const budget = 512
+	got := KeepRecentTail(msgs, budget)
+	if len(got) == 0 {
+		t.Fatalf("expected a tail")
+	}
+	if !messages.IsUser(got[0]) {
+		t.Fatalf("tail should start with user, got %q", got[0].Role)
+	}
+	if n := TokenCount(got); n > budget {
+		t.Fatalf("tail tokens = %d, want <= %d", n, budget)
 	}
 }

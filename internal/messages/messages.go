@@ -523,6 +523,92 @@ func SanitizeMessage(m *Message) *Message {
 	return c
 }
 
+// TruncateMessage returns a copy of m whose textual payloads are capped at
+// maxChars characters. The beginning and end of long text are kept with a
+// middle marker so tool inputs/outputs stay recognizable. Tool-call and
+// tool-result parts keep their ids and types, so a truncated message is still
+// valid to replay (no orphan calls/results).
+func TruncateMessage(m *Message, maxChars int) *Message {
+	if m == nil || maxChars <= 0 {
+		return m
+	}
+	c := cloneMessage(m)
+	if s, ok := ContentString(c); ok {
+		SetContentString(c, truncateMiddle(s, maxChars))
+		return c
+	}
+	if !IsParts(c) {
+		return c
+	}
+	parts := ContentParts(c)
+	out := make([]Part, 0, len(parts))
+	for i := range parts {
+		p := &parts[i]
+		switch p.Type() {
+		case "text":
+			p.SetText(truncateMiddle(p.Text(), maxChars))
+		case "reasoning", "reasoning-file", "thinking":
+			if t := p.Str("text"); t != "" {
+				p.SetText(truncateMiddle(t, maxChars))
+			}
+		case "tool-call":
+			if raw, ok := (*p)["input"]; ok && len(raw) > maxChars {
+				p.Set("input", "[truncated tool input]")
+			}
+		case "tool-result":
+			if raw, ok := (*p)["output"]; ok && len(raw) > maxChars {
+				(*p)["output"] = json.RawMessage(`{"type":"text","value":"[truncated tool result]"}`)
+			}
+		}
+		out = append(out, *p)
+	}
+	SetContentParts(c, out)
+	return c
+}
+
+// truncateMiddle keeps the first and last half of maxChars and marks the
+// omitted middle. Short strings are returned unchanged.
+func truncateMiddle(s string, maxChars int) string {
+	if maxChars <= 0 || len(s) <= maxChars {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= maxChars {
+		return s
+	}
+	half := maxChars / 2
+	if half < 1 {
+		half = 1
+	}
+	omitted := len(r) - 2*half
+	if omitted <= 0 {
+		return s
+	}
+	return string(r[:half]) + "\n[... " + itoa(omitted) + " chars truncated ...]\n" + string(r[len(r)-half:])
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var b [24]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		b[i] = '-'
+	}
+	return string(b[i:])
+}
+
 func cloneMessage(m *Message) *Message {
 	if m == nil {
 		return nil

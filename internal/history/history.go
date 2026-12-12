@@ -164,5 +164,68 @@ func KeepRecentTail(msgs []*messages.Message, budget int) []*messages.Message {
 			}
 		}
 	}
+	return fitTailToBudget(out, budget)
+}
+
+// fitTailToBudget keeps the newest turn (already selected by KeepRecentTail)
+// within budget by shortening oversized payloads. KeepRecentTail always keeps
+// the newest turn even when it alone exceeds the budget; without this, one
+// turn full of large tool outputs would survive every compaction and make the
+// compacted history look like it never shrank. Message structure (roles,
+// tool-call/tool-result ids and part types) is preserved, so the truncated
+// tail stays valid to replay.
+func fitTailToBudget(out []*messages.Message, budget int) []*messages.Message {
+	// Tiny budgets are only used by tests/callers that want the whole turn.
+	if budget < 256 || len(out) == 0 {
+		return out
+	}
+	total := tailTokens(out)
+	if total <= budget {
+		return out
+	}
+	for iter := 0; iter < 8 && total > budget; iter++ {
+		// Give every message an equal share of the budget. This shortens all
+		// oversized payloads in the turn instead of only the single largest
+		// one, so a turn full of large tool results can actually fit.
+		per := budget / len(out)
+		if per < 16 {
+			per = 16
+		}
+		maxChars := per * 3
+		if maxChars < 120 {
+			maxChars = 120
+		}
+		changed := false
+		for i, m := range out {
+			if m == nil || tokens.CountMessage(m) <= per {
+				continue
+			}
+			out[i] = messages.TruncateMessage(m, maxChars)
+			changed = true
+		}
+		if !changed {
+			break
+		}
+		next := tailTokens(out)
+		if next >= total {
+			break // no measurable progress; leave the turn intact
+		}
+		total = next
+	}
 	return out
+}
+
+// FitMessagesToBudget shortens oversized payloads until msgs fits budget
+// tokens without dropping messages. It is used after appending a checkpoint
+// and pinned goal to a compacted tail.
+func FitMessagesToBudget(msgs []*messages.Message, budget int) []*messages.Message {
+	return fitTailToBudget(msgs, budget)
+}
+
+func tailTokens(msgs []*messages.Message) int {
+	total := 0
+	for _, m := range msgs {
+		total += tokens.CountMessage(m)
+	}
+	return total
 }

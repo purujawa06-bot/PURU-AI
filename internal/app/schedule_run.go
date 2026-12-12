@@ -8,9 +8,7 @@ import (
 	"strings"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/ai"
-	"github.com/purujawa06-bot/PURU-AI/internal/history"
 	"github.com/purujawa06-bot/PURU-AI/internal/i18n"
-	"github.com/purujawa06-bot/PURU-AI/internal/memory"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/purujawa06-bot/PURU-AI/internal/schedule"
 )
@@ -54,26 +52,27 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 	if job.UserID != 0 {
 		opts.User = &ai.TelegramUser{ID: job.UserID}
 	}
-	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+	compactWithBudget := func(ctx context.Context, msgs []*messages.Message, budget int) ([]*messages.Message, error) {
 		if a.mem == nil {
 			return msgs, nil
 		}
 		if a.mem.Model == nil && a.agent != nil {
 			a.mem.Model = a.agent.DefaultModel()
 		}
-		_, summary, err := a.mem.CompactWithSummary(ctx, msgs)
+		_, summary, err := a.mem.CompactWithSummaryBudget(ctx, msgs, a.compactInputBudget(opts.Model))
 		if err != nil {
 			return nil, err
 		}
 		if strings.TrimSpace(summary) == "" {
 			return msgs, nil
 		}
-		base := memory.WithoutCheckpoint(msgs)
-		kept := history.KeepRecentTail(base, a.tailBudgetFor(opts.Model))
-		kept = memory.PrependCheckpoint(kept, summary)
-		kept = ensureGoalKept(kept, activeGoalObjective(job.ChatID))
+		kept := a.keepAfterCompact(msgs, summary, activeGoalObjective(job.ChatID), budget, opts.Model)
 		_ = a.hist.Set(job.ChatID, kept)
 		return kept, nil
+	}
+	opts.CompactWithBudget = compactWithBudget
+	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+		return compactWithBudget(ctx, msgs, 0)
 	}
 	res := a.agent.ProcessMessage(ctx, prompt, stored, opts)
 	if ctx.Err() != nil {

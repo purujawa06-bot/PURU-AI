@@ -119,6 +119,11 @@ type ProcessOptions struct {
 	// Compact summarizes history mid-run when token limit is exceeded.
 	// It should persist the summary and return compacted history.
 	Compact func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error)
+	// CompactWithBudget is Compact with a target token size for the returned
+	// history (0 = caller default). The agent lowers it across retries so a
+	// compaction that still cannot fit shrinks instead of failing on a ratio
+	// (parity with anomalyco/opencode's SHRINK_STEPS).
+	CompactWithBudget func(ctx context.Context, msgs []*messages.Message, budget int) ([]*messages.Message, error)
 	// OnCompacting is called when mid-run compaction starts/ends.
 	OnCompacting func(start bool)
 	// OnMidRunCompact is called before mid-run compaction (overflow or token-limit).
@@ -329,6 +334,7 @@ type requestAgent struct {
 	toolMap      map[string]*Tool
 	protocol     *toolProtocol
 
+	toolTokens       int
 	totalTokens      int
 	lastUsage        Usage
 	lastFinishReason string
@@ -349,6 +355,7 @@ func newRequestAgent(model llms.Model, system string, history []*messages.Messag
 		system:      system,
 		tools:       wrapTools(toolMap),
 		functions:   toFunctionDefinitions(toolMap),
+		toolTokens:  estimateFunctionTokens(toFunctionDefinitions(toolMap)),
 		temperature: temperature,
 		history:     conv,
 		loopDelay:   loopDelay,
@@ -384,6 +391,23 @@ func estimateMessageContentTokens(msgs []llms.MessageContent) int {
 				if b, err := json.Marshal(v); err == nil {
 					total += tokens.Count(string(b))
 				}
+			}
+		}
+	}
+	return total
+}
+
+// estimateFunctionTokens approximates the prompt overhead of the tool
+// definitions the provider receives (name + description + JSON schema). The
+// local compaction trigger must count these: a budget that ignores them looks
+// fine locally while the provider request is already too large.
+func estimateFunctionTokens(funcs []llms.FunctionDefinition) int {
+	total := 0
+	for _, f := range funcs {
+		total += tokens.Count(f.Name) + tokens.Count(f.Description)
+		if f.Parameters != nil {
+			if b, err := json.Marshal(f.Parameters); err == nil {
+				total += tokens.Count(string(b))
 			}
 		}
 	}
@@ -440,7 +464,7 @@ func (ra *requestAgent) Plan(
 		}
 	}
 
-	if ra.tokenLimit > 0 && estimateMessageContentTokens(msgList) >= ra.tokenLimit {
+	if ra.tokenLimit > 0 && estimateMessageContentTokens(msgList)+ra.toolTokens >= ra.tokenLimit {
 		ra.needsCompaction = true
 		return nil, &schema.AgentFinish{ReturnValues: map[string]any{"output": ""}}, nil
 	}
@@ -838,6 +862,68 @@ func compactMessagesForSummary(history []*messages.Message, userMessage, goal, p
 	})
 }
 
+// compactionShrinkSteps mirrors anomalyco/opencode's SHRINK_STEPS: each retry
+// aims at a smaller share of the previous target instead of giving up when the
+// compacted context is still large.
+var compactionShrinkSteps = []float64{0.85, 0.70, 0.50, 0.35}
+
+// compactMidRun calls the budget-aware compactor when the caller wired one.
+func compactMidRun(ctx context.Context, opts *ProcessOptions, msgs []*messages.Message, budget int) ([]*messages.Message, error) {
+	if opts == nil {
+		return msgs, nil
+	}
+	if opts.CompactWithBudget != nil {
+		return opts.CompactWithBudget(ctx, msgs, budget)
+	}
+	return opts.Compact(ctx, msgs)
+}
+
+// shrinkCompactedHistory reduces a compacted history that still cannot fit the
+// budget. Levels escalate: keep the last exchange, keep the last user message,
+// keep only the checkpoint + goal, then truncate the checkpoint/goal. This is
+// PURU's equivalent of opencode's flattenAndDropOldest fallback: compaction
+// never fails just because a large newest turn survived summarization.
+func shrinkCompactedHistory(history []*messages.Message, goal string, level int) []*messages.Message {
+	summary := memory.CheckpointSummary(history)
+	base := memory.WithoutCheckpoint(history)
+	var kept []*messages.Message
+	switch {
+	case level <= 0:
+		kept = messages.KeepLastExchange(base)
+	case level == 1:
+		if u := lastUserMessage(base); u != nil {
+			kept = []*messages.Message{u}
+		}
+	case level == 2:
+		kept = nil
+	default:
+		if summary != "" {
+			summary = truncateRunes(summary, 2000)
+		}
+		goal = truncateRunes(goal, 500)
+	}
+	out := messages.EnsureStartsWithUser(kept)
+	out = memory.PrependCheckpoint(out, summary)
+	return ensureGoalInHistory(out, goal)
+}
+
+func lastUserMessage(msgs []*messages.Message) *messages.Message {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if messages.IsUser(msgs[i]) && strings.TrimSpace(msgs[i].Text()) != "" {
+			return msgs[i]
+		}
+	}
+	return nil
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if max <= 0 || len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "\n...[truncated]"
+}
+
 // ProcessMessage runs one request: NO history trimming here — the caller
 // (app layer) summarizes history with the model into a memory/context/*.md
 // file when the token limit is hit, keeps a recent tail, and prepends a
@@ -894,7 +980,7 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 	}
 
 	const maxMidRunCompactions = 6
-	noProgressCompactions := 0
+	shrinkAttempt := 0
 	overflowRetries := 0
 	for attempt := 0; attempt <= maxMidRunCompactions; attempt++ {
 		memoryContent := ""
@@ -932,13 +1018,36 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			systemPrompt = ""
 		}
 
+		// Token budget that history itself may occupy. The compaction trigger
+		// (requestAgent.Plan) counts the system prompt, tool definitions, and
+		// the current input too, so shrinking history against the full limit
+		// would report "fits" while the next request still overflows.
+		tokenLimit := 0
+		if a.Config != nil {
+			modelName := ""
+			if opts != nil {
+				modelName = opts.Model
+			}
+			tokenLimit = a.Config.EffectiveHistoryTokenBudgetFor(modelName)
+		}
+		historyLimit := tokenLimit
+		if tokenLimit > 0 {
+			raw := tokenLimit - tokens.Count(systemPrompt) - estimateFunctionTokens(toFunctionDefinitions(toolMap))
+			if raw <= 0 {
+				log.Printf("[ai] token budget too small for base prompt: limit=%d system=%d tools=%d", tokenLimit, tokens.Count(systemPrompt), estimateFunctionTokens(toFunctionDefinitions(toolMap)))
+				return makeResult("Token limit reached: the system prompt and tool definitions alone exceed the context budget. Increase context_window / compaction.compact_at_percent or disable unused tools.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
+			}
+			historyLimit = raw
+		}
+
 		runInput := currentInput
 		if profileSetup != "" && currentInput == originalInput {
 			runInput = profileSetup + "\n\n---\n\n" + currentInput
 		}
 		run, rerr := a.runOnce(ctx, systemPrompt, currentHistory, runInput, opts, toolMap, protocol)
 		if rerr != nil {
-			if IsContextOverflowError(rerr) && opts != nil && opts.Compact != nil && overflowRetries < 2 && attempt < maxMidRunCompactions {
+			canCompact := opts != nil && (opts.Compact != nil || opts.CompactWithBudget != nil)
+			if IsContextOverflowError(rerr) && canCompact && overflowRetries < len(compactionShrinkSteps) && attempt < maxMidRunCompactions {
 				overflowRetries++
 				log.Printf("[ai] context overflow, forcing compaction retry=%d: %v", overflowRetries, rerr)
 				prevSummary := memory.CheckpointSummary(currentHistory)
@@ -951,7 +1060,15 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 					opts.OnCompacting(true)
 				}
 				compactMsgs := compactMessagesForSummary(currentHistory, originalInput, taskGoal, prevSummary, accumulatedInjected, accumulatedResp)
-				compacted, cerr := opts.Compact(ctx, compactMsgs)
+				budget := 0
+				if historyLimit > 0 {
+					idx := overflowRetries
+					if idx >= len(compactionShrinkSteps) {
+						idx = len(compactionShrinkSteps) - 1
+					}
+					budget = int(float64(historyLimit) * compactionShrinkSteps[idx])
+				}
+				compacted, cerr := compactMidRun(ctx, opts, compactMsgs, budget)
 				if opts.OnCompacting != nil {
 					opts.OnCompacting(false)
 				}
@@ -960,15 +1077,13 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 					return makeResult("Context too long and compaction failed. Please /clear or shorten the request.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
 				}
 				currentHistory = ensureGoalInHistory(compacted, taskGoal)
-				if overflowRetries >= 2 {
-					// Aggressive: keep only goal + checkpoint/last exchange.
-					base := memory.WithoutCheckpoint(currentHistory)
-					kept := messages.KeepLastExchange(base)
-					if cp := memory.CheckpointSummary(currentHistory); cp != "" {
-						kept = memory.PrependCheckpoint(kept, cp)
-					}
-					currentHistory = ensureGoalInHistory(kept, taskGoal)
+				if overflowRetries >= 2 || (historyLimit > 0 && tokens.CountConversation(currentHistory) >= historyLimit) {
+					// Provider rejected the request, so aim lower on each
+					// retry (opencode's SHRINK_STEPS): last exchange, last
+					// user, checkpoint+goal, truncated checkpoint.
+					currentHistory = shrinkCompactedHistory(currentHistory, taskGoal, overflowRetries-1)
 				}
+				log.Printf("[ai] overflow compact #%d tokens=%d budget=%d goal_len=%d", overflowRetries, tokens.CountConversation(currentHistory), budget, len([]rune(taskGoal)))
 				currentInput = midRunCompactionHint
 				if taskGoal != "" {
 					currentInput = midRunCompactionHint + "\n\nPINNED USER GOAL:\n" + taskGoal
@@ -976,6 +1091,10 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 				accumulatedResp = nil
 				accumulatedInjected = nil
 				continue
+			}
+			if IsContextOverflowError(rerr) {
+				log.Printf("[ai] context overflow after compaction retries exhausted: %v", rerr)
+				return makeResult("Context too long and compaction could not reduce it enough. Please /clear or shorten the request.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
 			}
 			log.Printf("[ai] run failed: %v", rerr)
 			return errResult()
@@ -992,7 +1111,8 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 		}
 
 		if run.needsCompaction {
-			if opts == nil || opts.Compact == nil || attempt >= maxMidRunCompactions {
+			canCompact := opts != nil && (opts.Compact != nil || opts.CompactWithBudget != nil)
+			if !canCompact || attempt >= maxMidRunCompactions {
 				log.Printf("[ai] mid-run compaction unavailable or exhausted (attempt=%d)", attempt)
 				return makeResult("Token limit reached during execution and compaction could not continue.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
 			}
@@ -1007,8 +1127,16 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			}
 			compactMsgs := compactMessagesForSummary(currentHistory, originalInput, taskGoal, prevSummary, accumulatedInjected, accumulatedResp)
 			beforeTokens := tokens.CountConversation(compactMsgs)
-			log.Printf("[ai] mid-run compact #%d chat=%d msgs=%d tokens=%d goal_len=%d prev_summary=%d", attempt+1, chatKey, len(compactMsgs), beforeTokens, len([]rune(taskGoal)), len([]rune(prevSummary)))
-			compacted, cerr := opts.Compact(ctx, compactMsgs)
+			budget := 0
+			if historyLimit > 0 && shrinkAttempt > 0 {
+				idx := shrinkAttempt
+				if idx >= len(compactionShrinkSteps) {
+					idx = len(compactionShrinkSteps) - 1
+				}
+				budget = int(float64(historyLimit) * compactionShrinkSteps[idx])
+			}
+			log.Printf("[ai] mid-run compact #%d chat=%d msgs=%d tokens=%d budget=%d shrink=%d goal_len=%d prev_summary=%d", attempt+1, chatKey, len(compactMsgs), beforeTokens, budget, shrinkAttempt, len([]rune(taskGoal)), len([]rune(prevSummary)))
+			compacted, cerr := compactMidRun(ctx, opts, compactMsgs, budget)
 			if opts.OnCompacting != nil {
 				opts.OnCompacting(false)
 			}
@@ -1018,15 +1146,22 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			}
 			currentHistory = ensureGoalInHistory(compacted, taskGoal)
 			afterTokens := tokens.CountConversation(currentHistory)
-			if beforeTokens > 0 && afterTokens*100 >= beforeTokens*80 {
-				noProgressCompactions++
-				log.Printf("[ai] mid-run compact #%d no progress: before=%d after=%d", attempt+1, beforeTokens, afterTokens)
+			// Parity with opencode: never abort on a size ratio. If the
+			// compacted history still cannot fit, shrink it progressively
+			// (last exchange -> last user -> checkpoint+goal -> truncated)
+			// and pass a smaller target to the next compaction.
+			if historyLimit > 0 && afterTokens >= historyLimit {
+				currentHistory = shrinkCompactedHistory(currentHistory, taskGoal, shrinkAttempt)
+				shrinkAttempt++
+				shrunk := tokens.CountConversation(currentHistory)
+				log.Printf("[ai] mid-run compact #%d still over budget: before=%d after=%d shrunk=%d level=%d limit=%d", attempt+1, beforeTokens, afterTokens, shrunk, shrinkAttempt, historyLimit)
+				if shrunk >= historyLimit && shrinkAttempt >= len(compactionShrinkSteps) {
+					log.Printf("[ai] mid-run compaction exhausted shrink steps: limit=%d shrunk=%d", historyLimit, shrunk)
+					return makeResult("Token limit reached during execution and compaction could not reduce context enough. Please start a new /clear chat or shorten the request.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
+				}
 			} else {
-				noProgressCompactions = 0
-			}
-			if noProgressCompactions >= 2 {
-				log.Printf("[ai] mid-run compaction stopped: insufficient progress")
-				return makeResult("Token limit reached during execution and compaction could not reduce context enough. Please start a new /clear chat or shorten the request.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
+				shrinkAttempt = 0
+				log.Printf("[ai] mid-run compact #%d before=%d after=%d limit=%d", attempt+1, beforeTokens, afterTokens, historyLimit)
 			}
 			currentInput = midRunCompactionHint
 			if taskGoal != "" {
