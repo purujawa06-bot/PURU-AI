@@ -191,7 +191,6 @@ const (
 	transcriptDropTools
 	transcriptUserOnly
 	transcriptOmitOldest
-	transcriptLevels = transcriptOmitOldest + 1
 )
 
 // summarize calls the model (non-streaming) over the transcript. If the model
@@ -281,14 +280,6 @@ func looksLikeContextOverflow(err error) bool {
 		}
 	}
 	return false
-}
-
-// historyText flattens messages to "role: text" lines, including tool-call
-// names+args and tool-result outputs (reasoning excluded). It is the level-0
-// transcript: tool results are clipped so a single huge output cannot bloat
-// the summary request.
-func historyText(msgs []*messages.Message) string {
-	return historyTextLevel(msgs, transcriptFull, 0)
 }
 
 // historyTextLevel flattens messages at the requested shortening level.

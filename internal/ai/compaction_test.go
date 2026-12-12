@@ -26,7 +26,7 @@ func (doneModel) GenerateContent(_ context.Context, _ []llms.MessageContent, _ .
 
 func TestProcessMessageMidRunCompaction(t *testing.T) {
 	ws := t.TempDir()
-	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 30000, MaxIterations: 5}
+	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 2000, MaxIterations: 5}
 	agent := &Agent{Client: doneModel{}, Config: cfg}
 
 	compacted := 0
@@ -56,7 +56,7 @@ func TestProcessMessageMidRunCompaction(t *testing.T) {
 
 func TestMidRunCompactionPreservesPinnedGoalAcrossMultipleCompactions(t *testing.T) {
 	ws := t.TempDir()
-	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 30000, MaxIterations: 5}
+	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 4000, MaxIterations: 5}
 	agent := &Agent{Client: doneModel{}, Config: cfg}
 
 	goal := "Kirim link mirror video_w6W3wIJ.mp4 ke user"
@@ -91,7 +91,7 @@ func TestMidRunCompactionPreservesPinnedGoalAcrossMultipleCompactions(t *testing
 		// then small history so run can finish.
 		if compacted < 3 {
 			big := &messages.Message{Role: "assistant"}
-			messages.SetContentString(big, strings.Repeat("x", 120000))
+			messages.SetContentString(big, strings.Repeat("x", 24000))
 			goalMsg := &messages.Message{Role: "user"}
 			messages.SetContentString(goalMsg, "PINNED USER GOAL (verbatim, do not narrow):\n"+goal)
 			return []*messages.Message{goalMsg, big}, nil
@@ -106,7 +106,7 @@ func TestMidRunCompactionPreservesPinnedGoalAcrossMultipleCompactions(t *testing
 	}}
 
 	bigHist := &messages.Message{Role: "assistant"}
-	messages.SetContentString(bigHist, strings.Repeat("z", 120000))
+	messages.SetContentString(bigHist, strings.Repeat("z", 20000))
 	res := agent.ProcessMessage(context.Background(), goal, []*messages.Message{bigHist}, opts)
 	if compacted < 2 {
 		t.Fatalf("expected >=2 compactions, got %d", compacted)
@@ -181,12 +181,12 @@ func TestMidRunCompactionShrinksOversizedNewestTurn(t *testing.T) {
 		u := &messages.Message{Role: "user"}
 		messages.SetContentString(u, "keep this")
 		a := &messages.Message{Role: "assistant"}
-		messages.SetContentString(a, strings.Repeat("x", 120000))
+		messages.SetContentString(a, strings.Repeat("x", 300000))
 		return []*messages.Message{u, a}, nil
 	}}
 
 	bigHist := &messages.Message{Role: "assistant"}
-	messages.SetContentString(bigHist, strings.Repeat("z", 120000))
+	messages.SetContentString(bigHist, strings.Repeat("z", 80000))
 	res := agent.ProcessMessage(context.Background(), "task", []*messages.Message{bigHist}, opts)
 	if compacted < 2 {
 		t.Fatalf("expected repeated compaction with shrink, got %d", compacted)
@@ -201,7 +201,7 @@ func TestMidRunCompactionShrinksOversizedNewestTurn(t *testing.T) {
 
 func TestMidRunCompactionPassesTranscriptToGoalCallback(t *testing.T) {
 	ws := t.TempDir()
-	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 30000, MaxIterations: 5}
+	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 2000, MaxIterations: 5}
 	agent := &Agent{Client: doneModel{}, Config: cfg}
 
 	var gotTranscript []*messages.Message
@@ -217,7 +217,7 @@ func TestMidRunCompactionPassesTranscriptToGoalCallback(t *testing.T) {
 	history := []*messages.Message{{Role: "user"}, {Role: "assistant"}, {Role: "assistant"}}
 	messages.SetContentString(history[0], "Cari lagu On My Way")
 	messages.SetContentString(history[1], "1. Alan Walker - On My Way\n2. Sabrina Carpenter - On My Way")
-	messages.SetContentString(history[2], strings.Repeat("z", 120000))
+	messages.SetContentString(history[2], strings.Repeat("z", 20000))
 	res := agent.ProcessMessage(context.Background(), "kirim ke sini", history, opts)
 	if res == nil || strings.TrimSpace(res.Text) == "" {
 		t.Fatalf("expected result, got %#v", res)

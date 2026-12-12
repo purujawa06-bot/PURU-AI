@@ -334,7 +334,6 @@ type requestAgent struct {
 	toolMap      map[string]*Tool
 	protocol     *toolProtocol
 
-	toolTokens       int
 	totalTokens      int
 	lastUsage        Usage
 	lastFinishReason string
@@ -355,7 +354,6 @@ func newRequestAgent(model llms.Model, system string, history []*messages.Messag
 		system:      system,
 		tools:       wrapTools(toolMap),
 		functions:   toFunctionDefinitions(toolMap),
-		toolTokens:  estimateFunctionTokens(toFunctionDefinitions(toolMap)),
 		temperature: temperature,
 		history:     conv,
 		loopDelay:   loopDelay,
@@ -391,23 +389,6 @@ func estimateMessageContentTokens(msgs []llms.MessageContent) int {
 				if b, err := json.Marshal(v); err == nil {
 					total += tokens.Count(string(b))
 				}
-			}
-		}
-	}
-	return total
-}
-
-// estimateFunctionTokens approximates the prompt overhead of the tool
-// definitions the provider receives (name + description + JSON schema). The
-// local compaction trigger must count these: a budget that ignores them looks
-// fine locally while the provider request is already too large.
-func estimateFunctionTokens(funcs []llms.FunctionDefinition) int {
-	total := 0
-	for _, f := range funcs {
-		total += tokens.Count(f.Name) + tokens.Count(f.Description)
-		if f.Parameters != nil {
-			if b, err := json.Marshal(f.Parameters); err == nil {
-				total += tokens.Count(string(b))
 			}
 		}
 	}
@@ -464,7 +445,7 @@ func (ra *requestAgent) Plan(
 		}
 	}
 
-	if ra.tokenLimit > 0 && estimateMessageContentTokens(msgList)+ra.toolTokens >= ra.tokenLimit {
+	if ra.tokenLimit > 0 && estimateMessageContentTokens(msgList) >= ra.tokenLimit {
 		ra.needsCompaction = true
 		return nil, &schema.AgentFinish{ReturnValues: map[string]any{"output": ""}}, nil
 	}
@@ -1018,26 +999,16 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			systemPrompt = ""
 		}
 
-		// Token budget that history itself may occupy. The compaction trigger
-		// (requestAgent.Plan) counts the system prompt, tool definitions, and
-		// the current input too, so shrinking history against the full limit
-		// would report "fits" while the next request still overflows.
-		tokenLimit := 0
+		// Compaction target for the current model; the same value the
+		// requestAgent trigger uses. The shrink loop below aims lower on
+		// each retry instead of aborting on a before/after ratio.
+		historyLimit := 0
 		if a.Config != nil {
 			modelName := ""
 			if opts != nil {
 				modelName = opts.Model
 			}
-			tokenLimit = a.Config.EffectiveHistoryTokenBudgetFor(modelName)
-		}
-		historyLimit := tokenLimit
-		if tokenLimit > 0 {
-			raw := tokenLimit - tokens.Count(systemPrompt) - estimateFunctionTokens(toFunctionDefinitions(toolMap))
-			if raw <= 0 {
-				log.Printf("[ai] token budget too small for base prompt: limit=%d system=%d tools=%d", tokenLimit, tokens.Count(systemPrompt), estimateFunctionTokens(toFunctionDefinitions(toolMap)))
-				return makeResult("Token limit reached: the system prompt and tool definitions alone exceed the context budget. Increase context_window / compaction.compact_at_percent or disable unused tools.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
-			}
-			historyLimit = raw
+			historyLimit = a.Config.EffectiveHistoryTokenBudgetFor(modelName)
 		}
 
 		runInput := currentInput

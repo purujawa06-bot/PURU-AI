@@ -183,34 +183,30 @@ func fitTailToBudget(out []*messages.Message, budget int) []*messages.Message {
 	if total <= budget {
 		return out
 	}
-	for iter := 0; iter < 8 && total > budget; iter++ {
-		// Give every message an equal share of the budget. This shortens all
-		// oversized payloads in the turn instead of only the single largest
-		// one, so a turn full of large tool results can actually fit.
-		per := budget / len(out)
-		if per < 16 {
-			per = 16
-		}
-		maxChars := per * 3
-		if maxChars < 120 {
-			maxChars = 120
-		}
-		changed := false
+	// Cap every message at a whole-turn share first, then halve the cap on
+	// each pass until the turn fits. Character caps are conservative for
+	// ASCII but may still be too large for dense tokenizers (CJK), so the
+	// loop measures tokens instead of trusting the first estimate.
+	maxChars := budget / len(out)
+	if maxChars < 64 {
+		maxChars = 64
+	}
+	for iter := 0; iter < 12 && total > budget; iter++ {
 		for i, m := range out {
-			if m == nil || tokens.CountMessage(m) <= per {
+			if m == nil {
 				continue
 			}
 			out[i] = messages.TruncateMessage(m, maxChars)
-			changed = true
-		}
-		if !changed {
-			break
 		}
 		next := tailTokens(out)
 		if next >= total {
 			break // no measurable progress; leave the turn intact
 		}
 		total = next
+		maxChars /= 2
+		if maxChars < 16 {
+			maxChars = 16
+		}
 	}
 	return out
 }
