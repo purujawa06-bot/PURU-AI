@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/tmc/langchaingo/llms"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/ai"
 	"github.com/purujawa06-bot/PURU-AI/internal/config"
+	goalpkg "github.com/purujawa06-bot/PURU-AI/internal/goal"
 	"github.com/purujawa06-bot/PURU-AI/internal/history"
 	"github.com/purujawa06-bot/PURU-AI/internal/i18n"
 	"github.com/purujawa06-bot/PURU-AI/internal/memory"
@@ -75,6 +77,35 @@ func (s *stubSummarizer) Call(ctx context.Context, prompt string, options ...llm
 	return s.summary, nil
 }
 
+// recordingSummarizer captures the flattened summarizer request so tests can
+// assert which objective/context a compaction transcript carried.
+type recordingSummarizer struct {
+	summary string
+	input   string
+}
+
+func (s *recordingSummarizer) GenerateContent(ctx context.Context, msgs []llms.MessageContent, options ...llms.CallOption) (*llms.ContentResponse, error) {
+	s.input = transcriptText(msgs)
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: s.summary}}}, nil
+}
+
+func (s *recordingSummarizer) Call(ctx context.Context, prompt string, options ...llms.CallOption) (string, error) {
+	return s.summary, nil
+}
+
+func transcriptText(msgs []llms.MessageContent) string {
+	var b strings.Builder
+	for _, m := range msgs {
+		for _, p := range m.Parts {
+			if t, ok := p.(llms.TextContent); ok {
+				b.WriteString(t.Text)
+				b.WriteString("\n")
+			}
+		}
+	}
+	return b.String()
+}
+
 type errSummarizer struct{}
 
 func (errSummarizer) GenerateContent(ctx context.Context, msgs []llms.MessageContent, options ...llms.CallOption) (*llms.ContentResponse, error) {
@@ -100,7 +131,7 @@ func TestMaybeCompactSummarizesKeepsRecentTailInjects(t *testing.T) {
 		assistant,
 		userTextMsg("halo, bahas topik A yang panjang"),
 	}
-	got := a.maybeCompact(context.Background(), 42, stored)
+	got := a.maybeCompact(context.Background(), 42, stored, "halo, bahas topik A yang panjang")
 	if len(got) == 0 || got[len(got)-1].Text() != "halo, bahas topik A yang panjang" {
 		t.Fatalf("harus sisakan tail terakhir, got %+v", got)
 	}
@@ -132,7 +163,7 @@ func TestMaybeCompactFailsClosed(t *testing.T) {
 	mem.Model = errSummarizer{}
 	a := New(cfg, nil, hist, &ai.Agent{Client: mem.Model, Config: cfg}, mem)
 	stored := []*messages.Message{userTextMsg("hai yang panjang")}
-	if got := a.maybeCompact(context.Background(), 1, stored); len(got) != 1 || got[0] != stored[0] {
+	if got := a.maybeCompact(context.Background(), 1, stored, "hai yang panjang"); len(got) != 1 || got[0] != stored[0] {
 		t.Fatalf("gagal summarize harus pertahankan history")
 	}
 }
@@ -143,8 +174,72 @@ func TestMaybeCompactBelowLimit(t *testing.T) {
 	hist := history.New(t.TempDir())
 	a := New(cfg, nil, hist, nil, memory.New(ws))
 	stored := []*messages.Message{userTextMsg("hai")}
-	if got := a.maybeCompact(context.Background(), 1, stored); len(got) != 1 || got[0] != stored[0] {
+	if got := a.maybeCompact(context.Background(), 1, stored, "hai"); len(got) != 1 || got[0] != stored[0] {
 		t.Fatalf("di bawah limit harus dikembalikan utuh")
+	}
+}
+
+const testSummary = "## Objective\n- hapus semua lagu\n\n## Requirements\n- (none)\n\n## Decisions\n- (none)\n\n## Work State\n### Completed\n- (none)\n### Active\n- (none)\n### Blocked\n- (none)\n\n## Next Move\n1. (none)\n\n## Relevant Files\n- (none)\n\n## Important Context\n- (none)"
+
+// Pre-turn compaction must summarize against the incoming prompt when the
+// previous goal already completed, instead of carrying its stale objective.
+func TestPreTurnCompactUsesIncomingPromptObjective(t *testing.T) {
+	ws := t.TempDir()
+	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 1} // paksa trigger
+	hist := history.New(t.TempDir())
+	mem := memory.New(ws)
+	rec := &recordingSummarizer{summary: testSummary}
+	mem.Model = rec
+	a := New(cfg, nil, hist, &ai.Agent{Client: mem.Model, Config: cfg}, mem)
+
+	stale := memory.CheckpointMessage("## Objective\n- download lagu\n\n## Work State\n### Completed\n- lagu terunduh")
+	assistant := &messages.Message{Role: "assistant"}
+	messages.SetContentString(assistant, "lagu sudah diunduh")
+	stored := []*messages.Message{stale, userTextMsg("download lagu"), assistant}
+
+	a.maybeCompact(context.Background(), 987654321, stored, "hapus semua lagu")
+
+	if !strings.Contains(rec.input, memory.PinnedGoalPrefix+"hapus semua lagu") {
+		t.Fatalf("pre-turn compact harus mem-pin prompt baru sebagai objective:\n%s", rec.input)
+	}
+	if strings.Contains(rec.input, memory.PinnedGoalPrefix+"download lagu") {
+		t.Fatalf("objective lama tidak boleh dipin sebagai goal aktif:\n%s", rec.input)
+	}
+}
+
+// An active goal stays authoritative for the summary; the incoming prompt must
+// not replace it.
+func TestPreTurnCompactPrefersActiveGoalOverPrompt(t *testing.T) {
+	ws := t.TempDir()
+	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 1}
+	hist := history.New(t.TempDir())
+	mem := memory.New(ws)
+	rec := &recordingSummarizer{summary: testSummary}
+	mem.Model = rec
+	a := New(cfg, nil, hist, &ai.Agent{Client: mem.Model, Config: cfg}, mem)
+
+	stored := []*messages.Message{userTextMsg("kerja sebelumnya")}
+	a.runCompact(context.Background(), 987654322, stored, "goal aktif", "prompt baru")
+
+	if !strings.Contains(rec.input, memory.PinnedGoalPrefix+"goal aktif") {
+		t.Fatalf("goal aktif harus jadi objective summary:\n%s", rec.input)
+	}
+	if strings.Contains(rec.input, memory.PinnedGoalPrefix+"prompt baru") {
+		t.Fatalf("prompt tidak boleh menggantikan goal aktif:\n%s", rec.input)
+	}
+}
+
+func TestObjectiveFromPromptTruncatesRuneSafe(t *testing.T) {
+	long := strings.Repeat("é", goalpkg.MaxObjectiveChars+25)
+	got := objectiveFromPrompt(long)
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncated objective must stay valid UTF-8")
+	}
+	if n := len([]rune(got)); n != goalpkg.MaxObjectiveChars {
+		t.Fatalf("rune len = %d, want %d", n, goalpkg.MaxObjectiveChars)
+	}
+	if objectiveFromPrompt("   ") != "" {
+		t.Fatalf("blank prompt must yield empty objective")
 	}
 }
 

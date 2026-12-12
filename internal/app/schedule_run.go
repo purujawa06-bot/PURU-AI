@@ -36,7 +36,7 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 		return fmt.Errorf("job %s has no chat id", job.ID)
 	}
 	stored := a.hist.Get(job.ChatID)
-	stored = a.maybeCompact(ctx, job.ChatID, stored)
+	stored = a.maybeCompact(ctx, job.ChatID, stored, job.Prompt)
 
 	label := strings.TrimSpace(job.Name)
 	if label == "" {

@@ -775,15 +775,17 @@ func (a *App) compactNeededFor(chatID int64, stored []*messages.Message) bool {
 
 // runCompact summarizes history into memory/context, keeps a recent token tail,
 // prepends a checkpoint user message, and pins the goal. On failure history is
-// kept as-is for retry.
-func (a *App) runCompact(ctx context.Context, userID int64, stored []*messages.Message, goal string) []*messages.Message {
-	return a.runCompactBudget(ctx, userID, stored, goal, 0)
+// kept as-is for retry. userMessage is the incoming turn's prompt: when no goal
+// is active (e.g. the previous goal completed), it becomes the summary objective
+// so a pre-turn compaction does not carry a stale objective forward.
+func (a *App) runCompact(ctx context.Context, userID int64, stored []*messages.Message, goal, userMessage string) []*messages.Message {
+	return a.runCompactBudget(ctx, userID, stored, goal, userMessage, 0)
 }
 
 // runCompactBudget is runCompact with a target token size for the returned
 // history (0 = default tail). Mid-run compaction lowers the target across
 // retries instead of failing when the newest turn is large.
-func (a *App) runCompactBudget(ctx context.Context, userID int64, stored []*messages.Message, goal string, budget int) []*messages.Message {
+func (a *App) runCompactBudget(ctx context.Context, userID int64, stored []*messages.Message, goal, userMessage string, budget int) []*messages.Message {
 	if a.mem == nil {
 		return stored
 	}
@@ -794,10 +796,18 @@ func (a *App) runCompactBudget(ctx context.Context, userID int64, stored []*mess
 	if prevSummary == "" && a.cfg != nil {
 		prevSummary = memory.LatestSummary(a.cfg.Workspace)
 	}
+	// The active goal is authoritative for the summary; only when none is
+	// active does the incoming prompt become the objective. The prompt is
+	// truncated so an oversized message cannot balloon the summarizer request.
+	summaryGoal := strings.TrimSpace(goal)
+	if summaryGoal == "" {
+		summaryGoal = objectiveFromPrompt(userMessage)
+	}
 	transcript := memory.BuildTranscript(memory.TranscriptInput{
-		Goal:        goal,
+		Goal:        summaryGoal,
 		PrevSummary: prevSummary,
 		History:     stored,
+		UserMessage: strings.TrimSpace(userMessage),
 	})
 	rel, summary, err := a.mem.CompactWithSummaryBudget(ctx, transcript, a.compactInputBudget(loadModelName(userID)))
 	if err != nil {
@@ -841,6 +851,21 @@ func (a *App) keepAfterCompact(msgs []*messages.Message, summary, goal string, b
 	return kept
 }
 
+// objectiveFromPrompt turns the incoming user prompt into a compaction
+// objective. It mirrors goal's objective cap (rune-safe) so a very long prompt
+// stays bounded; truncation is only used for the pre-turn summary, never for a
+// real goal state or the mid-run goal objective.
+func objectiveFromPrompt(prompt string) string {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return ""
+	}
+	if r := []rune(prompt); len(r) > goalpkg.MaxObjectiveChars {
+		prompt = string(r[:goalpkg.MaxObjectiveChars])
+	}
+	return prompt
+}
+
 func (a *App) tailBudgetFor(model string) int {
 	if a.cfg != nil {
 		return a.cfg.EffectiveRecentTailBudgetFor(model)
@@ -880,11 +905,12 @@ func (a *App) editThinking(ctx context.Context, chatID, msgID int64, text string
 // the model summarizes full history into memory/context/YYYY-MM-DD_HH-MM-SS.md,
 // keeps a recent token tail, and prepends a checkpoint user message to history.
 // On summarize failure history is kept as-is and the next message retries.
-func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages.Message) []*messages.Message {
+// userMessage supplies the pre-turn objective when no goal is active.
+func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages.Message, userMessage string) []*messages.Message {
 	if !a.compactNeededFor(userID, stored) {
 		return stored
 	}
-	return a.runCompact(ctx, userID, stored, activeGoalObjective(userID))
+	return a.runCompact(ctx, userID, stored, activeGoalObjective(userID), userMessage)
 }
 
 // maybeCompactWithFeedback wraps runCompact with Telegram status updates on
@@ -893,12 +919,12 @@ func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages
 // compaction finishes (success or failure) so the agent run continues from
 // the loading state. When no compaction triggers, stored is returned
 // untouched without any Telegram edit.
-func (a *App) maybeCompactWithFeedback(ctx context.Context, userID int64, stored []*messages.Message, chatID, thinkingID int64, goal string) []*messages.Message {
+func (a *App) maybeCompactWithFeedback(ctx context.Context, userID int64, stored []*messages.Message, chatID, thinkingID int64, goal, userMessage string) []*messages.Message {
 	if !a.compactNeededFor(userID, stored) {
 		return stored
 	}
 	a.editThinking(ctx, chatID, thinkingID, a.msg().Compacting)
-	kept := a.runCompact(ctx, userID, stored, goal)
+	kept := a.runCompact(ctx, userID, stored, goal, userMessage)
 	a.editThinking(ctx, chatID, thinkingID, a.msg().Thinking)
 	return kept
 }
@@ -1008,7 +1034,7 @@ func (a *App) processMessageWith(ctx context.Context, msg *telegram.Message, use
 		}
 	}
 
-	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, currentObjective)
+	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, currentObjective, userMessage)
 
 	currentInput := userMessage
 	roundsBefore := 0
@@ -1616,9 +1642,10 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 	opts.OnMidRunCompact = func(ctx context.Context, _ []*messages.Message) string {
 		return activeGoalObjective(userID)
 	}
-	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, activeGoalObjective(userID))
+	kickoff := goalpkg.RenderKickoff(st.Objective)
+	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, activeGoalObjective(userID), kickoff)
 
-	currentInput := goalpkg.RenderKickoff(st.Objective)
+	currentInput := kickoff
 	for {
 		if ctx.Err() != nil {
 			if a.tg != nil {
