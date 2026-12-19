@@ -45,6 +45,7 @@ PURU-AI is a Go 1.26 Telegram AI assistant (OpenAI-compatible + Gemini) with loc
 - New server tools are available on the **next user message** (the executor builds its tool map once per `ProcessMessage`); no gateway restart is needed. Hints and the MCP prompt catalog must say this.
 - Telegram confirmation uses `ProcessOptions.Confirm` (inline buttons `mcp:confirm:`/`mcp:deny:`); normal messages and goal kickoff both wire `makeMCPConfirm`. Prompt catalog is wired via `PromptSlotMCP`/`Request.MCP` from `PromptCatalog()`.
 - `ensureMCP()` in `internal/app/mcp.go` is the lazy fallback when a reload or partial init left `Agent.MCP` nil; keep it on all `/mcp` paths.
+- HTTP MCP transport sets `DisableStandaloneSSE: true` (servers returning 409 on the standalone GET make the SDK kill the session with `standalone SSE stream: Conflict`), and `CallTool` reconnects once on `ErrConnectionClosed`/`ErrSessionMissing`.
 
 ## Release and CI
 

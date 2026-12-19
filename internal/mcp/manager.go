@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os/exec"
@@ -393,7 +394,9 @@ func (m *Manager) Statuses() []ServerStatus {
 	return out
 }
 
-// CallTool calls an MCP tool by exposed name.
+// CallTool calls an MCP tool by exposed name. If the cached session turns out
+// to be dead (server restarted, session expired, or a broken transport stream),
+// it drops that session, reconnects once, and retries the call.
 func (m *Manager) CallTool(ctx context.Context, exposedName string, args map[string]any) (string, error) {
 	if m == nil {
 		return "", fmt.Errorf("mcp manager not configured")
@@ -409,42 +412,112 @@ func (m *Manager) CallTool(ctx context.Context, exposedName string, args map[str
 	if !ok {
 		return "", fmt.Errorf("unknown MCP tool %q (try mcp_manage action=list)", exposedName)
 	}
+
+	f, _ := m.loadFile()
+	timeout := f.Settings.CallTimeout()
+	if timeout <= 0 {
+		timeout = time.Duration(DefaultCallTimeoutSeconds) * time.Second
+	}
+
 	if session == nil {
-		// try lazy connect
-		f, err := m.loadFile()
+		s, err := m.reconnectSession(ctx, td.Server)
 		if err != nil {
 			return "", err
 		}
-		cfg, ok2 := f.MCPServers[td.Server]
-		if !ok2 || !cfg.EnabledValue() || !f.Settings.EnabledValue() {
-			return "", fmt.Errorf("mcp server %q is not enabled", td.Server)
-		}
-		if err := m.ensureConnected(ctx, td.Server, cfg, f.Settings); err != nil {
-			return "", err
-		}
-		m.rebuildIndex()
-		m.mu.Lock()
-		rt = m.servers[td.Server]
-		if rt != nil {
-			session = rt.session
-		}
-		m.mu.Unlock()
-		if session == nil {
-			return "", fmt.Errorf("mcp server %q not connected", td.Server)
-		}
+		session = s
 	}
 
-	f, _ := m.loadFile()
-	cctx, cancel := context.WithTimeout(ctx, f.Settings.CallTimeout())
-	defer cancel()
-	res, err := session.CallTool(cctx, &sdk.CallToolParams{
-		Name:      td.Name,
-		Arguments: args,
-	})
+	res, err := callToolWithTimeout(ctx, session, timeout, td.Name, args)
+	if err == nil {
+		return flattenResult(res)
+	}
+	if ctx.Err() != nil || !isDeadSessionError(err) {
+		return "", err
+	}
+
+	// The connection is gone: rebuild the session and retry once. This makes
+	// transient server restarts/session expiry self-healing instead of leaving
+	// the manager stuck with a dead session forever.
+	m.dropSession(td.Server, session)
+	fresh, rerr := m.reconnectSession(ctx, td.Server)
+	if rerr != nil {
+		return "", fmt.Errorf("%w (reconnect failed: %v)", err, rerr)
+	}
+	res, err = callToolWithTimeout(ctx, fresh, timeout, td.Name, args)
 	if err != nil {
 		return "", err
 	}
 	return flattenResult(res)
+}
+
+func callToolWithTimeout(ctx context.Context, session *sdk.ClientSession, timeout time.Duration, name string, args map[string]any) (*sdk.CallToolResult, error) {
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return session.CallTool(cctx, &sdk.CallToolParams{
+		Name:      name,
+		Arguments: args,
+	})
+}
+
+// isDeadSessionError reports whether err means the underlying MCP session can
+// no longer be used and must be rebuilt.
+func isDeadSessionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, sdk.ErrConnectionClosed) || errors.Is(err, sdk.ErrSessionMissing) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "connection closed") ||
+		strings.Contains(msg, "session not found") ||
+		strings.Contains(msg, "standalone sse stream")
+}
+
+// dropSession closes and forgets the cached session for server when it is
+// still the one that failed (another goroutine may already have replaced it).
+func (m *Manager) dropSession(server string, session *sdk.ClientSession) {
+	if session == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rt := m.servers[server]
+	if rt == nil || rt.session != session {
+		return
+	}
+	_ = rt.session.Close()
+	rt.session = nil
+}
+
+// reconnectSession connects server from the current config, replacing any
+// cached (including dead) session, and returns the fresh session.
+func (m *Manager) reconnectSession(ctx context.Context, server string) (*sdk.ClientSession, error) {
+	m.mu.Lock()
+	if rt := m.servers[server]; rt != nil && rt.session != nil {
+		_ = rt.session.Close()
+		rt.session = nil
+	}
+	m.mu.Unlock()
+
+	f, err := m.loadFile()
+	if err != nil {
+		return nil, err
+	}
+	cfg, ok := f.MCPServers[server]
+	if !ok || !cfg.EnabledValue() || !f.Settings.EnabledValue() {
+		return nil, fmt.Errorf("mcp server %q is not enabled", server)
+	}
+	if err := m.ensureConnected(ctx, server, cfg, f.Settings); err != nil {
+		return nil, err
+	}
+	m.rebuildIndex()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if rt := m.servers[server]; rt != nil && rt.session != nil {
+		return rt.session, nil
+	}
+	return nil, fmt.Errorf("mcp server %q not connected", server)
 }
 
 func (m *Manager) Catalog() string {

@@ -25,6 +25,12 @@ func buildTransport(cfg ServerConfig, workspace, configDir string) (*transportBu
 		return &transportBuild{transport: &sdk.StreamableClientTransport{
 			Endpoint:   expandVars(cfg.URL, workspace, configDir),
 			HTTPClient: &http.Client{Timeout: 0}, // per-call context controls timeout
+			// PURU only needs request/response (list/call). The standalone GET
+			// SSE stream is optional in the spec, and servers that reject the
+			// client's reconnect GET with 409 make the SDK kill the whole
+			// logical session ("standalone SSE stream: Conflict"). Skipping it
+			// avoids that failure; tool results still arrive on POST responses.
+			DisableStandaloneSSE: true,
 		}}, nil
 	case TransportSSE:
 		return &transportBuild{transport: &sdk.SSEClientTransport{
