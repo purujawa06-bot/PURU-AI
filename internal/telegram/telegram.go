@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegoapi"
@@ -25,8 +26,9 @@ import (
 
 // API wraps a telego bot.
 type API struct {
-	bot *telego.Bot
-	hc  *http.Client
+	bot   *telego.Bot
+	hc    *http.Client
+	token string
 }
 
 // New builds the bot with the shared HTTP client.
@@ -51,7 +53,7 @@ func newWithServer(token string, hc *http.Client, serverURL string) (*API, error
 	if err != nil {
 		return nil, err
 	}
-	return &API{bot: bot, hc: hc}, nil
+	return &API{bot: bot, hc: hc, token: token}, nil
 }
 
 // TelegramError is a non-OK response from the Bot API.
@@ -71,8 +73,10 @@ func (e *TelegramError) IsConflict() bool {
 }
 
 // wrapErr converts a telego API error into TelegramError, preserving Code for
-// conflict (409) and parse-entities (400) checks. Non-API errors pass through.
-func wrapErr(method string, err error) error {
+// conflict (409) and parse-entities (400) checks. Non-API errors keep their
+// original error chain but have the bot token redacted, because net/http
+// errors include the full request URL (https://api.telegram.org/bot<token>/...).
+func (a *API) wrapErr(method string, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -80,8 +84,24 @@ func wrapErr(method string, err error) error {
 	if errors.As(err, &terr) {
 		return &TelegramError{Code: terr.ErrorCode, Message: terr.Description, Method: method}
 	}
+	if a != nil && a.token != "" && strings.Contains(err.Error(), a.token) {
+		return &redactedError{
+			msg: strings.ReplaceAll(err.Error(), a.token, "BOT_TOKEN"),
+			err: err,
+		}
+	}
 	return err
 }
+
+// redactedError preserves Unwrap so errors.Is/As checks (context cancellation,
+// etc.) keep working after the token is stripped from the message.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
 
 // ---------------------------------------------------------------------------
 // Data model (subset needed by the bot)
@@ -244,13 +264,50 @@ func toTelegoMarkup(kb *InlineKeyboard) *telego.InlineKeyboardMarkup {
 func (a *API) GetMe(ctx context.Context) (*User, error) {
 	u, err := a.bot.GetMe(ctx)
 	if err != nil {
-		return nil, wrapErr("getMe", err)
+		return nil, a.wrapErr("getMe", err)
 	}
 	return &User{ID: u.ID, Username: u.Username}, nil
 }
 
+// GetMeRetry calls GetMe with retries for transient network failures (e.g.
+// connection reset right after a PaaS cold start). Bot API errors (invalid
+// token, etc.) are not retried because the API responded.
+func (a *API) GetMeRetry(ctx context.Context, attempts int) (*User, error) {
+	return a.getMeRetry(ctx, attempts, time.Second)
+}
+
+func (a *API) getMeRetry(ctx context.Context, attempts int, delay time.Duration) (*User, error) {
+	if attempts < 1 {
+		attempts = 1
+	}
+	var lastErr error
+	for i := 0; i < attempts; i++ {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(delay):
+			}
+			delay *= 2
+		}
+		u, err := a.GetMe(ctx)
+		if err == nil {
+			return u, nil
+		}
+		lastErr = err
+		var tgErr *TelegramError
+		if errors.As(err, &tgErr) {
+			return nil, err
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	return nil, lastErr
+}
+
 func (a *API) DeleteWebhook(ctx context.Context, dropPending bool) error {
-	return wrapErr("deleteWebhook", a.bot.DeleteWebhook(ctx, &telego.DeleteWebhookParams{
+	return a.wrapErr("deleteWebhook", a.bot.DeleteWebhook(ctx, &telego.DeleteWebhookParams{
 		DropPendingUpdates: dropPending,
 	}))
 }
@@ -291,7 +348,7 @@ func botCommands(lang string) []telego.BotCommand {
 
 // SetCommands registers the bot menu (non-fatal when it fails).
 func (a *API) SetCommands(ctx context.Context, lang string) error {
-	return wrapErr("setMyCommands", a.bot.SetMyCommands(ctx, &telego.SetMyCommandsParams{
+	return a.wrapErr("setMyCommands", a.bot.SetMyCommands(ctx, &telego.SetMyCommandsParams{
 		Commands: botCommands(lang),
 	}))
 }
@@ -303,7 +360,7 @@ func (a *API) GetTelegramUser(ctx context.Context, userID int64) (*ai.TelegramUs
 		ChatID: telego.ChatID{ID: userID},
 	})
 	if err != nil {
-		return nil, wrapErr("getChat", err)
+		return nil, a.wrapErr("getChat", err)
 	}
 	return &ai.TelegramUserInfo{
 		ID: c.ID, Username: c.Username,
@@ -320,7 +377,7 @@ func (a *API) GetUpdates(ctx context.Context, offset int64, timeout int) ([]Upda
 		AllowedUpdates: []string{telego.MessageUpdates, telego.CallbackQueryUpdates},
 	})
 	if err != nil {
-		return nil, wrapErr("getUpdates", err)
+		return nil, a.wrapErr("getUpdates", err)
 	}
 	out := make([]Update, 0, len(updates))
 	for _, u := range updates {
@@ -350,7 +407,7 @@ func (a *API) SendMessage(ctx context.Context, chatID int64, text string, opts m
 	}
 	m, err := a.bot.SendMessage(ctx, p)
 	if err != nil {
-		return 0, wrapErr("sendMessage", err)
+		return 0, a.wrapErr("sendMessage", err)
 	}
 	return int64(m.MessageID), nil
 }
@@ -364,7 +421,7 @@ func (a *API) SendMessageWithMarkup(ctx context.Context, chatID int64, text stri
 }
 
 func (a *API) DeleteMessage(ctx context.Context, chatID int64, messageID int64) error {
-	return wrapErr("deleteMessage", a.bot.DeleteMessage(ctx, &telego.DeleteMessageParams{
+	return a.wrapErr("deleteMessage", a.bot.DeleteMessage(ctx, &telego.DeleteMessageParams{
 		ChatID:    telego.ChatID{ID: chatID},
 		MessageID: int(messageID),
 	}))
@@ -377,7 +434,7 @@ func (a *API) EditMessage(ctx context.Context, chatID int64, messageID int64, te
 		MessageID: int(messageID),
 		Text:      sanitizeText(text),
 	})
-	return wrapErr("editMessageText", err)
+	return a.wrapErr("editMessageText", err)
 }
 
 // EditMessageWithMarkup edits message text and inline keyboard (HTML parse mode).
@@ -392,12 +449,12 @@ func (a *API) EditMessageWithMarkup(ctx context.Context, chatID int64, messageID
 		p.ReplyMarkup = m
 	}
 	_, err := a.bot.EditMessageText(ctx, p)
-	return wrapErr("editMessageText", err)
+	return a.wrapErr("editMessageText", err)
 }
 
 // AnswerCallback acknowledges a callback query (toast/alert).
 func (a *API) AnswerCallback(ctx context.Context, callbackID string, text string, alert bool) error {
-	return wrapErr("answerCallbackQuery", a.bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
+	return a.wrapErr("answerCallbackQuery", a.bot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{
 		CallbackQueryID: callbackID,
 		Text:            text,
 		ShowAlert:       alert,
@@ -411,7 +468,7 @@ func (a *API) SendFile(ctx context.Context, chatID int64, filename string, data 
 		Document: telegoutil.FileFromBytes(data, filename),
 		Caption:  caption,
 	})
-	return wrapErr("sendDocument", err)
+	return a.wrapErr("sendDocument", err)
 }
 
 // DownloadFile fetches a user-uploaded file by file ID and writes it to
@@ -419,7 +476,7 @@ func (a *API) SendFile(ctx context.Context, chatID int64, filename string, data 
 func (a *API) DownloadFile(ctx context.Context, fileID, destPath string) error {
 	f, err := a.bot.GetFile(ctx, &telego.GetFileParams{FileID: fileID})
 	if err != nil {
-		return wrapErr("getFile", err)
+		return a.wrapErr("getFile", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.bot.FileDownloadURL(f.FilePath), nil)
 	if err != nil {

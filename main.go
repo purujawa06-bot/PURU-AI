@@ -100,7 +100,7 @@ func main() {
 			log.Printf("health: %v", err)
 		}
 	}()
-	me, err := tg.GetMe(ctx)
+	me, err := tg.GetMeRetry(ctx, 4)
 	if err != nil {
 		log.Fatalf("Cannot reach Telegram API: %v", err)
 	}

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSanitizeText(t *testing.T) {
@@ -50,6 +51,53 @@ func TestGetMe(t *testing.T) {
 	}
 	if u.ID != 123 || u.Username != "purubot" {
 		t.Fatalf("got %+v", u)
+	}
+}
+
+func TestGetMeRetryRecoversAfterNetworkError(t *testing.T) {
+	const token = "123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			panic(http.ErrAbortHandler)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"id":123,"is_bot":true,"username":"purubot"}}`))
+	}))
+	defer srv.Close()
+	api, err := newWithServer(token, srv.Client(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := api.getMeRetry(context.Background(), 3, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Username != "purubot" || calls != 2 {
+		t.Fatalf("username=%q calls=%d, want purubot/2", u.Username, calls)
+	}
+}
+
+func TestGetMeErrorRedactsToken(t *testing.T) {
+	const token = "123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	defer srv.Close()
+	api, err := newWithServer(token, srv.Client(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = api.GetMe(context.Background())
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("token leaked in error: %v", err)
+	}
+	if !strings.Contains(err.Error(), "BOT_TOKEN") {
+		t.Fatalf("expected redacted marker in error: %v", err)
 	}
 }
 

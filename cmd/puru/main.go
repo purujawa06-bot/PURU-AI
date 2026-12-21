@@ -1010,7 +1010,7 @@ func runGateway(args []string) error {
 		}()
 	}
 
-	me, err := tg.GetMe(ctx)
+	me, err := tg.GetMeRetry(ctx, 4)
 	if err != nil {
 		return fmt.Errorf("cannot reach Telegram API: %w", err)
 	}
