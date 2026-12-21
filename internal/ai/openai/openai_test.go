@@ -259,6 +259,113 @@ func TestNonStreamFallback(t *testing.T) {
 	}
 }
 
+// TestSSEBodyWithJSONContentType covers gateways that stream SSE but label
+// the response application/json. The body must be sniffed as SSE instead of
+// being decoded as a single JSON object ("invalid character 'd'").
+func TestSSEBodyWithJSONContentType(t *testing.T) {
+	sse := strings.Join([]string{
+		`data: {"choices":[{"delta":{"role":"assistant","content":"sse-ok"},"finish_reason":"stop"}]}`,
+		`data: [DONE]`,
+	}, "\n\n")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(sse))
+	}))
+	defer srv.Close()
+
+	client, _ := New(srv.URL, "test", "test", srv.Client())
+	resp, err := client.GenerateContent(context.Background(),
+		[]llms.MessageContent{{Role: llms.ChatMessageTypeHuman, Parts: []llms.ContentPart{llms.TextContent{Text: "halo"}}}},
+		llms.WithStreamingFunc(func(_ context.Context, _ []byte) error { return nil }),
+	)
+	if err != nil {
+		t.Fatalf("GenerateContent: %v", err)
+	}
+	if got := resp.Choices[0].Content; got != "sse-ok" {
+		t.Errorf("content = %q, want sse-ok", got)
+	}
+}
+
+// TestJSONBodyWithSSEContentType verifies the opposite mislabel: a plain JSON
+// body with a text/event-stream header is decoded as JSON.
+func TestJSONBodyWithSSEContentType(t *testing.T) {
+	jsonResp := `{"choices":[{"index":0,"message":{"role":"assistant","content":"json-ok"},"finish_reason":"stop"}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte(jsonResp))
+	}))
+	defer srv.Close()
+
+	client, _ := New(srv.URL, "test", "test", srv.Client())
+	resp, err := client.GenerateContent(context.Background(),
+		[]llms.MessageContent{{Role: llms.ChatMessageTypeHuman, Parts: []llms.ContentPart{llms.TextContent{Text: "halo"}}}},
+		llms.WithStreamingFunc(func(_ context.Context, _ []byte) error { return nil }),
+	)
+	if err != nil {
+		t.Fatalf("GenerateContent: %v", err)
+	}
+	if got := resp.Choices[0].Content; got != "json-ok" {
+		t.Errorf("content = %q, want json-ok", got)
+	}
+}
+
+// TestNonStreamingRequestParsesSSEBody verifies non-streaming callers (goal
+// judge/classifier) also accept an SSE body, even when Content-Type says JSON.
+func TestNonStreamingRequestParsesSSEBody(t *testing.T) {
+	sse := strings.Join([]string{
+		`data: {"choices":[{"delta":{"role":"assistant","content":"judge-ok"},"finish_reason":"stop"}]}`,
+		`data: [DONE]`,
+	}, "\n\n")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(sse))
+	}))
+	defer srv.Close()
+
+	client, _ := New(srv.URL, "test", "test", srv.Client())
+	resp, err := client.GenerateContent(context.Background(),
+		[]llms.MessageContent{{Role: llms.ChatMessageTypeHuman, Parts: []llms.ContentPart{llms.TextContent{Text: "halo"}}}},
+	)
+	if err != nil {
+		t.Fatalf("GenerateContent: %v", err)
+	}
+	if got := resp.Choices[0].Content; got != "judge-ok" {
+		t.Errorf("content = %q, want judge-ok", got)
+	}
+}
+
+// TestAcceptHeader verifies streaming requests advertise SSE and non-streaming
+// requests advertise JSON.
+func TestAcceptHeader(t *testing.T) {
+	var accepts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		accepts = append(accepts, r.Header.Get("Accept"))
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+
+	client, _ := New(srv.URL, "test", "test", srv.Client())
+	msgs := []llms.MessageContent{{Role: llms.ChatMessageTypeHuman, Parts: []llms.ContentPart{llms.TextContent{Text: "halo"}}}}
+	if _, err := client.GenerateContent(context.Background(), msgs,
+		llms.WithStreamingFunc(func(_ context.Context, _ []byte) error { return nil }),
+	); err != nil {
+		t.Fatalf("streaming GenerateContent: %v", err)
+	}
+	if _, err := client.GenerateContent(context.Background(), msgs); err != nil {
+		t.Fatalf("non-streaming GenerateContent: %v", err)
+	}
+	if len(accepts) != 2 {
+		t.Fatalf("requests = %d, want 2", len(accepts))
+	}
+	if accepts[0] != "text/event-stream" {
+		t.Errorf("streaming Accept = %q, want text/event-stream", accepts[0])
+	}
+	if accepts[1] != "application/json" {
+		t.Errorf("non-streaming Accept = %q, want application/json", accepts[1])
+	}
+}
+
 // TestRequestStreamFlag verifies the wire request carries stream:true and the
 // tools array when a StreamingFunc is set.
 func TestRequestStreamFlag(t *testing.T) {

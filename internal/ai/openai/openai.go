@@ -28,6 +28,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -427,6 +428,11 @@ func (c *Client) roundTrip(ctx context.Context, req wireRequest, opts llms.CallO
 		return nil, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
+	if req.Stream {
+		httpReq.Header.Set("Accept", "text/event-stream")
+	} else {
+		httpReq.Header.Set("Accept", "application/json")
+	}
 	if c.apiKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
@@ -465,24 +471,80 @@ func (c *Client) roundTrip(ctx context.Context, req wireRequest, opts llms.CallO
 		return nil, fmt.Errorf("API returned unexpected status code: %d", resp.StatusCode)
 	}
 
-	ct := resp.Header.Get("Content-Type")
-	if !req.Stream || (ct != "" && !strings.Contains(strings.ToLower(ct), "text/event-stream")) {
-		// Non-streaming response, or the proxy answered with plain JSON despite
-		// stream:true — either way, read the single JSON body.
-		var wr wireResponse
-		if err := json.NewDecoder(resp.Body).Decode(&wr); err != nil {
-			return nil, err
-		}
-		return &wr, nil
+	// Detect the response format from the body itself, not just Content-Type.
+	// Some gateways send an SSE body with an application/json (or empty)
+	// header, and others send plain JSON despite stream:true. Content-Type is
+	// kept only as a tie-breaker when the prefix is inconclusive.
+	br := bufio.NewReaderSize(resp.Body, 64*1024)
+	if detectResponseFormat(br, resp.Header.Get("Content-Type")) == formatSSE {
+		return parseSSE(ctx, br, opts)
 	}
+	var wr wireResponse
+	if err := json.NewDecoder(br).Decode(&wr); err != nil {
+		return nil, err
+	}
+	return &wr, nil
+}
 
-	return parseSSE(ctx, resp, opts)
+type responseFormat int
+
+const (
+	formatJSON responseFormat = iota
+	formatSSE
+)
+
+// detectResponseFormat sniffs the first bytes of a response body. It skips a
+// UTF-8 BOM and leading whitespace without consuming any non-whitespace byte,
+// then classifies the body as SSE (data:/event:/id:/retry:/comment) or JSON.
+func detectResponseFormat(br *bufio.Reader, contentType string) responseFormat {
+	if bom, _ := br.Peek(3); bytes.Equal(bom, []byte{0xEF, 0xBB, 0xBF}) {
+		_, _ = br.Discard(3)
+	}
+	for i := 0; i < 64; i++ {
+		b, err := br.Peek(1)
+		if err != nil || len(b) == 0 {
+			break
+		}
+		if b[0] == ' ' || b[0] == '\t' || b[0] == '\r' || b[0] == '\n' {
+			_, _ = br.ReadByte()
+			continue
+		}
+		break
+	}
+	if first, _ := br.Peek(1); len(first) > 0 {
+		switch first[0] {
+		case '{', '[':
+			return formatJSON
+		case ':':
+			return formatSSE
+		case 'd':
+			if p, _ := br.Peek(5); bytes.HasPrefix(p, []byte("data:")) {
+				return formatSSE
+			}
+		case 'e':
+			if p, _ := br.Peek(6); bytes.HasPrefix(p, []byte("event:")) {
+				return formatSSE
+			}
+		case 'i':
+			if p, _ := br.Peek(3); bytes.HasPrefix(p, []byte("id:")) {
+				return formatSSE
+			}
+		case 'r':
+			if p, _ := br.Peek(6); bytes.HasPrefix(p, []byte("retry:")) {
+				return formatSSE
+			}
+		}
+	}
+	if strings.Contains(strings.ToLower(contentType), "text/event-stream") {
+		return formatSSE
+	}
+	return formatJSON
 }
 
 // parseSSE reads a text/event-stream body and assembles the wireResponse.
 // Tool calls are assembled correctly (see package doc).
-func parseSSE(ctx context.Context, resp *http.Response, opts llms.CallOptions) (*wireResponse, error) {
-	scanner := bufio.NewScanner(resp.Body)
+func parseSSE(ctx context.Context, r io.Reader, opts llms.CallOptions) (*wireResponse, error) {
+	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 
 	out := &wireResponse{
