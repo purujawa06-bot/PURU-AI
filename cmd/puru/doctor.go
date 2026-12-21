@@ -300,8 +300,5 @@ func doctorToolReport(names []string) (found []string, missing []string) {
 }
 
 func doctorInspectConfig(path string) (config.Report, error) {
-	if inline := strings.TrimSpace(os.Getenv("CONFIG")); inline != "" {
-		return config.Inspect([]byte(inline))
-	}
 	return config.InspectFile(path)
 }

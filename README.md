@@ -62,12 +62,13 @@ puru config normalize --config ~/.puru/config.json --write
 
 ```bash
 docker run -d --name puru-ai \
-  -e CONFIG='{"telegram_bot_token":"YOUR_TOKEN","model":{"provider":"openai","base_url":"https://api.openai.com/v1","api_key":"sk-...","default":"gpt-4o-mini","models":[{"name":"gpt-4o-mini","model":"gpt-4o-mini"}]}}' \
+  -e TELEGRAM_BOT_TOKEN="YOUR_TOKEN" \
+  -e PURU_PORT=8080 \
   -v puru-data:/root/.puru \
   ghcr.io/purujawa06-bot/puru-ai:latest
 ```
 
-Config precedence: `CONFIG` inline JSON > `--config` > `PURU_CONFIG` > `~/.puru/config.json`.
+Config precedence: env overrides `TELEGRAM_BOT_TOKEN`, `PURU_HOST`, `PURU_PORT` at startup > file (`--config` > `PURU_CONFIG` > `~/.puru/config.json`). Only those three env vars are read (see `.env.example`); everything else lives in `config.json` and can be edited from Telegram `/settings` even when the config started from env.
 
 #### Build from source
 
@@ -221,12 +222,13 @@ puru config normalize --config ~/.puru/config.json --write
 
 ```bash
 docker run -d --name puru-ai \
-  -e CONFIG='{"telegram_bot_token":"TOKEN_ANDA","model":{"provider":"openai","base_url":"https://api.openai.com/v1","api_key":"sk-...","default":"gpt-4o-mini","models":[{"name":"gpt-4o-mini","model":"gpt-4o-mini"}]}}' \
+  -e TELEGRAM_BOT_TOKEN="TOKEN_ANDA" \
+  -e PURU_PORT=8080 \
   -v puru-data:/root/.puru \
   ghcr.io/purujawa06-bot/puru-ai:latest
 ```
 
-Prioritas config: `CONFIG` inline JSON > `--config` > `PURU_CONFIG` > `~/.puru/config.json`.
+Prioritas config: override env `TELEGRAM_BOT_TOKEN`, `PURU_HOST`, `PURU_PORT` saat startup > file (`--config` > `PURU_CONFIG` > `~/.puru/config.json`). Hanya tiga env itu yang dibaca (lihat `.env.example`); sisanya ada di `config.json` dan tetap bisa diedit lewat Telegram `/settings` walaupun config awal berasal dari env.
 
 #### Build dari source
 

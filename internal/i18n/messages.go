@@ -81,7 +81,6 @@ type Messages struct {
 	ModelNotReady      string
 	SettingsTitle      string
 	SettingsNotPrivate string
-	SettingsReadOnly   string
 	SettingsSaved      string
 	SettingsCancelled  string
 	SettingsInvalid    func(err string) string
@@ -157,7 +156,6 @@ type Messages struct {
 	MenuModelSet           func(name string) string
 	MenuModelUnknown       string
 	MenuActionFailed       func(err string) string
-	MenuReadOnly           string
 	MenuPrivateOnly        string
 
 	// Update
@@ -296,7 +294,6 @@ var english = Messages{
 	ModelNotReady:      "⚠️ <b>AI model is not configured yet.</b>\nOpen <code>/settings</code> to set provider, API key, and default model.",
 	SettingsTitle:      "⚙️ <b>Settings</b>",
 	SettingsNotPrivate: "Buka <code>/settings</code> di chat private dengan bot (bukan di grup).",
-	SettingsReadOnly:   "⚠️ Config sedang read-only (dari env <code>CONFIG</code> / file tidak bisa ditulis). Ubah config lewat file/env lalu restart.",
 	SettingsSaved:      "✅ Tersimpan.",
 	SettingsCancelled:  "Dibatalkan.",
 	SettingsInvalid:    func(err string) string { return "⛔ Nilai tidak valid: <code>" + htmlEscape(err) + "</code>" },
@@ -389,7 +386,6 @@ var english = Messages{
 	MenuModelSet:       func(name string) string { return "✅ Model set to <code>" + htmlEscape(name) + "</code>" },
 	MenuModelUnknown:   "Model not found. Refresh the list and try again.",
 	MenuActionFailed:   func(err string) string { return "⚠️ Action failed: <code>" + htmlEscape(err) + "</code>" },
-	MenuReadOnly:       "Config is read-only (CONFIG env).",
 	MenuPrivateOnly:    "Open this in a private chat with the bot.",
 
 	BtnUpdate:       "⬆️ Update",
@@ -524,7 +520,6 @@ var indonesian = Messages{
 	ModelNotReady:      "⚠️ <b>Model AI belum disiapkan.</b>\nBuka <code>/settings</code> untuk mengisi provider, API key, dan model default.",
 	SettingsTitle:      "⚙️ <b>Settings</b>",
 	SettingsNotPrivate: "Buka <code>/settings</code> di chat private dengan bot (bukan di grup).",
-	SettingsReadOnly:   "⚠️ Config sedang read-only (dari env <code>CONFIG</code> / file tidak bisa ditulis). Ubah config lewat file/env lalu restart.",
 	SettingsSaved:      "✅ Tersimpan.",
 	SettingsCancelled:  "Dibatalkan.",
 	SettingsInvalid:    func(err string) string { return "⛔ Nilai tidak valid: <code>" + htmlEscape(err) + "</code>" },
@@ -617,7 +612,6 @@ var indonesian = Messages{
 	MenuModelSet:       func(name string) string { return "✅ Model diatur ke <code>" + htmlEscape(name) + "</code>" },
 	MenuModelUnknown:   "Model tidak ditemukan. Refresh daftar lalu coba lagi.",
 	MenuActionFailed:   func(err string) string { return "⚠️ Aksi gagal: <code>" + htmlEscape(err) + "</code>" },
-	MenuReadOnly:       "Config read-only (env CONFIG).",
 	MenuPrivateOnly:    "Buka ini di chat private dengan bot.",
 
 	BtnUpdate:       "⬆️ Update",

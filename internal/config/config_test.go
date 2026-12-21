@@ -11,8 +11,10 @@ import (
 
 func writeCfg(t *testing.T, content string) string {
 	t.Helper()
-	// Ensure ambient CONFIG env (CI/PaaS) does not hijack file-based Load.
-	t.Setenv("CONFIG", "")
+	// Ensure ambient env overrides (CI/PaaS) do not hijack file-based Load.
+	t.Setenv(EnvTelegramBotToken, "")
+	t.Setenv(EnvHost, "")
+	t.Setenv(EnvPort, "")
 	dir := t.TempDir()
 	p := filepath.Join(dir, "config.json")
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
@@ -96,29 +98,57 @@ func TestLoadRejectsEmptyToken(t *testing.T) {
 	}
 }
 
-func TestLoadFromEnvCONFIG(t *testing.T) {
-	t.Setenv("CONFIG", `{"telegram_bot_token":"env-token","model":{"base_url":"http://m/v1","model":"puru"}}`)
-	// Bogus path on purpose — must be ignored when CONFIG is set.
-	c, err := Load("/tmp/does-not-exist-xyz.json")
+func TestLoadEnvOverrides(t *testing.T) {
+	p := writeCfg(t, `{"telegram_bot_token":"file-token","host":"127.0.0.1","port":9000,"model":{"base_url":"http://m/v1","model":"puru"}}`)
+	t.Setenv(EnvTelegramBotToken, "env-token")
+	t.Setenv(EnvHost, "0.0.0.0")
+	t.Setenv(EnvPort, "8123")
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TelegramBotToken != "env-token" || c.Host != "0.0.0.0" || c.Port != 8123 {
+		t.Errorf("env overrides not applied: token=%q host=%q port=%d", c.TelegramBotToken, c.Host, c.Port)
+	}
+	if c.MaxIterations != DefaultMaxIterations {
+		t.Errorf("defaults harus diterapkan, got %d", c.MaxIterations)
+	}
+	// LoadFile ignores env so bot edits saved from /settings take effect.
+	c, err = LoadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TelegramBotToken != "file-token" || c.Host != "127.0.0.1" || c.Port != 9000 {
+		t.Errorf("LoadFile must ignore env overrides: token=%q host=%q port=%d", c.TelegramBotToken, c.Host, c.Port)
+	}
+	// Invalid port must error instead of silently defaulting.
+	t.Setenv(EnvPort, "bukan-port")
+	if _, err := Load(p); err == nil {
+		t.Errorf("expected error untuk PURU_PORT invalid")
+	}
+}
+
+func TestLoadMissingFileFromTokenEnv(t *testing.T) {
+	t.Setenv(EnvHost, "")
+	t.Setenv(EnvPort, "")
+	t.Setenv(EnvTelegramBotToken, "")
+	p := filepath.Join(t.TempDir(), "config.json")
+	if _, err := Load(p); err == nil {
+		t.Errorf("expected error when config file and TELEGRAM_BOT_TOKEN are both missing")
+	}
+	t.Setenv(EnvTelegramBotToken, "env-token")
+	c, err := Load(p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.TelegramBotToken != "env-token" {
 		t.Errorf("token = %q, want env-token", c.TelegramBotToken)
 	}
-	if c.MaxIterations != DefaultMaxIterations {
-		t.Errorf("defaults harus diterapkan dari env, got %d", c.MaxIterations)
+	if c.ConfigPath != p {
+		t.Errorf("ConfigPath = %q, want %q", c.ConfigPath, p)
 	}
-	// Invalid JSON in CONFIG must error.
-	t.Setenv("CONFIG", `{bukan-json`)
-	if _, err := Load("/tmp/does-not-exist-xyz.json"); err == nil {
-		t.Errorf("expected error untuk CONFIG invalid JSON")
-	}
-	// Empty CONFIG = fall back to file as usual.
-	t.Setenv("CONFIG", "")
-	p := writeCfg(t, `{"telegram_bot_token":"x","model":{"base_url":"http://m/v1","model":"puru"}}`)
-	if _, err := Load(p); err != nil {
-		t.Fatal(err)
+	if c.Host != DefaultHealthHost || c.Port != DefaultHealthPort {
+		t.Errorf("defaults host/port = %q/%d, want %q/%d", c.Host, c.Port, DefaultHealthHost, DefaultHealthPort)
 	}
 }
 

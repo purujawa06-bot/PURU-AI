@@ -269,9 +269,6 @@ func (a *App) renderSettingsMenu() (string, *telegram.InlineKeyboard) {
 	if len(cfg.TelegramAllowedUsers) == 0 {
 		b.WriteString(m.SettingsAddUserWarn + "\n")
 	}
-	if cfg.FromEnv {
-		b.WriteString("\n" + m.SettingsReadOnly)
-	}
 
 	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{
 		{{Text: "🤖 Model", Data: cbSettingsCatModel}, {Text: "👤 Access", Data: cbSettingsCatAccess}},
@@ -322,9 +319,6 @@ func (a *App) renderModelMenu() (string, *telegram.InlineKeyboard) {
 	} else {
 		b.WriteString("\nStatus: ⚠️ not configured (need provider+model+key/base_url)")
 	}
-	if cfg.FromEnv {
-		b.WriteString("\n\n" + m.SettingsReadOnly)
-	}
 
 	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{
 		{{Text: "Provider: OpenAI", Data: "st:field:model.provider.openai"}, {Text: "Provider: GenAI", Data: "st:field:model.provider.genai"}},
@@ -351,9 +345,6 @@ func (a *App) renderAccessMenu() (string, *telegram.InlineKeyboard) {
 		for _, id := range cfg.TelegramAllowedUsers {
 			b.WriteString("• <code>" + strconv.FormatInt(id, 10) + "</code>\n")
 		}
-	}
-	if cfg.FromEnv {
-		b.WriteString("\n" + m.SettingsReadOnly)
 	}
 
 	rows := [][]telegram.Button{
@@ -388,9 +379,6 @@ func (a *App) renderGeneralMenu() (string, *telegram.InlineKeyboard) {
 	b.WriteString("Language: <code>" + htmlEscape(cfg.Language()) + "</code>\n")
 	b.WriteString("Timezone: <code>" + htmlEscape(cfg.EffectiveTimezone()) + "</code>\n")
 	b.WriteString("Tools preview: <code>" + htmlEscape(preview) + "</code>\n")
-	if cfg.FromEnv {
-		b.WriteString("\n" + m.SettingsReadOnly)
-	}
 	kb := &telegram.InlineKeyboard{Rows: [][]telegram.Button{
 		{{Text: "Lang: EN", Data: "st:field:general.lang.en"}, {Text: "Lang: ID", Data: "st:field:general.lang.id"}},
 		{{Text: "Timezone", Data: "st:field:general.timezone"}, {Text: "Toggle preview", Data: "st:tog:tools_preview"}},
@@ -583,9 +571,6 @@ func (a *App) applyQuickSetting(ctx context.Context, cb *telegram.CallbackQuery,
 	if cfg == nil {
 		return "config not loaded"
 	}
-	if cfg.FromEnv {
-		return "config is read-only (CONFIG env)"
-	}
 	clone := cloneConfigForUpdate(cfg)
 	if err := mutate(&clone); err != nil {
 		return err.Error()
@@ -600,9 +585,6 @@ func (a *App) applySettingValue(ctx context.Context, msg *telegram.Message, kind
 	cfg := a.getCfg()
 	if cfg == nil {
 		return "config not loaded"
-	}
-	if cfg.FromEnv {
-		return "config is read-only (CONFIG env)"
 	}
 	clone := cloneConfigForUpdate(cfg)
 
@@ -888,9 +870,6 @@ func (a *App) saveAndReload(next *config.Config) error {
 	if next == nil {
 		return errors.New("nil config")
 	}
-	if next.FromEnv {
-		return errors.New("config is read-only (loaded from CONFIG env)")
-	}
 	path := strings.TrimSpace(next.ConfigPath)
 	if path == "" {
 		path = config.ResolvePath("")
@@ -923,7 +902,7 @@ func (a *App) saveAndReload(next *config.Config) error {
 		return fmt.Errorf("rename config: %w", err)
 	}
 
-	loaded, err := config.Load(path)
+	loaded, err := config.LoadFile(path)
 	if err != nil {
 		// try restore backup
 		if bak, rerr := os.ReadFile(path + ".bak"); rerr == nil {

@@ -1,10 +1,10 @@
 // Package config loads PURU-AI settings from a single JSON file.
 //
 // Default location: $HOME/.puru/config.json (for root: /root/.puru/config.json).
-// Override with --config flag or PURU_CONFIG env (path), or CONFIG env
-// (inline JSON, e.g. CONFIG='{"telegram_bot_token":"..."}' for Docker/PaaS).
-// Precedence: CONFIG inline JSON > file (flag > PURU_CONFIG > default).
-// No .env, no web UI.
+// Override the path with --config flag or PURU_CONFIG env.
+// At startup, TELEGRAM_BOT_TOKEN, PURU_HOST, and PURU_PORT override the
+// matching config file fields (only those three env vars are read).
+// No web UI.
 package config
 
 import (
@@ -12,11 +12,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	_ "time/tzdata" // Embed IANA timezone database so Asia/Jakarta loads on hosts without system zoneinfo (npm binaries, Termux, minimal VPS, Windows).
 
 	"github.com/purujawa06-bot/PURU-AI/internal/workspace"
+)
+
+// Environment variables applied as config overrides by Load.
+const (
+	EnvTelegramBotToken = "TELEGRAM_BOT_TOKEN"
+	EnvHost             = "PURU_HOST"
+	EnvPort             = "PURU_PORT"
 )
 
 const (
@@ -599,10 +607,8 @@ type Config struct {
 	// absent or inactive, the web_search tool is removed from the tool list.
 	WebSearch WebSearchConfig `json:"web_search"`
 	ConfigDir string          `json:"-"`
-	// ConfigPath is the file path this config was loaded from (empty for inline CONFIG env).
+	// ConfigPath is the file path this config was loaded from.
 	ConfigPath string `json:"-"`
-	// FromEnv is true when loaded from inline CONFIG env JSON.
-	FromEnv bool `json:"-"`
 	// Warnings are non-fatal config format issues detected at load time
 	// (unknown keys, legacy format). Check/doctor treat them as errors.
 	Warnings []string `json:"-"`
@@ -668,30 +674,38 @@ func ResolvePath(flagPath string) string {
 	return DefaultPath()
 }
 
-// Load reads config from env CONFIG (inline JSON) when set,
-// otherwise from path (or the default when empty). Applies defaults,
+// Load reads config from path (or the default when empty), applies optional
+// env overrides (TELEGRAM_BOT_TOKEN, PURU_HOST, PURU_PORT), fills defaults,
 // validates, and ensures workspace + history dirs exist.
 // Fast: single small JSON read.
-// Precedence: CONFIG inline JSON > file (flag > PURU_CONFIG > default).
+// When the file is missing, a token-only config can boot from
+// TELEGRAM_BOT_TOKEN; the first /settings save writes the file.
 func Load(path string) (*Config, error) {
+	return load(path, true)
+}
+
+// LoadFile reads config from path like Load but ignores env overrides. The
+// bot's save/reload path uses it so edits made via /settings take effect
+// immediately even for fields that were seeded from env at startup.
+func LoadFile(path string) (*Config, error) {
+	return load(path, false)
+}
+
+func load(path string, applyEnv bool) (*Config, error) {
 	if path == "" {
 		path = DefaultPath()
 	}
-	source := path
-	var raw []byte
-	if inline := strings.TrimSpace(os.Getenv("CONFIG")); inline != "" {
-		raw = []byte(inline)
-		source = "env CONFIG"
-	} else {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("read config %s: %w (copy from example.config.json or set CONFIG env)", path, err)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) && applyEnv && strings.TrimSpace(os.Getenv(EnvTelegramBotToken)) != "" {
+			raw = []byte("{}")
+		} else {
+			return nil, fmt.Errorf("read config %s: %w (copy from example.config.json or set %s env)", path, err, EnvTelegramBotToken)
 		}
-		raw = b
 	}
 	var c Config
 	if err := json.Unmarshal(raw, &c); err != nil {
-		return nil, fmt.Errorf("config %s is not valid JSON: %w", source, err)
+		return nil, fmt.Errorf("config %s is not valid JSON: %w", path, err)
 	}
 	if report, err := Inspect(raw); err == nil {
 		c.Warnings = report.Messages()
@@ -699,16 +713,16 @@ func Load(path string) (*Config, error) {
 	if len(c.TelegramAllowedUsers) == 0 {
 		c.Warnings = append(c.Warnings, WarnAllowlistEmpty)
 	}
-	if source == "env CONFIG" {
-		c.ConfigDir = DefaultDir()
-		c.FromEnv = true
-	} else {
-		c.ConfigDir = filepath.Dir(path)
-		c.ConfigPath = path
+	c.ConfigDir = filepath.Dir(path)
+	c.ConfigPath = path
+	if applyEnv {
+		if err := applyEnvOverrides(&c); err != nil {
+			return nil, err
+		}
 	}
 
-	if c.TelegramBotToken == "" {
-		return nil, fmt.Errorf("config %s: telegram_bot_token is required", source)
+	if strings.TrimSpace(c.TelegramBotToken) == "" {
+		return nil, fmt.Errorf("config %s: telegram_bot_token is required (set it in config or %s env)", path, EnvTelegramBotToken)
 	}
 	c.Model.Provider = c.Model.DefaultProvider()
 	c.Model.BaseURL = strings.TrimSpace(c.Model.BaseURL)
@@ -717,10 +731,10 @@ func Load(path string) (*Config, error) {
 	c.Model.Default = strings.TrimSpace(c.Model.Default)
 	if c.ModelConfigured() {
 		if _, err := c.Model.ResolvedModels(); err != nil {
-			return nil, fmt.Errorf("config %s: %w", source, err)
+			return nil, fmt.Errorf("config %s: %w", path, err)
 		}
 		if def, err := c.Model.DefaultModelName(); err != nil {
-			return nil, fmt.Errorf("config %s: %w", source, err)
+			return nil, fmt.Errorf("config %s: %w", path, err)
 		} else if c.Model.Default == "" {
 			c.Model.Default = def
 		}
@@ -755,12 +769,12 @@ func Load(path string) (*Config, error) {
 	case workspace.SkillsModeDefault, workspace.SkillsModeOff, workspace.SkillsModeCustom:
 		c.SkillsMode = workspace.NormalizeSkillsMode(c.SkillsMode)
 	default:
-		return nil, fmt.Errorf("config %s: skills_mode must be default, off, or custom", source)
+		return nil, fmt.Errorf("config %s: skills_mode must be default, off, or custom", path)
 	}
 	if strings.TrimSpace(c.Timezone) == "" {
 		c.Timezone = DefaultTimezone
 	} else if _, err := time.LoadLocation(strings.TrimSpace(c.Timezone)); err != nil {
-		return nil, fmt.Errorf("config %s: unknown timezone %q (use IANA like Asia/Jakarta)", source, c.Timezone)
+		return nil, fmt.Errorf("config %s: unknown timezone %q (use IANA like Asia/Jakarta)", path, c.Timezone)
 	} else {
 		c.Timezone = strings.TrimSpace(c.Timezone)
 	}
@@ -781,6 +795,25 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("create history dir: %w", err)
 	}
 	return &c, nil
+}
+
+// applyEnvOverrides overlays the small set of env vars that may seed or
+// override config fields at startup.
+func applyEnvOverrides(c *Config) error {
+	if v := strings.TrimSpace(os.Getenv(EnvTelegramBotToken)); v != "" {
+		c.TelegramBotToken = v
+	}
+	if v := strings.TrimSpace(os.Getenv(EnvHost)); v != "" {
+		c.Host = v
+	}
+	if v := strings.TrimSpace(os.Getenv(EnvPort)); v != "" {
+		port, err := strconv.Atoi(v)
+		if err != nil || port < 1 || port > 65535 {
+			return fmt.Errorf("invalid %s %q: must be a port number 1-65535", EnvPort, v)
+		}
+		c.Port = port
+	}
+	return nil
 }
 
 // WarnAllowlistEmpty is reported when telegram_allowed_users is empty.

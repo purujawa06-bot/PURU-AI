@@ -291,9 +291,6 @@ func (a *App) renderModelEntryMenu(index int) (string, *telegram.InlineKeyboard)
 	fmt.Fprintf(&b, "Tools: <code>%s</code>\n", htmlEscape(tools))
 	fmt.Fprintf(&b, "Context window: <code>%s</code>\n", htmlEscape(cw))
 	fmt.Fprintf(&b, "Default: <code>%v</code>\n", isDef)
-	if cfg.FromEnv {
-		b.WriteString("\n" + m.SettingsReadOnly)
-	}
 
 	idx := strconv.Itoa(index)
 	rows := [][]telegram.Button{
@@ -326,9 +323,6 @@ func (a *App) renderCompactionMenu() (string, *telegram.InlineKeyboard) {
 	fmt.Fprintf(&b, "Compact at: <code>%d%%</code> (%d tokens)\n", ca, trigger)
 	fmt.Fprintf(&b, "Keep recent: <code>%d%%</code> (%d tokens)\n", keep, keepBudget)
 	b.WriteString("\nCompaction summarizes old history when usage reaches compact_at_percent. Keep_percent controls how much recent history stays verbatim.")
-	if cfg.FromEnv {
-		b.WriteString("\n\n" + m.SettingsReadOnly)
-	}
 	rows := [][]telegram.Button{
 		{{Text: "Compact at %", Data: stModelCtxCompact}, {Text: "Keep %", Data: stModelCtxKeep}},
 		{{Text: "Preset 50/10", Data: "st:ctx:preset:50:10"}, {Text: "Preset 75/10", Data: "st:ctx:preset:75:10"}, {Text: "Preset 90/10", Data: "st:ctx:preset:90:10"}},
@@ -355,9 +349,6 @@ func (a *App) renderAgentMenu() (string, *telegram.InlineKeyboard) {
 	}
 	fmt.Fprintf(&b, "Skills allow: <code>%s</code>\n", htmlEscape(allow))
 	b.WriteString("\nWorkspace change updates config only; it does not move existing files/history/skills.")
-	if cfg.FromEnv {
-		b.WriteString("\n\n" + m.SettingsReadOnly)
-	}
 	rows := [][]telegram.Button{
 		{{Text: "Max iterations", Data: "st:field:agent.max_iterations"}, {Text: "Loop delay", Data: "st:field:agent.loop_delay"}},
 		{{Text: "Exec memory", Data: "st:field:agent.exec_memory"}, {Text: "Workspace", Data: "st:field:agent.workspace"}},
@@ -384,9 +375,6 @@ func (a *App) renderGoalSettingsMenu() (string, *telegram.InlineKeyboard) {
 	fmt.Fprintf(&b, "Max rounds: <code>%d</code>\n", g.MaxRounds)
 	fmt.Fprintf(&b, "Max stalls: <code>%d</code>\n", g.MaxStalls)
 	fmt.Fprintf(&b, "Judge model: <code>%s</code>\n", htmlEscape(model))
-	if cfg.FromEnv {
-		b.WriteString("\n" + m.SettingsReadOnly)
-	}
 	rows := [][]telegram.Button{
 		{{Text: "Toggle enabled", Data: "st:tog:goal.enabled"}},
 		{{Text: "Max rounds", Data: "st:field:goal.max_rounds"}, {Text: "Max stalls", Data: "st:field:goal.max_stalls"}},
@@ -409,9 +397,6 @@ func (a *App) renderUpdateSettingsMenu() (string, *telegram.InlineKeyboard) {
 	fmt.Fprintf(&b, "Check interval: <code>%dh</code>\n", u.CheckIntervalHours)
 	fmt.Fprintf(&b, "Channel: <code>%s</code>\n", htmlEscape(u.Channel))
 	fmt.Fprintf(&b, "Repo: <code>%s</code>\n", htmlEscape(u.Repo))
-	if cfg.FromEnv {
-		b.WriteString("\n" + m.SettingsReadOnly)
-	}
 	rows := [][]telegram.Button{
 		{{Text: "Toggle enabled", Data: "st:tog:update.enabled"}, {Text: "Toggle auto check", Data: "st:tog:update.auto_check"}},
 		{{Text: "Toggle auto install", Data: "st:tog:update.auto_install"}},
@@ -448,9 +433,6 @@ func (a *App) renderSearchMenu() (string, *telegram.InlineKeyboard) {
 	fmt.Fprintf(&b, "Exa active: <code>%v</code>\n", exa.Active)
 	fmt.Fprintf(&b, "Exa key: <code>%s</code>\n", htmlEscape(exaKey))
 	fmt.Fprintf(&b, "web_search tool enabled: <code>%v</code>\n", cfg.WebSearchEnabled())
-	if cfg.FromEnv {
-		b.WriteString("\n" + m.SettingsReadOnly)
-	}
 	rows := [][]telegram.Button{
 		{{Text: "Toggle AI Studio", Data: "st:tog:search.aistudio.active"}, {Text: "Toggle Exa", Data: "st:tog:search.exa.active"}},
 		{{Text: "AI Studio model", Data: "st:field:search.aistudio.model"}, {Text: "AI Studio key", Data: "st:field:search.aistudio.key"}},

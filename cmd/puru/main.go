@@ -124,7 +124,7 @@ Usage:
     PURU_TOOLS_PREVIEW, PURU_LOOP_DELAY_SECONDS,
     PURU_EXEC_MEMORY_MB, PURU_SKILLS_MODE, PURU_SKILLS_ALLOW,
     PURU_GOAL_ENABLED, PURU_GOAL_MAX_ROUNDS, PURU_GOAL_MAX_STALLS, PURU_GOAL_MODEL,
-    PURU_HEALTH_HOST, PURU_HEALTH_PORT, PURU_WEBSEARCH_AISTUDIO_ACTIVE,
+    PURU_HOST, PURU_PORT, PURU_WEBSEARCH_AISTUDIO_ACTIVE,
     PURU_WEBSEARCH_AISTUDIO_MODEL, PURU_WEBSEARCH_AISTUDIO_KEY,
     PURU_WEBSEARCH_EXA_ACTIVE, PURU_WEBSEARCH_EXA_KEY — every wizard field,
     so a GUI can drive the same setup. Add --force to overwrite without asking,
@@ -175,8 +175,12 @@ Usage:
 
 Global flags:
   --config PATH   path to config.json (default ~/.puru/config.json)
-  CONFIG env      inline JSON config, e.g. CONFIG='{"telegram_bot_token":"..."}'
-                  (takes precedence over --config / file, for Docker/PaaS)
+
+Env overrides (startup only; everything else lives in config.json):
+  TELEGRAM_BOT_TOKEN   Telegram bot token (required if config.json is missing)
+  PURU_HOST            health server bind host (default 0.0.0.0)
+  PURU_PORT            health server port (default 8080)
+  PURU_CONFIG          config.json path (--config wins)
 
 Examples:
   puru setup
@@ -234,7 +238,7 @@ func runSetup(args []string) error {
 	// PURU_MODELS, PURU_TOOLS_METHOD, PURU_WORKSPACE, PURU_ALLOWED_USERS,
 	// PURU_TEMPERATURE, PURU_RESTRICT_WORKSPACE, PURU_TIMEZONE, PURU_MAX_ITERATIONS,
 	// PURU_COMPACT_AT_PERCENT, PURU_KEEP_PERCENT, PURU_HISTORY_TOKEN_LIMIT (legacy),
-	// PURU_HEALTH_HOST, PURU_HEALTH_PORT,
+	// PURU_HOST, PURU_PORT,
 	// PURU_TOOLS_PREVIEW, PURU_LOOP_DELAY_SECONDS, PURU_EXEC_MEMORY_MB,
 	// PURU_SKILLS_MODE, PURU_SKILLS_ALLOW, PURU_WEBSEARCH_AISTUDIO_*,
 	// PURU_WEBSEARCH_EXA_*), so a GUI or container can drive the same wizard.
@@ -294,8 +298,8 @@ func runSetup(args []string) error {
 			}
 		}
 	}
-	host := envOrString("PURU_HEALTH_HOST", firstNonEmpty(prev.Host, config.DefaultHealthHost))
-	port := envOrInt("PURU_HEALTH_PORT", firstNonZero(prev.Port, config.DefaultHealthPort))
+	host := envOrString("PURU_HOST", firstNonEmpty(prev.Host, config.DefaultHealthHost))
+	port := envOrInt("PURU_PORT", firstNonZero(prev.Port, config.DefaultHealthPort))
 	toolsPreview := envOrBool("PURU_TOOLS_PREVIEW", prev.ShowToolsPreview())
 	loopDelay := envOrInt("PURU_LOOP_DELAY_SECONDS", firstNonZero(prev.LoopDelaySeconds, config.DefaultLoopDelaySeconds))
 	execMemory := envOrInt("PURU_EXEC_MEMORY_MB", firstNonZero(prev.ExecMemoryMB, config.DefaultExecMemoryMB))
@@ -594,12 +598,6 @@ func runSetup(args []string) error {
 		return err
 	}
 	// Validate by loading (also creates workspace + history dirs).
-	// CONFIG env takes precedence in Load, so unset it briefly to
-	// validate the file we just wrote, then restore.
-	if inline, hadCONFIG := os.LookupEnv("CONFIG"); hadCONFIG {
-		_ = os.Unsetenv("CONFIG")
-		defer func() { _ = os.Setenv("CONFIG", inline) }()
-	}
 	if _, err := config.Load(path); err != nil {
 		return fmt.Errorf("config written but invalid: %w", err)
 	}
@@ -1219,15 +1217,6 @@ func runConfigCheck(args []string) error {
 		return fmt.Errorf("unexpected args: %s", strings.Join(fs.Args(), " "))
 	}
 	path := config.ResolvePath(*configPath)
-	if strings.TrimSpace(os.Getenv("CONFIG")) != "" {
-		raw := []byte(os.Getenv("CONFIG"))
-		report, err := config.Inspect(raw)
-		if err != nil {
-			return err
-		}
-		fmt.Printf("config: env CONFIG (inline)\n")
-		return printConfigReport(report)
-	}
 	report, err := config.InspectFile(path)
 	if err != nil {
 		return err
@@ -1246,24 +1235,6 @@ func runConfigNormalize(args []string) error {
 	}
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected args: %s", strings.Join(fs.Args(), " "))
-	}
-	if strings.TrimSpace(os.Getenv("CONFIG")) != "" {
-		if *write {
-			return errors.New("config normalize --write is not supported with CONFIG env (inline JSON)")
-		}
-		raw := []byte(os.Getenv("CONFIG"))
-		report, err := config.Inspect(raw)
-		if err != nil {
-			return err
-		}
-		normalized, err := config.Normalize(raw, config.NormalizeOptions{DropUnknown: *dropUnknown})
-		if err != nil {
-			return err
-		}
-		fmt.Printf("config: env CONFIG (inline)\n")
-		_ = printConfigReport(report)
-		printNormalizedPreview(normalized)
-		return nil
 	}
 	path := config.ResolvePath(*configPath)
 	report, normalized, changed, err := config.NormalizeFile(path, config.NormalizeOptions{DropUnknown: *dropUnknown})
