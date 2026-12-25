@@ -6,7 +6,7 @@
 
 ```json
 {
-  "path": "/tmp/puru-tools-dump-2886301636"
+  "path": "/tmp/puru-tools-dump-978122203"
 }
 ```
 
@@ -45,7 +45,7 @@
     }
   ],
   "ok": true,
-  "path": "/tmp/puru-tools-dump-2886301636",
+  "path": "/tmp/puru-tools-dump-978122203",
   "tool": "list_dir",
   "total": 5,
   "truncated": false
