@@ -1,12 +1,12 @@
 # list_dir output
 
-> List the entries of a directory (files and subfolders). Path follows the same absolute-path rules as read_file. Prefer this over run_shell_command ls for browsing the workspace.
+> List the entries of a directory (top level only; files and subfolders, one per line with type and size). Use grep to search file contents and read_file to read matches. Prefer this over run_shell_command ls for browsing the workspace.
 
 ## args
 
 ```json
 {
-  "path": "/tmp/puru-tools-dump-3405088519"
+  "path": "/tmp/puru-tools-dump-2886301636"
 }
 ```
 
@@ -45,7 +45,7 @@
     }
   ],
   "ok": true,
-  "path": "/tmp/puru-tools-dump-3405088519",
+  "path": "/tmp/puru-tools-dump-2886301636",
   "tool": "list_dir",
   "total": 5,
   "truncated": false

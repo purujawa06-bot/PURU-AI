@@ -1,6 +1,6 @@
 # write_file output
 
-> Write text to a file, creating parent directories as needed. Fails if the file exists unless overwrite is true. Use edit_file for targeted changes to existing files.
+> Writes a file to the local filesystem, overwriting it only when overwrite is true (otherwise fails if the file exists). Missing parent directories are created automatically. Use this tool to create new files or overwrite existing files completely; for partial changes, use edit_file instead. Never use it on mcp.json (managed by mcp_manage).
 
 ## args
 
@@ -8,7 +8,7 @@
 {
   "content": "hi\nthere\n",
   "overwrite": true,
-  "path": "/tmp/puru-tools-dump-3405088519/written.txt"
+  "path": "/tmp/puru-tools-dump-2886301636/written.txt"
 }
 ```
 
@@ -19,7 +19,7 @@
   "bytes": 9,
   "created": true,
   "ok": true,
-  "path": "/tmp/puru-tools-dump-3405088519/written.txt",
+  "path": "/tmp/puru-tools-dump-2886301636/written.txt",
   "tool": "write_file"
 }
 ```

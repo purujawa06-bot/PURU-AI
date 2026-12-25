@@ -1,12 +1,12 @@
 # read_file output
 
-> Read a text file from the local workspace and return its contents with line numbers, optionally sliced by start_line/length. Read a file before editing it and reuse the content already in context instead of re-reading. Default limit is 200 lines.
+> Read the contents of a text file. Each line is prefixed by its 1-based line number as <line>|<content>; the prefix is for reference and is not part of the file content. Use start_line and length to read large files in sections: prefer one larger read over many small slices, and use grep to find specific content in large files. Read a file before editing it and reuse content already in context instead of re-reading. Default limit is 200 lines, capped at 2000. Directory paths belong to list_dir.
 
 ## args
 
 ```json
 {
-  "path": "/tmp/puru-tools-dump-3405088519/hello.txt"
+  "path": "/tmp/puru-tools-dump-2886301636/hello.txt"
 }
 ```
 
@@ -18,7 +18,7 @@
   "end_line": 3,
   "next_start_line": null,
   "ok": true,
-  "path": "/tmp/puru-tools-dump-3405088519/hello.txt",
+  "path": "/tmp/puru-tools-dump-2886301636/hello.txt",
   "start_line": 1,
   "tool": "read_file",
   "total_lines": 3,

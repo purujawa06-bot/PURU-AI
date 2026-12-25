@@ -1,13 +1,13 @@
 # append_file output
 
-> Append text to the end of a file, creating it if missing. Use for logs and incremental output; for edits inside the file use edit_file.
+> Append text to the end of a file, creating it (and parent directories) if missing. Use for logs and incremental output; for changes inside the file use edit_file.
 
 ## args
 
 ```json
 {
   "content": "\nappended",
-  "path": "/tmp/puru-tools-dump-3405088519/appendme.txt"
+  "path": "/tmp/puru-tools-dump-2886301636/appendme.txt"
 }
 ```
 
@@ -17,7 +17,7 @@
 {
   "bytes": 9,
   "ok": true,
-  "path": "/tmp/puru-tools-dump-3405088519/appendme.txt",
+  "path": "/tmp/puru-tools-dump-2886301636/appendme.txt",
   "tool": "append_file"
 }
 ```

@@ -1,20 +1,38 @@
 # grep output
 
-> Search file contents for a keyword; narrow by path/ext. Max matches default 50, max 200.
+> Search file contents using regular expression syntax, or literal text matching when literal is true. Use it to locate specific code, symbols, or text patterns, and narrow searches with path (a file or directory; defaults to the workspace) or include (a glob filter such as "*.go"). Returns matching file paths, line numbers, and line previews. Prefer this over run_shell_command grep/rg for workspace searches.
 
 ## args
 
 ```json
 {
-  "keyword": "hello",
-  "path": "."
+  "path": "/tmp/puru-tools-dump-2886301636",
+  "pattern": "hello"
 }
 ```
 
 ## output
 
-```
-hello.txt:1: hello world
-sub/nested.txt:1: nested hello
-
+```json
+{
+  "files_scanned": 5,
+  "matches": [
+    {
+      "line": 1,
+      "path": "/tmp/puru-tools-dump-2886301636/hello.txt",
+      "text": "hello world"
+    },
+    {
+      "line": 1,
+      "path": "/tmp/puru-tools-dump-2886301636/sub/nested.txt",
+      "text": "nested hello"
+    }
+  ],
+  "ok": true,
+  "path": "/tmp/puru-tools-dump-2886301636",
+  "pattern": "hello",
+  "tool": "grep",
+  "total": 2,
+  "truncated": false
+}
 ```
