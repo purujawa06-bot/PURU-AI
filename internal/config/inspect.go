@@ -157,8 +157,14 @@ var knownRootKeys = map[string]bool{
 }
 
 var knownCompactionKeys = map[string]bool{
-	"compact_at_percent": true,
-	"keep_percent":       true,
+	"auto":               true,
+	"background":         true,
+	"buffer_percent":     true,
+	"buffer_min_tokens":  true,
+	"keep_tokens":        true,
+	"model":              true,
+	"compact_at_percent": true, // legacy
+	"keep_percent":       true, // legacy
 }
 
 var knownGoalKeys = map[string]bool{
@@ -260,7 +266,7 @@ func inspectLang(raw json.RawMessage, r *Report) {
 
 func inspectHistoryBudget(root map[string]json.RawMessage, r *Report) {
 	if _, ok := root["history_token_limit"]; ok {
-		r.Legacy = append(r.Legacy, "history_token_limit (use compaction.compact_at_percent/keep_percent; run `puru config normalize --write`)")
+		r.Legacy = append(r.Legacy, "history_token_limit (use compaction.buffer_percent/keep_tokens; run `puru config normalize --write`)")
 	}
 }
 
@@ -277,11 +283,13 @@ func inspectCompaction(raw json.RawMessage, r *Report) {
 	compactAt := 0
 	keep := 0
 	if v, ok := m["compact_at_percent"]; ok {
+		r.Legacy = append(r.Legacy, "compaction.compact_at_percent (legacy; use compaction.buffer_percent; run `puru config normalize --write`)")
 		if err := json.Unmarshal(v, &compactAt); err != nil {
 			r.Legacy = append(r.Legacy, "compaction.compact_at_percent (invalid)")
 		}
 	}
 	if v, ok := m["keep_percent"]; ok {
+		r.Legacy = append(r.Legacy, "compaction.keep_percent (legacy; use compaction.keep_tokens; run `puru config normalize --write`)")
 		if err := json.Unmarshal(v, &keep); err != nil {
 			r.Legacy = append(r.Legacy, "compaction.keep_percent (invalid)")
 		}
@@ -296,6 +304,38 @@ func inspectCompaction(raw json.RawMessage, r *Report) {
 	}
 	if compactAt > 0 && keep > 0 && keep >= compactAt {
 		r.Legacy = append(r.Legacy, "compaction.keep_percent (must be less than compact_at_percent)")
+	}
+	if v, ok := m["buffer_percent"]; ok {
+		var f float64
+		if err := json.Unmarshal(v, &f); err != nil || !(f > 0 && f < 100) {
+			r.Legacy = append(r.Legacy, "compaction.buffer_percent (invalid; expected >0 and <100, range 1-99)")
+		}
+	}
+	if v, ok := m["buffer_min_tokens"]; ok {
+		var n int
+		if err := json.Unmarshal(v, &n); err != nil || n < 0 || n > 1000000 {
+			r.Legacy = append(r.Legacy, "compaction.buffer_min_tokens (invalid; expected >=0 and <=1000000)")
+		}
+	}
+	if v, ok := m["keep_tokens"]; ok {
+		var n int
+		if err := json.Unmarshal(v, &n); err != nil || n < 0 || n > 1000000 {
+			r.Legacy = append(r.Legacy, "compaction.keep_tokens (invalid; expected >=0 and <=1000000)")
+		}
+	}
+	if v, ok := m["model"]; ok {
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil {
+			r.Legacy = append(r.Legacy, "compaction.model (invalid; expected string)")
+		}
+	}
+	for _, k := range []string{"auto", "background"} {
+		if v, ok := m[k]; ok {
+			var b bool
+			if err := json.Unmarshal(v, &b); err != nil {
+				r.Legacy = append(r.Legacy, "compaction."+k+" (invalid; expected bool)")
+			}
+		}
 	}
 }
 
@@ -559,21 +599,86 @@ func normalizeCompactionRaw(raw json.RawMessage, opts NormalizeOptions) (json.Ra
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return nil, fmt.Errorf("compaction: %w", err)
 	}
-	if c.CompactAtPercent <= 0 {
-		c.CompactAtPercent = DefaultCompactAtPercent
+	var rawMap map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &rawMap)
+	_, hasCompactAt := rawMap["compact_at_percent"]
+	_, hasKeepPercent := rawMap["keep_percent"]
+
+	// Validate legacy percents that are present; never invent them when absent.
+	compactAt := c.CompactAtPercent
+	if compactAt > 95 {
+		compactAt = 95
 	}
-	if c.KeepPercent <= 0 {
-		c.KeepPercent = DefaultKeepPercent
+	effectiveCompactAt := compactAt
+	if effectiveCompactAt <= 0 {
+		effectiveCompactAt = DefaultCompactAtPercent
 	}
-	if c.CompactAtPercent > 95 {
-		c.CompactAtPercent = 95
-	}
-	if c.KeepPercent >= c.CompactAtPercent {
-		c.KeepPercent = c.CompactAtPercent / 5
+	if c.KeepPercent > 0 && c.KeepPercent >= effectiveCompactAt {
+		c.KeepPercent = effectiveCompactAt / 5
 		if c.KeepPercent < 1 {
 			c.KeepPercent = 1
 		}
 	}
+	c.CompactAtPercent = compactAt
+
+	// Canonical new fields, filled with defaults when absent.
+	if c.Auto == nil {
+		t := true
+		c.Auto = &t
+	}
+	if c.Background == nil {
+		t := true
+		c.Background = &t
+	}
+	if c.BufferPercent == nil {
+		bp := DefaultCompactionBufferPercent
+		if hasCompactAt && compactAt > 0 {
+			bp = float64(100 - compactAt)
+		}
+		c.BufferPercent = &bp
+	} else {
+		bp := *c.BufferPercent
+		if bp <= 0 {
+			bp = 1
+		} else if bp >= 100 {
+			bp = 99
+		}
+		c.BufferPercent = &bp
+	}
+	if c.BufferMinTokens == nil {
+		v := DefaultCompactionBufferMinTokens
+		c.BufferMinTokens = &v
+	} else if *c.BufferMinTokens < 0 {
+		v := 0
+		c.BufferMinTokens = &v
+	} else if *c.BufferMinTokens > 1000000 {
+		v := 1000000
+		c.BufferMinTokens = &v
+	}
+	if c.KeepTokens == nil {
+		v := DefaultCompactionKeepTokens
+		if hasKeepPercent && c.KeepPercent > 0 {
+			// Convert over the assumed window (same basis as the
+			// history_token_limit migration below).
+			v = c.KeepPercent * DefaultAssumedContextWindow / 100
+		}
+		c.KeepTokens = &v
+	} else if *c.KeepTokens < 0 {
+		v := 0
+		c.KeepTokens = &v
+	} else if *c.KeepTokens > 1000000 {
+		v := 1000000
+		c.KeepTokens = &v
+	}
+	c.Model = strings.TrimSpace(c.Model)
+
+	// Canonical output carries only new-style fields: legacy percents were
+	// converted above (buffer_percent from compact_at_percent, keep_tokens
+	// from keep_percent) and are dropped so a normalized config inspects
+	// clean. Un-normalized files keep legacy behavior at load time.
+	c.CompactAtPercent = 0
+	c.KeepPercent = 0
+
 	b, err := json.Marshal(c)
 	if err != nil {
 		return nil, err
@@ -721,8 +826,14 @@ func migrateLegacyHistoryLimit(root map[string]json.RawMessage) (json.RawMessage
 			keep = 1
 		}
 	}
-	c := CompactionConfig{CompactAtPercent: compactAt, KeepPercent: keep}
-	return json.Marshal(c)
+	legacy := CompactionConfig{CompactAtPercent: compactAt, KeepPercent: keep}
+	rawLegacy, err := json.Marshal(legacy)
+	if err != nil {
+		return nil, err
+	}
+	// Emit the same canonical block normalizeCompactionRaw would produce
+	// for these legacy percents, so Normalize stays idempotent.
+	return normalizeCompactionRaw(rawLegacy, NormalizeOptions{DropUnknown: true})
 }
 
 func mergeUnknownJSON(original, canonical json.RawMessage, known map[string]bool, knownChildren map[string]map[string]bool) (json.RawMessage, error) {

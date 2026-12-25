@@ -56,10 +56,7 @@ func (a *App) RunScheduledJob(ctx context.Context, job schedule.Job) error {
 		if a.mem == nil {
 			return msgs, nil
 		}
-		if a.mem.Model == nil && a.agent != nil {
-			a.mem.Model = a.agent.DefaultModel()
-		}
-		_, summary, err := a.mem.CompactWithSummaryBudget(ctx, msgs, a.compactInputBudget(opts.Model))
+		_, summary, err := a.mem.CompactWithSummaryBudgetForUserModel(ctx, msgs, a.compactInputBudget(opts.Model), job.ChatID, a.compactionModelFor(modelKey))
 		if err != nil {
 			return nil, err
 		}

@@ -301,7 +301,7 @@ func (a *App) renderModelMenu() (string, *telegram.InlineKeyboard) {
 	}
 	method := string(config.NormalizeToolsMethod(string(cfg.Model.ToolsMethod)))
 	temp := fmt.Sprintf("%v", cfg.Model.EffectiveTemperature())
-	ca, keep := cfg.CompactionPercents()
+	cs := cfg.CompactionSettings()
 
 	var b strings.Builder
 	b.WriteString(m.SettingsTitle + " — Model\n")
@@ -313,7 +313,7 @@ func (a *App) renderModelMenu() (string, *telegram.InlineKeyboard) {
 	b.WriteString("Tools: <code>" + htmlEscape(method) + "</code>\n")
 	b.WriteString("Temperature: <code>" + htmlEscape(temp) + "</code>\n")
 	b.WriteString("Configured models: <code>" + strconv.Itoa(len(cfg.Model.Models)) + "</code>\n")
-	b.WriteString("Compaction: <code>" + strconv.Itoa(ca) + "% / keep " + strconv.Itoa(keep) + "%</code>\n")
+	b.WriteString("Compaction: <code>buffer " + strconv.FormatFloat(cs.BufferPercent, 'f', -1, 64) + "% / keep " + fmtInt(cfg.EffectiveRecentTailBudgetFor("")) + " tok</code>\n")
 	if cfg.ModelConfigured() {
 		b.WriteString("\nStatus: ✅ configured")
 	} else {
@@ -696,31 +696,30 @@ func (a *App) applySettingValue(ctx context.Context, msg *telegram.Message, kind
 		clone.Model.Models[index].ContextWindow = n
 
 	case pendingCompactionCompact:
+		// Legacy pending kind name; the field now edits buffer_percent
+		// (share of the window kept free before automatic compaction).
 		n, err := strconv.Atoi(strings.TrimSpace(value))
-		if err != nil || n < 1 || n > 95 {
-			return "compact_at_percent must be 1-95"
+		if err != nil || n < 1 || n > 99 {
+			return "buffer_percent must be 1-99"
 		}
 		if clone.Compaction == nil {
-			ca, keep := clone.CompactionPercents()
-			clone.Compaction = &config.CompactionConfig{CompactAtPercent: ca, KeepPercent: keep}
+			clone.Compaction = &config.CompactionConfig{}
 		}
-		clone.Compaction.CompactAtPercent = n
-		if clone.Compaction.KeepPercent >= n {
-			clone.Compaction.KeepPercent = maxInt(1, n/5)
-		}
+		f := float64(n)
+		clone.Compaction.BufferPercent = &f
+		clone.Compaction.CompactAtPercent = 0
 	case pendingCompactionKeep:
+		// Legacy pending kind name; the field now edits keep_tokens
+		// (recent tokens kept verbatim beside the summary).
 		n, err := strconv.Atoi(strings.TrimSpace(value))
-		if err != nil || n < 1 {
-			return "keep_percent must be >= 1"
+		if err != nil || n < 0 || n > 1000000 {
+			return "keep_tokens must be 0-1000000"
 		}
 		if clone.Compaction == nil {
-			ca, keep := clone.CompactionPercents()
-			clone.Compaction = &config.CompactionConfig{CompactAtPercent: ca, KeepPercent: keep}
+			clone.Compaction = &config.CompactionConfig{}
 		}
-		if n >= clone.Compaction.CompactAtPercent {
-			return "keep_percent must be less than compact_at_percent"
-		}
-		clone.Compaction.KeepPercent = n
+		clone.Compaction.KeepTokens = &n
+		clone.Compaction.KeepPercent = 0
 
 	case pendingAgentMaxIterations:
 		n, err := strconv.Atoi(strings.TrimSpace(value))

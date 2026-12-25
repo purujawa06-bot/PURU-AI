@@ -43,21 +43,37 @@ func Classify(ctx context.Context, model llms.Model, currentGoal, currentStatus,
 		return ClassifyResult{}, fmt.Errorf("invalid classifier response: %q", truncate(text, 200))
 	}
 	if r.Action == "keep" && current == "(none)" {
-		r.Action = "new"
+		r.Action = "none"
+		r.Objective = ""
 	}
-	if r.Action != "clear" && strings.TrimSpace(r.Objective) == "" {
+	if r.Action == "none" {
+		r.Objective = ""
+	}
+	if r.Action != "clear" && r.Action != "none" && strings.TrimSpace(r.Objective) == "" {
 		if current != "(none)" && (status == StatusActive || status == "paused" || status == StatusBlocked) {
 			r.Objective = currentGoal
 			r.Action = "keep"
 		} else {
-			r.Objective = truncate(msg, 200)
-			r.Action = "new"
+			// No usable objective and no current goal to keep: the message
+			// is one-shot. Do not invent a persistent goal from the raw text.
+			r.Objective = ""
+			r.Action = "none"
 		}
 	}
 	return r, nil
 }
 
+// Judge is the lenient wrapper kept for compatibility: it trusts the
+// assistant final answer (requireEvidence=false).
 func Judge(ctx context.Context, model llms.Model, objective, runtimeFacts, conversation, finalAnswer string) (JudgeResult, error) {
+	return JudgeEvidence(ctx, model, objective, runtimeFacts, conversation, finalAnswer, false)
+}
+
+// JudgeEvidence reviews a goal. When requireEvidence is true the verdict
+// must rest on evidence in the conversation (tool results, command output,
+// file contents) and doubt resolves to "continue"; otherwise the assistant
+// final answer is the primary source and doubt resolves to "done".
+func JudgeEvidence(ctx context.Context, model llms.Model, objective, runtimeFacts, conversation, finalAnswer string, requireEvidence bool) (JudgeResult, error) {
 	if model == nil {
 		return JudgeResult{}, fmt.Errorf("goal judge model not configured")
 	}
@@ -75,7 +91,11 @@ func Judge(ctx context.Context, model llms.Model, objective, runtimeFacts, conve
 	if finalAnswer == "" {
 		finalAnswer = "(empty)"
 	}
-	prompt := fmt.Sprintf(judgePrompt, escapeObjective(objective), runtimeFacts, conversation, finalAnswer)
+	evidenceRules := judgeTrustFinalRules
+	if requireEvidence {
+		evidenceRules = judgeEvidenceRules
+	}
+	prompt := fmt.Sprintf(judgePrompt, evidenceRules, escapeObjective(objective), runtimeFacts, conversation, finalAnswer)
 	resp, err := model.GenerateContent(ctx, []llms.MessageContent{
 		llms.TextParts(llms.ChatMessageTypeHuman, prompt),
 	}, llms.WithTemperature(0))
@@ -109,6 +129,22 @@ func truncate(s string, n int) string {
 	return string(r[:n]) + "..."
 }
 
+// clipMiddleRunes keeps the first half and last half of s (max runes of the
+// original in total) joined by a truncation marker, so both the start and
+// the tail survive clipping. It is rune-safe.
+func clipMiddleRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	head := max / 2
+	tail := max - head
+	return string(r[:head]) + "\n...[truncated]...\n" + string(r[len(r)-tail:])
+}
+
 // FormatConversation builds a compact conversation transcript for the judge.
 // It includes tool calls and tool results because the judge must be able to
 // see concrete evidence when present.
@@ -120,8 +156,7 @@ func FormatConversation(history []*messages.Message, userMessage string, assista
 			return
 		}
 		if len([]rune(text)) > 2000 {
-			r := []rune(text)
-			text = string(r[:2000]) + "\n...[truncated]"
+			text = clipMiddleRunes(text, 2000)
 		}
 		b.WriteString(role)
 		b.WriteString(": ")
@@ -177,8 +212,7 @@ func messageTranscriptText(m *messages.Message) string {
 			name := strings.TrimSpace(p.Str("toolName"))
 			out := strings.TrimSpace(p.ResultText())
 			if len([]rune(out)) > 1000 {
-				r := []rune(out)
-				out = string(r[:1000]) + " ...[truncated]"
+				out = clipMiddleRunes(out, 1000)
 			}
 			if name != "" {
 				parts = append(parts, "[tool-result "+name+"] "+out)

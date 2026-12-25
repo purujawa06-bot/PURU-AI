@@ -83,15 +83,16 @@ func main() {
 
 func process(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *memory.Manager, cfg *config.Config, chatID int64, prompt string) string {
 	stored := hist.Get(chatID)
-	if history.TokenCountFull(renderedSystemPrompt(cfg), stored) >= cfg.EffectiveHistoryTokenBudget() && len(stored) > 0 {
+	if limit := cfg.EffectiveHistoryTokenBudget(); limit > 0 && len(stored) > 0 && history.TokenCountFull(renderedSystemPrompt(cfg), stored) >= limit {
 		cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		transcript := memory.BuildTranscript(memory.TranscriptInput{Goal: prompt, PrevSummary: memory.LatestSummary(cfg.Workspace), History: stored})
-		rel, cerr := mem.Compact(cctx, transcript)
+		transcript := memory.BuildTranscript(memory.TranscriptInput{Goal: prompt, PrevSummary: memory.LatestSummaryForUser(cfg.Workspace, chatID), History: stored})
+		rel, summary, cerr := mem.CompactWithSummaryBudgetForUser(cctx, transcript, cfg.EffectiveSummaryInputBudgetFor(""), chatID)
 		cancel()
 		if cerr != nil {
 			log.Printf("compact: %v", cerr)
-		} else if rel != "" {
-			stored = history.KeepRecentTail(stored, cfg.EffectiveRecentTailBudgetFor(""))
+		} else if strings.TrimSpace(summary) != "" {
+			stored = history.KeepRecentTail(memory.WithoutCheckpoint(stored), cfg.EffectiveRecentTailBudgetFor(""))
+			stored = memory.PrependCheckpoint(stored, summary)
 			stored = memory.EnsureGoalInHistory(stored, prompt)
 			_ = hist.Set(chatID, stored)
 			fmt.Printf("(saved: %s)\n", rel)
@@ -103,17 +104,30 @@ func process(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *mem
 			fmt.Printf("?? %s\n", name)
 		}
 	}
-	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
-		if mem.Model == nil && agent != nil {
-			mem.Model = agent.Client
-		}
-		if _, err := mem.Compact(ctx, msgs); err != nil {
+	compactWithBudget := func(ctx context.Context, msgs []*messages.Message, budget int) ([]*messages.Message, error) {
+		_, summary, err := mem.CompactWithSummaryBudgetForUser(ctx, msgs, cfg.EffectiveSummaryInputBudgetFor(""), chatID)
+		if err != nil {
 			return nil, err
 		}
-		kept := history.KeepRecentTail(msgs, cfg.EffectiveRecentTailBudgetFor(""))
+		if strings.TrimSpace(summary) == "" {
+			return msgs, nil
+		}
+		tail := cfg.EffectiveRecentTailBudgetFor("")
+		if budget > 0 && budget < tail {
+			tail = budget
+		}
+		kept := history.KeepRecentTail(memory.WithoutCheckpoint(msgs), tail)
+		kept = memory.PrependCheckpoint(kept, summary)
 		kept = memory.EnsureGoalInHistory(kept, prompt)
+		if budget > 0 {
+			kept = history.FitMessagesToBudget(kept, budget)
+		}
 		_ = hist.Set(chatID, kept)
 		return kept, nil
+	}
+	opts.CompactWithBudget = compactWithBudget
+	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+		return compactWithBudget(ctx, msgs, 0)
 	}
 	res := agent.ProcessMessage(ctx, prompt, stored, opts)
 	var saved []*messages.Message

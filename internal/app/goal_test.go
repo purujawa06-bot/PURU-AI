@@ -115,6 +115,40 @@ func TestEnsureGoalAtMidRunCompact_CreatesWhenNone(t *testing.T) {
 	}
 }
 
+func TestEnsureGoalAtMidRunCompact_NoneDoesNotSave(t *testing.T) {
+	a, fm := testAppWithFakeModel(t, `{"action":"none","reason":"small talk"}`)
+	got := a.ensureGoalAtMidRunCompact(context.Background(), 11, "apa kabar", "", &ai.ProcessOptions{ChatID: 11})
+	if got != "" {
+		t.Fatalf("got %q", got)
+	}
+	if fm.calls != 1 {
+		t.Fatalf("calls=%d", fm.calls)
+	}
+	if st := loadGoalState(11); st != nil {
+		t.Fatalf("none must not save a goal, state=%+v", st)
+	}
+}
+
+func TestEnsureGoalAtMidRunCompact_NoneKeepsPaused(t *testing.T) {
+	a, fm := testAppWithFakeModel(t, `{"action":"none","reason":"small talk"}`)
+	st := goal.NewState("Old goal", config.DefaultGoalMaxRounds)
+	st.Status = goal.StatusPaused
+	if err := goal.Save(12, st); err != nil {
+		t.Fatal(err)
+	}
+	got := a.ensureGoalAtMidRunCompact(context.Background(), 12, "apa kabar", "", &ai.ProcessOptions{ChatID: 12})
+	if got != "" {
+		t.Fatalf("got %q", got)
+	}
+	if fm.calls != 1 {
+		t.Fatalf("calls=%d", fm.calls)
+	}
+	ns := loadGoalState(12)
+	if ns == nil || ns.Status != goal.StatusPaused || ns.Objective != "Old goal" {
+		t.Fatalf("none must not save/clear paused goal, state=%+v", ns)
+	}
+}
+
 func TestEnsureGoalAtMidRunCompact_ActiveNoLLM(t *testing.T) {
 	a, fm := testAppWithFakeModel(t, `{"action":"new","objective":"X","reason":"x"}`)
 	st := goal.NewState("Keep this", config.DefaultGoalMaxRounds)

@@ -138,24 +138,24 @@ func (a *App) ensureGoalAtMidRunCompact(ctx context.Context, chatID int64, turnM
 			_ = goalpkg.Save(chatID, current)
 			return strings.TrimSpace(current.Objective)
 		}
-		// No current goal to keep; create new.
+		// No current goal to keep (Classify normally converts this to
+		// "none"); do not invent a persistent goal.
+		return ""
+	case "new":
 		obj := strings.TrimSpace(res.Objective)
 		if obj == "" {
-			obj = msg
+			return ""
 		}
 		st := goalpkg.NewState(obj, gc.MaxRounds)
 		st.UpdatedAt = now
 		_ = goalpkg.Save(chatID, st)
 		return st.Objective
-	default: // new
-		obj := strings.TrimSpace(res.Objective)
-		if obj == "" {
-			obj = msg
-		}
-		st := goalpkg.NewState(obj, gc.MaxRounds)
-		st.UpdatedAt = now
-		_ = goalpkg.Save(chatID, st)
-		return st.Objective
+	case "none":
+		// One-shot message: no persistent goal. Save and clear nothing;
+		// the caller still gets its ephemeral objective via fallback.
+		return ""
+	default:
+		return ""
 	}
 }
 
@@ -169,12 +169,66 @@ func (a *App) judgeGoal(ctx context.Context, chatID int64, st *goalpkg.State, hi
 	if model == nil {
 		return goalpkg.JudgeResult{}, nil
 	}
-	conv := goalpkg.FormatConversation(history, userMessage, assistant)
-	facts := a.goalRuntimeFacts(opts)
-	return goalpkg.Judge(ctx, model, st.Objective, facts, conv, finalAnswer)
+	conv := goalpkg.FormatConversation(roundHistory(history, userMessage), userMessage, assistant)
+	requireEvidence := shouldRequireEvidence(st.Objective, finalAnswer, assistant)
+	facts := a.goalRuntimeFacts(opts, st.Objective+" "+finalAnswer)
+	return goalpkg.JudgeEvidence(ctx, model, st.Objective, facts, conv, finalAnswer, requireEvidence)
 }
 
-func (a *App) goalRuntimeFacts(opts *ai.ProcessOptions) string {
+// goalEvidenceKeywords are action words that make a goal evidence-backed:
+// when the objective or final answer mentions one, the judge must see
+// concrete evidence rather than trusting the final answer alone.
+var goalEvidenceKeywords = []string{
+	"install", "pasang", "fix", "perbaiki", "buat", "create", "tulis",
+	"write", "edit", "hapus", "delete", "jalankan", "run", "build",
+	"deploy", "kirim", "send", "update", "migras",
+}
+
+// shouldRequireEvidence reports whether the judge must demand evidence:
+// the turn used tools, or the objective/final answer describes an action.
+func shouldRequireEvidence(objective, finalAnswer string, assistant []*messages.Message) bool {
+	for _, m := range assistant {
+		if m == nil {
+			continue
+		}
+		for _, p := range messages.ContentParts(m) {
+			if t := p.Type(); t == "tool-call" || t == "tool-result" {
+				return true
+			}
+		}
+	}
+	haystack := strings.ToLower(objective + " " + finalAnswer)
+	for _, kw := range goalEvidenceKeywords {
+		if strings.Contains(haystack, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// roundHistory limits history to the current goal round: it slices from
+// the last kickoff/continuation marker, else from the last user message in
+// history (previous-turn context), else returns history as-is.
+func roundHistory(history []*messages.Message, userMessage string) []*messages.Message {
+	_ = userMessage
+	for i := len(history) - 1; i >= 0; i-- {
+		text := ""
+		if history[i] != nil {
+			text = history[i].Text()
+		}
+		if strings.Contains(text, "A goal is now active for this session.") || strings.Contains(text, "Continue working toward the active goal.") {
+			return history[i:]
+		}
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i] != nil && history[i].Role == "user" {
+			return history[i:]
+		}
+	}
+	return history
+}
+
+func (a *App) goalRuntimeFacts(opts *ai.ProcessOptions, hint string) string {
 	var b strings.Builder
 	b.WriteString("These facts are ground truth from the runtime. Trust them over assumptions.\n")
 
@@ -182,7 +236,9 @@ func (a *App) goalRuntimeFacts(opts *ai.ProcessOptions) string {
 	if a != nil && a.cfg != nil {
 		ws = a.cfg.Workspace
 	}
-	if strings.TrimSpace(ws) != "" {
+	h := strings.ToLower(hint)
+	wantSkills := strings.Contains(h, "skill") || strings.Contains(h, "install") || strings.Contains(h, "pasang") || strings.Contains(h, "plugin")
+	if strings.TrimSpace(ws) != "" && wantSkills {
 		policy := a.cfg.SkillsPolicy()
 		installed := workspace.FilterSkills(workspace.ListSkills(ws), policy)
 		if len(installed) == 0 {
@@ -198,7 +254,7 @@ func (a *App) goalRuntimeFacts(opts *ai.ProcessOptions) string {
 		b.WriteString("Skills: load on demand from skills/<name>/SKILL.md\n")
 	}
 
-	b.WriteString("Judge rule: trust the assistant final answer. Missing tool evidence is not a reason to continue.\n")
+	b.WriteString("Verdict rules are defined in the judge prompt.\n")
 	return strings.TrimSpace(b.String())
 }
 

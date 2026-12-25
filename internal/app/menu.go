@@ -187,12 +187,12 @@ func (a *App) renderModelScreen(userID int64) (string, *telegram.InlineKeyboard)
 	b.WriteString("Current: <code>" + htmlEscape(current) + "</code>\n")
 	if cfg := a.getCfg(); cfg != nil {
 		cw, assumed := cfg.EffectiveContextWindowFor(current)
-		ca, keep := cfg.CompactionPercents()
+		cs := cfg.CompactionSettings()
 		cwLabel := fmtInt(cw)
 		if assumed {
 			cwLabel += " (assumed)"
 		}
-		b.WriteString("Context: <code>" + htmlEscape(cwLabel) + "</code> | Compact: <code>" + strconv.Itoa(ca) + "%/keep " + strconv.Itoa(keep) + "%</code>\n")
+		b.WriteString("Context: <code>" + htmlEscape(cwLabel) + "</code> | Compact: <code>buffer " + strconv.FormatFloat(cs.BufferPercent, 'f', -1, 64) + "%/keep " + fmtInt(cfg.EffectiveRecentTailBudgetFor(current)) + " tok</code>\n")
 	}
 	b.WriteString("\n")
 	infos := modelReg.Info()
@@ -379,7 +379,15 @@ func (a *App) renderTokenScreen(userID int64) (string, *telegram.InlineKeyboard)
 	window, assumed := cfg.EffectiveContextWindowFor(modelName)
 	compactAt, keep := cfg.CompactionPercents()
 	keepBudget := cfg.EffectiveRecentTailBudgetFor(modelName)
-	text := tokenInfo(m, used, limit, window, assumed, compactAt, keep, keepBudget)
+	if window > 0 && keepBudget > 0 {
+		keep = keepBudget * 100 / window
+	}
+	var text string
+	if limit <= 0 {
+		text = m.TokenNoAutoLimit + "\n" + m.TokenWindow(fmtInt(window), assumed) + "\n" + m.TokenUsage(fmtInt(used), "-", "-", "-")
+	} else {
+		text = tokenInfo(m, used, limit, window, assumed, compactAt, keep, keepBudget)
+	}
 	rows := [][]telegram.Button{
 		{{Text: m.BtnRefresh, Data: navToken}, {Text: "🧠 Compaction", Data: stModelCtx}},
 		a.navBackHomeRow(),

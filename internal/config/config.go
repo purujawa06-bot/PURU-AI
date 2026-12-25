@@ -10,6 +10,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -33,8 +34,14 @@ const (
 	DefaultCompactAtPercent     = 75
 	DefaultKeepPercent          = 10
 	DefaultAssumedContextWindow = 40000
-	DefaultExecTimeoutSec       = 60
-	MaxExecTimeoutSec           = 300
+	// OpenCode-style compaction defaults: trigger at window-buffer, buffer is
+	// max(buffer_percent, buffer_min_tokens guarded), keep a fixed recent tail.
+	DefaultCompactionBufferPercent   = 15.0
+	DefaultCompactionBufferMinTokens = 16000
+	DefaultCompactionKeepTokens      = 15000
+	DefaultUnknownCompactionWindow   = 200000
+	DefaultExecTimeoutSec            = 60
+	MaxExecTimeoutSec                = 300
 	// DefaultHealthHost/Port: HTTP health check only (GET /health).
 	DefaultHealthHost = "0.0.0.0"
 	DefaultHealthPort = 8080
@@ -452,11 +459,88 @@ type WebSearchConfig struct {
 }
 
 // CompactionConfig controls when history is summarized and how much recent
-// history is kept verbatim. Percentages are relative to the model context
-// window (or DefaultAssumedContextWindow when unknown).
+// history is kept verbatim. New-style fields follow OpenCode: auto compaction
+// triggers at context_window minus a buffer — max(buffer_percent, guarded
+// buffer_min_tokens) — and keep_tokens recent tokens are kept verbatim.
+// Legacy compact_at_percent/keep_percent remain accepted for old configs;
+// they are used only when no new-style buffer/keep field is set (see
+// CompactionSettings.Legacy) or for keep_percent when keep_tokens is unset.
 type CompactionConfig struct {
+	Auto            *bool    `json:"auto,omitempty"`
+	Background      *bool    `json:"background,omitempty"`
+	BufferPercent   *float64 `json:"buffer_percent,omitempty"`
+	BufferMinTokens *int     `json:"buffer_min_tokens,omitempty"`
+	KeepTokens      *int     `json:"keep_tokens,omitempty"`
+	Model           string   `json:"model,omitempty"`
+	// Legacy percent fields (relative to the model context window, or
+	// DefaultAssumedContextWindow when unknown). Prefer the new fields.
 	CompactAtPercent int `json:"compact_at_percent,omitempty"`
 	KeepPercent      int `json:"keep_percent,omitempty"`
+}
+
+// CompactionSettings is CompactionConfig with defaults applied. Legacy is
+// true only for old-style configs (see CompactionSettings method).
+type CompactionSettings struct {
+	Auto            bool
+	Background      bool
+	BufferPercent   float64
+	BufferMinTokens int
+	KeepTokens      int
+	Model           string
+	Legacy          bool
+}
+
+// AutoEnabled reports whether automatic compaction is enabled (default true).
+func (c *CompactionConfig) AutoEnabled() bool {
+	if c == nil || c.Auto == nil {
+		return true
+	}
+	return *c.Auto
+}
+
+// BackgroundEnabled reports whether background compaction is enabled (default true).
+func (c *CompactionConfig) BackgroundEnabled() bool {
+	if c == nil || c.Background == nil {
+		return true
+	}
+	return *c.Background
+}
+
+// CompactionSettings returns compaction settings with defaults applied:
+// Auto/Background true, BufferPercent 15, BufferMinTokens 16000,
+// KeepTokens 15000. Missing new-style fields are filled from defaults
+// (never from legacy percents), except EffectiveRecentTailBudgetFor still
+// honors a legacy keep_percent when keep_tokens is unset. Legacy is true
+// only when none of buffer_percent/buffer_min_tokens/keep_tokens is set and
+// at least one legacy percent field (compact_at_percent/keep_percent) is.
+func (c *Config) CompactionSettings() CompactionSettings {
+	s := CompactionSettings{
+		Auto:            true,
+		Background:      true,
+		BufferPercent:   DefaultCompactionBufferPercent,
+		BufferMinTokens: DefaultCompactionBufferMinTokens,
+		KeepTokens:      DefaultCompactionKeepTokens,
+	}
+	if c == nil || c.Compaction == nil {
+		return s
+	}
+	cc := c.Compaction
+	s.Auto = cc.AutoEnabled()
+	s.Background = cc.BackgroundEnabled()
+	s.Model = strings.TrimSpace(cc.Model)
+	if cc.BufferPercent != nil {
+		s.BufferPercent = *cc.BufferPercent
+	}
+	if cc.BufferMinTokens != nil {
+		s.BufferMinTokens = *cc.BufferMinTokens
+	}
+	if cc.KeepTokens != nil {
+		s.KeepTokens = *cc.KeepTokens
+	}
+	hasNew := cc.BufferPercent != nil || cc.BufferMinTokens != nil || cc.KeepTokens != nil
+	hasLegacy := cc.CompactAtPercent > 0 || cc.KeepPercent > 0
+	s.Legacy = !hasNew && hasLegacy
+	return s
 }
 
 // GoalConfig controls LLM-based goal detection, judging, and continuation.
@@ -834,14 +918,13 @@ func (c *Config) IsUserAllowed(id int64) bool {
 	return false
 }
 
-// CompactionPercents returns validated compaction percentages with defaults.
-// Invalid values are clamped to safe defaults so runtime behavior stays predictable.
-func (c *Config) CompactionPercents() (compactAt, keep int) {
+// legacyCompactionPercents is the old validated-percent logic, used only
+// for legacy percent configs (CompactionSettings.Legacy) and for the
+// keep_percent fallback in EffectiveRecentTailBudgetFor.
+func (c *Config) legacyCompactionPercents() (compactAt, keep int) {
 	compactAt = DefaultCompactAtPercent
 	keep = DefaultKeepPercent
 	if c == nil || c.Compaction == nil {
-		// Legacy path: if history_token_limit is explicitly set and compaction
-		// is absent, keep old trigger semantics (handled in budget methods).
 		return compactAt, keep
 	}
 	if c.Compaction.CompactAtPercent > 0 {
@@ -868,16 +951,115 @@ func (c *Config) CompactionPercents() (compactAt, keep int) {
 	return compactAt, keep
 }
 
-// EffectiveContextWindowFor returns the context window used for a model.
-// Empty model uses the configured default. Unknown window returns
-// DefaultAssumedContextWindow.
-func (c *Config) EffectiveContextWindowFor(model string) (window int, assumed bool) {
+// CompactionPercents returns display-compatible compaction percentages.
+//
+// Deprecated: kept for compat/display (settings UI). Prefer
+// CompactionSettings plus EffectiveHistoryTokenBudgetFor /
+// EffectiveRecentTailBudgetFor / EffectiveSummaryInputBudgetFor. Legacy
+// percent configs return the validated legacy percents; otherwise values
+// are derived: compactAt = 100-round(buffer_percent) clamped 1..95, and
+// keep = keep_tokens as a percent of the default model's window clamped
+// 1..94 and below compactAt (old defaults on any problem).
+func (c *Config) CompactionPercents() (compactAt, keep int) {
+	if c != nil && c.CompactionSettings().Legacy {
+		return c.legacyCompactionPercents()
+	}
+	s := c.CompactionSettings()
+	bp := s.BufferPercent
+	if !(bp > 0 && bp < 100) {
+		return DefaultCompactAtPercent, DefaultKeepPercent
+	}
+	compactAt = 100 - int(math.Round(bp))
+	if compactAt < 1 {
+		compactAt = 1
+	}
+	if compactAt > 95 {
+		compactAt = 95
+	}
+	window, _ := c.EffectiveContextWindowFor("")
+	if window <= 0 {
+		return DefaultCompactAtPercent, DefaultKeepPercent
+	}
+	keep = (s.KeepTokens * 100) / window
+	if keep < 1 {
+		keep = 1
+	}
+	if keep > 94 {
+		keep = 94
+	}
+	if keep >= compactAt {
+		keep = compactAt / 5
+		if keep < 1 {
+			keep = 1
+		}
+	}
+	return compactAt, keep
+}
+
+// compactionReserve computes the output reserve for a window under new-mode
+// settings: max(buffer_percent tokens, buffer_min_tokens) — buffer_min only
+// applies when window >= 2*buffer_min (OpenCode guard). Explicitness rules:
+// only buffer_percent set -> percent only; only buffer_min_tokens set ->
+// that count when guarded and < window, else the default formula; both or
+// neither set -> max() with settings/default values.
+func compactionReserve(window int, s CompactionSettings, cc *CompactionConfig) int {
+	if window <= 0 {
+		return 0
+	}
+	percentTokens := int(math.Round(float64(window) * s.BufferPercent / 100))
+	if percentTokens < 0 {
+		percentTokens = 0
+	}
+	guardedMin := func(minTok int) int {
+		if minTok < 0 {
+			return 0
+		}
+		if window >= 2*minTok {
+			return minTok
+		}
+		return 0
+	}
+	defaultReserve := func() int {
+		p := int(math.Round(float64(window) * DefaultCompactionBufferPercent / 100))
+		if m := guardedMin(DefaultCompactionBufferMinTokens); m > p {
+			return m
+		}
+		return p
+	}
+	bpSet := cc != nil && cc.BufferPercent != nil
+	minSet := cc != nil && cc.BufferMinTokens != nil
+	switch {
+	case bpSet && minSet:
+		if m := guardedMin(s.BufferMinTokens); m > percentTokens {
+			return m
+		}
+		return percentTokens
+	case bpSet:
+		return percentTokens
+	case minSet:
+		minTok := s.BufferMinTokens
+		if minTok >= 0 && minTok < window && window >= 2*minTok {
+			return minTok
+		}
+		return defaultReserve()
+	default:
+		if m := guardedMin(s.BufferMinTokens); m > percentTokens {
+			return m
+		}
+		return percentTokens
+	}
+}
+
+// KnownContextWindowFor returns the explicitly configured context window
+// for a model. It reports (0, false) when no explicit ContextWindow > 0
+// matches (unknown window); callers must not substitute an assumption.
+func (c *Config) KnownContextWindowFor(model string) (int, bool) {
 	if c == nil {
-		return DefaultAssumedContextWindow, true
+		return 0, false
 	}
 	models, err := c.Model.ResolvedModels()
 	if err != nil || len(models) == 0 {
-		return DefaultAssumedContextWindow, true
+		return 0, false
 	}
 	name := strings.TrimSpace(model)
 	if name == "" {
@@ -886,10 +1068,20 @@ func (c *Config) EffectiveContextWindowFor(model string) (window int, assumed bo
 	for _, m := range models {
 		if name == "" || strings.EqualFold(m.Name, name) || strings.EqualFold(m.Model, name) {
 			if m.ContextWindow > 0 {
-				return m.ContextWindow, false
+				return m.ContextWindow, true
 			}
-			return DefaultAssumedContextWindow, true
+			return 0, false
 		}
+	}
+	return 0, false
+}
+
+// EffectiveContextWindowFor returns the context window used for a model.
+// Empty model uses the configured default. Unknown window returns
+// DefaultAssumedContextWindow.
+func (c *Config) EffectiveContextWindowFor(model string) (window int, assumed bool) {
+	if w, ok := c.KnownContextWindowFor(model); ok {
+		return w, false
 	}
 	return DefaultAssumedContextWindow, true
 }
@@ -901,17 +1093,26 @@ func (c *Config) EffectiveHistoryTokenBudget() int {
 }
 
 // EffectiveHistoryTokenBudgetFor returns the compaction trigger budget for a model.
-// New configs use compaction percentages over context window. Legacy configs
-// without compaction use history_token_limit (capped by 75% of context window
-// when known, preserving old behavior).
+//
+// Legacy percent configs (CompactionSettings.Legacy) keep the old behavior:
+// percent of EffectiveContextWindowFor (assumed 40k when unknown). Legacy
+// configs without a compaction block keep history_token_limit (capped by
+// 75% of a known window). New/default mode (including no compaction block
+// with history_token_limit == 0): auto=false -> 0; unknown window -> 0 (no
+// auto compaction; overflow recovery is handled by callers); known window
+// -> window - reserve (see compactionReserve).
 func (c *Config) EffectiveHistoryTokenBudgetFor(model string) int {
 	if c == nil {
 		return (DefaultAssumedContextWindow * DefaultCompactAtPercent) / 100
 	}
+	settings := c.CompactionSettings()
+	if !settings.Auto {
+		return 0
+	}
 	window, assumed := c.EffectiveContextWindowFor(model)
-	compactAt, _ := c.CompactionPercents()
 
-	if c.Compaction != nil {
+	if settings.Legacy {
+		compactAt, _ := c.legacyCompactionPercents()
 		b := (window * compactAt) / 100
 		if b <= 0 {
 			return DefaultHistoryTokLimit
@@ -919,34 +1120,57 @@ func (c *Config) EffectiveHistoryTokenBudgetFor(model string) int {
 		return b
 	}
 
-	// Legacy: no compaction block.
-	limit := c.HistoryTokenLimit
-	if limit <= 0 {
-		b := (window * compactAt) / 100
-		if b <= 0 {
-			return DefaultHistoryTokLimit
+	if c.Compaction == nil {
+		if c.HistoryTokenLimit > 0 {
+			limit := c.HistoryTokenLimit
+			if !assumed {
+				windowBudget := (window * 75) / 100
+				if windowBudget > 0 && windowBudget < limit {
+					return windowBudget
+				}
+			}
+			return limit
 		}
-		return b
-	}
-	if !assumed {
-		windowBudget := (window * 75) / 100
-		if windowBudget > 0 && windowBudget < limit {
-			return windowBudget
+		known, ok := c.KnownContextWindowFor(model)
+		if !ok {
+			return 0
 		}
+		ceiling := known - compactionReserve(known, settings, nil)
+		if ceiling <= 0 {
+			return 0
+		}
+		return ceiling
 	}
-	return limit
+
+	known, ok := c.KnownContextWindowFor(model)
+	if !ok {
+		return 0
+	}
+	ceiling := known - compactionReserve(known, settings, c.Compaction)
+	if ceiling <= 0 {
+		return 0
+	}
+	return ceiling
 }
 
 // EffectiveRecentTailBudgetFor returns the recent-history token budget kept
 // verbatim after compaction for a model.
+//
+// Legacy percent configs keep keep_percent of the effective window (assumed
+// 40k when unknown). No compaction block with history_token_limit keeps the
+// old limit/5 tail clamped 4000..12000. Otherwise new mode: keep_tokens
+// (default 15000), capped at half the window for known windows — except
+// when keep_tokens is unset and keep_percent > 0, which still honors the
+// legacy percent of the effective window.
 func (c *Config) EffectiveRecentTailBudgetFor(model string) int {
 	if c == nil {
 		return (DefaultAssumedContextWindow * DefaultKeepPercent) / 100
 	}
+	settings := c.CompactionSettings()
 	window, _ := c.EffectiveContextWindowFor(model)
-	_, keep := c.CompactionPercents()
 
-	if c.Compaction != nil {
+	if settings.Legacy {
+		_, keep := c.legacyCompactionPercents()
 		b := (window * keep) / 100
 		if b <= 0 {
 			return 1
@@ -954,24 +1178,96 @@ func (c *Config) EffectiveRecentTailBudgetFor(model string) int {
 		return b
 	}
 
-	// Legacy: preserve old tail shape when history_token_limit is set.
-	if c.HistoryTokenLimit > 0 {
-		limit := c.EffectiveHistoryTokenBudgetFor(model)
-		tail := limit / 5
-		if tail < 4000 {
-			tail = 4000
+	newTail := func() int {
+		keepTok := settings.KeepTokens
+		if keepTok < 0 {
+			keepTok = 0
 		}
-		if tail > 12000 {
-			tail = 12000
+		if known, ok := c.KnownContextWindowFor(model); ok && known > 0 && keepTok > known/2 {
+			return known / 2
 		}
-		return tail
+		return keepTok
 	}
 
-	b := (window * keep) / 100
-	if b <= 0 {
-		return 1
+	if c.Compaction == nil {
+		// Legacy: preserve old tail shape when history_token_limit is set.
+		if c.HistoryTokenLimit > 0 {
+			limit := c.EffectiveHistoryTokenBudgetFor(model)
+			tail := limit / 5
+			if tail < 4000 {
+				tail = 4000
+			}
+			if tail > 12000 {
+				tail = 12000
+			}
+			return tail
+		}
+		return newTail()
 	}
-	return b
+
+	// keep_tokens unset but legacy keep_percent set: honor the percent.
+	if c.Compaction.KeepTokens == nil && c.Compaction.KeepPercent > 0 {
+		_, keep := c.legacyCompactionPercents()
+		b := (window * keep) / 100
+		if b <= 0 {
+			return 1
+		}
+		return b
+	}
+	return newTail()
+}
+
+// EffectiveSummaryInputBudgetFor returns the largest summarizer input the
+// configured window can take, leaving room for the reply (OpenCode
+// summaryRoom semantics).
+//
+// Legacy mode uses the old app logic: 75% of EffectiveContextWindowFor
+// capped by EffectiveHistoryTokenBudgetFor when smaller. New mode: known
+// window -> window - buffer_min_tokens (when window <= buffer_min_tokens,
+// the trigger ceiling, or 85% of the window when that ceiling is 0);
+// unknown window -> ceiling over DefaultUnknownCompactionWindow with the
+// same buffer formula (170000 with defaults).
+func (c *Config) EffectiveSummaryInputBudgetFor(model string) int {
+	if c == nil {
+		window := DefaultAssumedContextWindow
+		budget := (window * 75) / 100
+		if b := c.EffectiveHistoryTokenBudgetFor(model); b > 0 && b < budget {
+			budget = b
+		}
+		return budget
+	}
+	settings := c.CompactionSettings()
+	isLegacy := settings.Legacy || (c.Compaction == nil && c.HistoryTokenLimit > 0)
+	if isLegacy {
+		window, _ := c.EffectiveContextWindowFor(model)
+		if window <= 0 {
+			return 0
+		}
+		budget := (window * 75) / 100
+		if b := c.EffectiveHistoryTokenBudgetFor(model); b > 0 && b < budget {
+			budget = b
+		}
+		return budget
+	}
+	if known, ok := c.KnownContextWindowFor(model); ok {
+		minTok := settings.BufferMinTokens
+		if minTok < 0 {
+			minTok = 0
+		}
+		if known > minTok {
+			return known - minTok
+		}
+		if ceiling := c.EffectiveHistoryTokenBudgetFor(model); ceiling > 0 {
+			return ceiling
+		}
+		return (known * 85) / 100
+	}
+	reserve := compactionReserve(DefaultUnknownCompactionWindow, settings, c.Compaction)
+	budget := DefaultUnknownCompactionWindow - reserve
+	if budget <= 0 {
+		return (DefaultUnknownCompactionWindow * 85) / 100
+	}
+	return budget
 }
 
 // ShowToolsPreview reports whether live tool-call preview is enabled

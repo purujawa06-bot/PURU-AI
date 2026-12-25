@@ -28,6 +28,7 @@ import (
 	"github.com/purujawa06-bot/PURU-AI/internal/prompt"
 	"github.com/purujawa06-bot/PURU-AI/internal/telegram"
 	"github.com/purujawa06-bot/PURU-AI/internal/workspace"
+	"github.com/tmc/langchaingo/llms"
 )
 
 const maxMessageLength = 4096
@@ -53,6 +54,12 @@ type App struct {
 
 	mcpConfirmMu sync.Mutex
 	mcpConfirms  map[string]chan bool
+
+	// Background compaction precompute (in-memory only, lost on restart):
+	// held summaries written ahead of the trigger, swapped in when due.
+	compactHeldMu   sync.Mutex
+	compactHeld     map[int64]*heldSummary
+	compactInflight map[int64]bool
 
 	versionMu       sync.Mutex
 	coreVersion     string
@@ -538,7 +545,7 @@ func isCommandChar(c byte) bool {
 }
 
 var builtinCommands = map[string]struct{}{
-	"/help": {}, "/menu": {}, "/clear": {}, "/token": {}, "/stop": {},
+	"/help": {}, "/menu": {}, "/clear": {}, "/token": {}, "/stop": {}, "/compact": {},
 	"/sched": {}, "/skills": {}, "/model": {}, "/goal": {}, "/settings": {},
 	"/start": {}, "/cancel": {}, "/update": {}, "/init": {}, "/mcp": {},
 }
@@ -598,6 +605,8 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 	case "/token":
 		text, markup := a.renderTokenScreen(msg.From.ID)
 		return a.safeReplyScreen(ctx, msg, text, markup)
+	case "/compact":
+		return a.handleCompactCommand(ctx, msg)
 	case "/help", "/menu":
 		text, markup := a.renderHome(msg.From.ID, msg.Chat.ID)
 		return a.safeReplyScreen(ctx, msg, text, markup)
@@ -789,12 +798,9 @@ func (a *App) runCompactBudget(ctx context.Context, userID int64, stored []*mess
 	if a.mem == nil {
 		return stored
 	}
-	if a.mem.Model == nil && a.agent != nil {
-		a.mem.Model = a.agent.DefaultModel()
-	}
 	prevSummary := memory.CheckpointSummary(stored)
 	if prevSummary == "" && a.cfg != nil {
-		prevSummary = memory.LatestSummary(a.cfg.Workspace)
+		prevSummary = memory.LatestSummaryForUser(a.cfg.Workspace, userID)
 	}
 	// The active goal is authoritative for the summary; only when none is
 	// active does the incoming prompt become the objective. The prompt is
@@ -809,7 +815,7 @@ func (a *App) runCompactBudget(ctx context.Context, userID int64, stored []*mess
 		History:     stored,
 		UserMessage: strings.TrimSpace(userMessage),
 	})
-	rel, summary, err := a.mem.CompactWithSummaryBudget(ctx, transcript, a.compactInputBudget(loadModelName(userID)))
+	rel, summary, err := a.compactSummarize(ctx, userID, transcript, stored, loadModelName(userID))
 	if err != nil {
 		log.Printf("[memory] compact failed: %v", err)
 		return stored
@@ -874,21 +880,201 @@ func (a *App) tailBudgetFor(model string) int {
 }
 
 // compactInputBudget is the largest summarizer request the configured window
-// can take, leaving room for the reply. It mirrors opencode's summaryRoom:
-// never aim the summary at the full context window.
+// can take, leaving room for the reply (opencode's summaryRoom semantics,
+// implemented by EffectiveSummaryInputBudgetFor).
 func (a *App) compactInputBudget(model string) int {
 	if a.cfg == nil {
 		return 0
 	}
-	window, _ := a.cfg.EffectiveContextWindowFor(model)
-	if window <= 0 {
-		return 0
+	return a.cfg.EffectiveSummaryInputBudgetFor(model)
+}
+
+// compactionModelFor resolves the summarizer model for a user: the configured
+// compaction.model when resolvable, else the user's selected model, else the
+// preset memory model, else the agent default. Passed per-call so concurrent
+// users never share a mutated global model.
+func (a *App) compactionModelFor(userID int64) llms.Model {
+	if a == nil {
+		return nil
 	}
-	budget := window * 75 / 100
-	if b := a.cfg.EffectiveHistoryTokenBudgetFor(model); b > 0 && b < budget {
-		budget = b
+	if a.cfg != nil && a.agent != nil && a.agent.Models != nil {
+		if name := strings.TrimSpace(a.cfg.CompactionSettings().Model); name != "" {
+			if m, _, _ := a.agent.Models.Resolve(name); m != nil {
+				return m
+			}
+		}
 	}
-	return budget
+	if a.agent != nil {
+		if sel := loadModelName(userID); strings.TrimSpace(sel) != "" {
+			if m := a.agent.ModelFor(&ai.ProcessOptions{Model: sel}); m != nil {
+				return m
+			}
+		}
+	}
+	if a.mem != nil && a.mem.Model != nil {
+		return a.mem.Model
+	}
+	if a.agent != nil {
+		return a.agent.DefaultModel()
+	}
+	return nil
+}
+
+// heldSummary is a background-precomputed summary of snapshot (the
+// checkpoint-free history at precompute time), held in memory until the
+// automatic trigger swaps it in.
+type heldSummary struct {
+	summary  string
+	snapshot []*messages.Message
+}
+
+// compactSummarize summarizes transcript for userID, swapping in a held
+// background summary when one is still valid for stored.
+func (a *App) compactSummarize(ctx context.Context, userID int64, transcript, stored []*messages.Message, modelName string) (string, string, error) {
+	if held := a.takeHeldSummary(userID, stored, modelName); held != "" {
+		rel, err := a.mem.SaveSummaryForUser(held, len(memory.WithoutCheckpoint(stored)), userID)
+		if err == nil {
+			log.Printf("[memory] using background-precomputed summary for user %d", userID)
+			return rel, held, nil
+		}
+		log.Printf("[memory] saving held summary failed, summarizing fresh: %v", err)
+	}
+	return a.mem.CompactWithSummaryBudgetForUserModel(ctx, transcript, a.compactInputBudget(modelName), userID, a.compactionModelFor(userID))
+}
+
+// takeHeldSummary consumes the held background summary for userID when stored
+// still extends the snapshot it was written from and the tail grown since is
+// within 40% of the trigger ceiling (OpenCode's PRECOMPUTED_TAIL_SHARE).
+func (a *App) takeHeldSummary(userID int64, stored []*messages.Message, modelName string) string {
+	a.compactHeldMu.Lock()
+	if a.compactHeld == nil {
+		a.compactHeldMu.Unlock()
+		return ""
+	}
+	held := a.compactHeld[userID]
+	delete(a.compactHeld, userID)
+	a.compactHeldMu.Unlock()
+	if held == nil {
+		return ""
+	}
+	base := memory.WithoutCheckpoint(stored)
+	if len(base) < len(held.snapshot) {
+		return ""
+	}
+	for i, snap := range held.snapshot {
+		if !sameCompactMessage(base[i], snap) {
+			return ""
+		}
+	}
+	if a.cfg != nil {
+		if ceiling := a.cfg.EffectiveHistoryTokenBudgetFor(modelName); ceiling > 0 {
+			if tail := history.TokenCount(base[len(held.snapshot):]); tail > ceiling*2/5 {
+				return ""
+			}
+		}
+	}
+	return held.summary
+}
+
+func sameCompactMessage(a, b *messages.Message) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Role != b.Role || a.Text() != b.Text() {
+		return false
+	}
+	pa, pb := messages.ContentParts(a), messages.ContentParts(b)
+	if len(pa) != len(pb) {
+		return false
+	}
+	for i := range pa {
+		if pa[i].Type() != pb[i].Type() || pa[i].Text() != pb[i].Text() ||
+			pa[i].ToolCallText() != pb[i].ToolCallText() || pa[i].ResultText() != pb[i].ResultText() {
+			return false
+		}
+	}
+	return true
+}
+
+// backgroundCompactLead is how far before the trigger ceiling a background
+// summary starts being written (OpenCode PRECOMPUTE_LEAD).
+const backgroundCompactLead = 60000
+
+// maybeStartBackgroundCompact kicks off a held summary when usage is within
+// the lead distance below the trigger. It is a no-op at/above the trigger
+// (the synchronous path compacts immediately) and when one is already held
+// or in flight for the user.
+func (a *App) maybeStartBackgroundCompact(userID int64, stored []*messages.Message, goal, userMessage string) {
+	if a == nil || a.mem == nil || a.cfg == nil || len(stored) == 0 {
+		return
+	}
+	cs := a.cfg.CompactionSettings()
+	if !cs.Auto || !cs.Background {
+		return
+	}
+	limit := a.cfg.EffectiveHistoryTokenBudgetFor(loadModelName(userID))
+	if limit <= 0 {
+		return
+	}
+	used := history.TokenCountFull(a.renderedSystemFor(userID), stored)
+	if used >= limit {
+		return
+	}
+	lead := backgroundCompactLead
+	if lead > limit/2 {
+		lead = limit / 2
+	}
+	if used < limit-lead {
+		return
+	}
+	a.compactHeldMu.Lock()
+	if a.compactHeld == nil {
+		a.compactHeld = map[int64]*heldSummary{}
+	}
+	if a.compactInflight == nil {
+		a.compactInflight = map[int64]bool{}
+	}
+	if a.compactHeld[userID] != nil || a.compactInflight[userID] {
+		a.compactHeldMu.Unlock()
+		return
+	}
+	a.compactInflight[userID] = true
+	a.compactHeldMu.Unlock()
+
+	snapshot := append([]*messages.Message(nil), memory.WithoutCheckpoint(stored)...)
+	modelName := loadModelName(userID)
+	summaryGoal := strings.TrimSpace(goal)
+	if summaryGoal == "" {
+		summaryGoal = objectiveFromPrompt(userMessage)
+	}
+	prevSummary := memory.CheckpointSummary(stored)
+	if prevSummary == "" {
+		prevSummary = memory.LatestSummaryForUser(a.cfg.Workspace, userID)
+	}
+	transcript := memory.BuildTranscript(memory.TranscriptInput{
+		Goal:        summaryGoal,
+		PrevSummary: prevSummary,
+		History:     stored,
+		UserMessage: strings.TrimSpace(userMessage),
+	})
+	go func() {
+		defer func() {
+			a.compactHeldMu.Lock()
+			delete(a.compactInflight, userID)
+			a.compactHeldMu.Unlock()
+		}()
+		summary, err := a.mem.SummarizeOnlyForUserModel(context.Background(), transcript, a.compactInputBudget(modelName), userID, a.compactionModelFor(userID))
+		if err != nil || strings.TrimSpace(summary) == "" {
+			if err != nil {
+				log.Printf("[memory] background summary failed for user %d: %v", userID, err)
+			}
+			return
+		}
+		a.compactHeldMu.Lock()
+		a.compactHeld[userID] = &heldSummary{summary: summary, snapshot: snapshot}
+		a.compactHeldMu.Unlock()
+		log.Printf("[memory] background summary ready for user %d (%d snapshot msgs)", userID, len(snapshot))
+	}()
 }
 
 // editThinking updates the shared status message, ignoring nil Telegram.
@@ -907,6 +1093,7 @@ func (a *App) editThinking(ctx context.Context, chatID, msgID int64, text string
 // On summarize failure history is kept as-is and the next message retries.
 // userMessage supplies the pre-turn objective when no goal is active.
 func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages.Message, userMessage string) []*messages.Message {
+	a.maybeStartBackgroundCompact(userID, stored, activeGoalObjective(userID), userMessage)
 	if !a.compactNeededFor(userID, stored) {
 		return stored
 	}
@@ -920,6 +1107,7 @@ func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages
 // the loading state. When no compaction triggers, stored is returned
 // untouched without any Telegram edit.
 func (a *App) maybeCompactWithFeedback(ctx context.Context, userID int64, stored []*messages.Message, chatID, thinkingID int64, goal, userMessage string) []*messages.Message {
+	a.maybeStartBackgroundCompact(userID, stored, goal, userMessage)
 	if !a.compactNeededFor(userID, stored) {
 		return stored
 	}
@@ -1055,7 +1243,7 @@ func (a *App) processMessageWith(ctx context.Context, msg *telegram.Message, use
 			currentObjective = ""
 		} else {
 			gState := loadGoalState(userID)
-			if gState != nil {
+			if gState != nil && gState.Status == goalpkg.StatusActive {
 				opts.TaskGoal = strings.TrimSpace(gState.Objective)
 				currentObjective = opts.TaskGoal
 			} else {
@@ -1116,7 +1304,6 @@ func (a *App) processMessageWith(ctx context.Context, msg *telegram.Message, use
 			if roundsBefore > 0 || round > 0 || gState.Rounds > 0 {
 				_ = a.safeReplyHTML(ctx, msg, a.msg().GoalComplete, false)
 			}
-			_ = goalpkg.Clear(userID)
 			goto done
 		case "paused":
 			gState.Status = goalpkg.StatusPaused
@@ -1202,11 +1389,8 @@ func (a *App) makeCompactFuncBudget(userID int64, goalFn func() string) func(con
 		if a.mem == nil {
 			return msgs, nil
 		}
-		if a.mem.Model == nil && a.agent != nil {
-			a.mem.Model = a.agent.DefaultModel()
-		}
 		model := loadModelName(userID)
-		_, summary, err := a.mem.CompactWithSummaryBudget(ctx, msgs, a.compactInputBudget(model))
+		_, summary, err := a.mem.CompactWithSummaryBudgetForUserModel(ctx, msgs, a.compactInputBudget(model), userID, a.compactionModelFor(userID))
 		if err != nil {
 			return nil, err
 		}
@@ -1395,10 +1579,25 @@ func (a *App) withMarkdownFallback(fn func(parseMode string) error) error {
 	}
 }
 
+// unquoteGoalObjective strips one pair of matching surrounding quotes, so
+// /goal "Ship it" and /goal Ship it set the same objective (OpenCode parity).
+func unquoteGoalObjective(s string) string {
+	t := strings.TrimSpace(s)
+	r := []rune(t)
+	if len(r) < 2 {
+		return t
+	}
+	pairs := map[rune]rune{'"': '"', '\'': '\'', '“': '”', '‘': '’'}
+	if pairs[r[0]] == r[len(r)-1] {
+		return strings.TrimSpace(string(r[1 : len(r)-1]))
+	}
+	return t
+}
+
 // handleGoalCommand implements /goal: show, set, or clear the pinned task goal.
 func (a *App) handleGoalCommand(ctx context.Context, msg *telegram.Message) error {
 	m := a.msg()
-	arg := strings.TrimSpace(commandArg(msg.Text))
+	arg := unquoteGoalObjective(commandArg(msg.Text))
 	gc := a.goalCfg()
 	if arg == "" {
 		st := loadGoalState(msg.From.ID)
@@ -1440,6 +1639,10 @@ func (a *App) handleGoalCommand(ctx context.Context, msg *telegram.Message) erro
 		return a.kickoffGoal(ctx, msg, st)
 	}
 
+	if len([]rune(arg)) > goalpkg.MaxObjectiveChars {
+		return a.safeReplyHTML(ctx, msg, m.GoalObjectiveTooLong(goalpkg.MaxObjectiveChars), true)
+	}
+
 	if !gc.GoalEnabled() {
 		// Manual goal still stored, but no auto loop/judge. Keep simple.
 		st := goalpkg.NewState(arg, gc.MaxRounds)
@@ -1457,6 +1660,47 @@ func (a *App) handleGoalCommand(ctx context.Context, msg *telegram.Message) erro
 		log.Printf("[goal] set reply: %v", err)
 	}
 	return a.kickoffGoal(ctx, msg, st)
+}
+
+// handleCompactCommand implements /compact: manual compaction on demand,
+// even below the automatic threshold (and when auto-compaction is off).
+// Runs async under the busy-session guard so the poll loop is not blocked.
+func (a *App) handleCompactCommand(ctx context.Context, msg *telegram.Message) error {
+	m := a.msg()
+	userID := msg.From.ID
+	stored := a.hist.Get(userID)
+	if len(stored) == 0 {
+		return a.safeReplyHTML(ctx, msg, m.CompactNone, true)
+	}
+	if !a.modelReady() {
+		return a.safeReplyHTML(ctx, msg, a.msg().ModelNotReady, true)
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	sess := &busySession{cancel: cancel}
+	if !a.tryAcquire(userID, sess) {
+		cancel()
+		return a.safeReplyHTML(ctx, msg, m.Queued, true)
+	}
+	beforeSummary := memory.CheckpointSummary(stored)
+	beforeTokens := history.TokenCount(stored)
+	go func() {
+		defer cancel()
+		defer a.releaseCancel(userID, sess)
+		thID, _ := a.sendThinking(rctx, msg)
+		kept := a.runCompact(rctx, userID, stored, activeGoalObjective(userID), "")
+		if a.tg != nil && thID != 0 {
+			_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
+		}
+		afterTokens := history.TokenCount(kept)
+		ok := memory.CheckpointSummary(kept) != "" &&
+			(memory.CheckpointSummary(kept) != beforeSummary || afterTokens < beforeTokens)
+		if ok {
+			_ = a.safeReplyHTML(rctx, msg, m.CompactDone(afterTokens), true)
+		} else {
+			_ = a.safeReplyHTML(rctx, msg, m.CompactFailed, true)
+		}
+	}()
+	return nil
 }
 
 func (a *App) profileProgressForUser(userID int64) (filled, total int) {
@@ -1698,7 +1942,6 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 			if gState.Rounds > 0 {
 				_ = a.safeReplyHTML(ctx, msg, a.msg().GoalComplete, false)
 			}
-			_ = goalpkg.Clear(userID)
 			if a.tg != nil {
 				_ = a.tg.DeleteMessage(context.Background(), msg.Chat.ID, thID)
 			}

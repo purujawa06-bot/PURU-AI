@@ -90,11 +90,10 @@ func (a *App) renderPendingPrompt(p pendingSetting, alert string) (string, *tele
 	case pendingModelEntryContext:
 		field, current, back = "Context window (tokens, 0 = default 40000)", strconv.Itoa(modelEntryContext(cfg, p.Index)), stModelPickPref+strconv.Itoa(p.Index)
 	case pendingCompactionCompact:
-		ca, _ := cfg.CompactionPercents()
-		field, current, back = "Compaction compact_at_percent (1-95)", strconv.Itoa(ca), stModelCtx
+		cs := cfg.CompactionSettings()
+		field, current, back = "Compaction buffer_percent (1-99)", strconv.Itoa(int(cs.BufferPercent+0.5)), stModelCtx
 	case pendingCompactionKeep:
-		_, keep := cfg.CompactionPercents()
-		field, current, back = "Compaction keep_percent (must be < compact_at)", strconv.Itoa(keep), stModelCtx
+		field, current, back = "Compaction keep_tokens", strconv.Itoa(cfg.EffectiveRecentTailBudgetFor("")), stModelCtx
 	case pendingAgentMaxIterations:
 		field, current, back = "Max iterations", strconv.Itoa(cfg.MaxIterations), stCatAgent
 	case pendingAgentLoopDelay:
@@ -308,7 +307,7 @@ func (a *App) renderModelEntryMenu(index int) (string, *telegram.InlineKeyboard)
 func (a *App) renderCompactionMenu() (string, *telegram.InlineKeyboard) {
 	cfg := a.getCfg()
 	m := a.msg()
-	ca, keep := cfg.CompactionPercents()
+	cs := cfg.CompactionSettings()
 	window, assumed := cfg.EffectiveContextWindowFor("")
 	trigger := cfg.EffectiveHistoryTokenBudgetFor("")
 	keepBudget := cfg.EffectiveRecentTailBudgetFor("")
@@ -316,16 +315,25 @@ func (a *App) renderCompactionMenu() (string, *telegram.InlineKeyboard) {
 	if assumed {
 		windowLabel += " (assumed)"
 	}
+	triggerLabel := fmt.Sprintf("%d tokens", trigger)
+	if trigger <= 0 {
+		triggerLabel = "— (auto off: window unknown or auto=false)"
+	}
+	modelLabel := strings.TrimSpace(cs.Model)
+	if modelLabel == "" {
+		modelLabel = "session model"
+	}
 	var b strings.Builder
 	b.WriteString(m.SettingsTitle + " — Context & compaction\n")
 	b.WriteString("────────────────\n")
 	fmt.Fprintf(&b, "Context window: <code>%s</code>\n", htmlEscape(windowLabel))
-	fmt.Fprintf(&b, "Compact at: <code>%d%%</code> (%d tokens)\n", ca, trigger)
-	fmt.Fprintf(&b, "Keep recent: <code>%d%%</code> (%d tokens)\n", keep, keepBudget)
-	b.WriteString("\nCompaction summarizes old history when usage reaches compact_at_percent. Keep_percent controls how much recent history stays verbatim.")
+	fmt.Fprintf(&b, "Buffer: <code>%s%%</code> kept free (compact at %s)\n", strconv.FormatFloat(cs.BufferPercent, 'f', -1, 64), htmlEscape(triggerLabel))
+	fmt.Fprintf(&b, "Keep recent: <code>%d tokens</code>\n", keepBudget)
+	fmt.Fprintf(&b, "Auto: <code>%v</code> · Background: <code>%v</code> · Summary model: <code>%s</code>\n", cs.Auto, cs.Background, htmlEscape(modelLabel))
+	b.WriteString("\nBuffer is the share of the window kept free before automatic compaction (15% = compact at 85% full, at least 16000 tokens free). Keep tokens controls how much recent history stays verbatim beside the summary.")
 	rows := [][]telegram.Button{
-		{{Text: "Compact at %", Data: stModelCtxCompact}, {Text: "Keep %", Data: stModelCtxKeep}},
-		{{Text: "Preset 50/10", Data: "st:ctx:preset:50:10"}, {Text: "Preset 75/10", Data: "st:ctx:preset:75:10"}, {Text: "Preset 90/10", Data: "st:ctx:preset:90:10"}},
+		{{Text: "Buffer %", Data: stModelCtxCompact}, {Text: "Keep tokens", Data: stModelCtxKeep}},
+		{{Text: "Preset buffer 20/15k", Data: "st:ctx:bpreset:20:15000"}, {Text: "Preset buffer 15/15k", Data: "st:ctx:bpreset:15:15000"}, {Text: "Preset buffer 10/24k", Data: "st:ctx:bpreset:10:24000"}},
 		{{Text: m.SettingsBack, Data: cbSettingsCatModel}, {Text: m.BtnHome, Data: navHome}},
 	}
 	return b.String(), &telegram.InlineKeyboard{Rows: rows}
@@ -689,24 +697,52 @@ func (a *App) handleSettingsExtraCallback(ctx context.Context, cb *telegram.Call
 		return true, text, markup, alert
 
 	case data == stModelCtxCompact:
-		ca, _ := cfg.CompactionPercents()
+		cs := cfg.CompactionSettings()
 		a.setPending(userID, pendingSetting{Kind: pendingCompactionCompact, ChatID: chatID, MessageID: msgID})
-		text, markup = a.renderAskInput("Compaction compact_at_percent (1-95)", strconv.Itoa(ca), stModelCtx)
+		text, markup = a.renderAskInput("Compaction buffer_percent (1-99)", strconv.Itoa(int(cs.BufferPercent+0.5)), stModelCtx)
 		return true, text, markup, ""
 	case data == stModelCtxKeep:
-		_, keep := cfg.CompactionPercents()
 		a.setPending(userID, pendingSetting{Kind: pendingCompactionKeep, ChatID: chatID, MessageID: msgID})
-		text, markup = a.renderAskInput("Compaction keep_percent (must be < compact_at)", strconv.Itoa(keep), stModelCtx)
+		text, markup = a.renderAskInput("Compaction keep_tokens", strconv.Itoa(cfg.EffectiveRecentTailBudgetFor("")), stModelCtx)
 		return true, text, markup, ""
+	case strings.HasPrefix(data, "st:ctx:bpreset:"):
+		parts := strings.Split(strings.TrimPrefix(data, "st:ctx:bpreset:"), ":")
+		if len(parts) != 2 {
+			return true, "", nil, "invalid preset"
+		}
+		buf, _ := strconv.Atoi(parts[0])
+		keepTok, _ := strconv.Atoi(parts[1])
+		if buf < 1 || buf > 99 || keepTok < 0 {
+			return true, "", nil, "invalid preset"
+		}
+		alert = a.applyQuickSetting(ctx, cb, func(c *config.Config) error {
+			f := float64(buf)
+			c.Compaction = &config.CompactionConfig{BufferPercent: &f, KeepTokens: &keepTok}
+			return nil
+		})
+		text, markup = a.renderCompactionMenu()
+		return true, text, markup, alert
 	case strings.HasPrefix(data, "st:ctx:preset:"):
+		// Legacy preset callback (compact%:keep%): convert to buffer/keep_tokens
+		// so stale buttons in old messages keep working.
 		parts := strings.Split(strings.TrimPrefix(data, "st:ctx:preset:"), ":")
 		if len(parts) != 2 {
 			return true, "", nil, "invalid preset"
 		}
 		ca, _ := strconv.Atoi(parts[0])
-		keep, _ := strconv.Atoi(parts[1])
+		keepPct, _ := strconv.Atoi(parts[1])
+		buf := 100 - ca
+		if buf < 1 {
+			buf = 1
+		}
+		if buf > 99 {
+			buf = 99
+		}
 		alert = a.applyQuickSetting(ctx, cb, func(c *config.Config) error {
-			c.Compaction = &config.CompactionConfig{CompactAtPercent: ca, KeepPercent: keep}
+			window, _ := c.EffectiveContextWindowFor("")
+			keepTok := window * keepPct / 100
+			f := float64(buf)
+			c.Compaction = &config.CompactionConfig{BufferPercent: &f, KeepTokens: &keepTok}
 			return nil
 		})
 		text, markup = a.renderCompactionMenu()

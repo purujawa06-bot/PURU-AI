@@ -929,7 +929,7 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 
 	currentHistory := append([]*messages.Message(nil), history...)
 	if a.Config != nil && strings.TrimSpace(a.Config.Workspace) != "" {
-		currentHistory = memory.EnsureCheckpoint(currentHistory, memory.LatestSummary(a.Config.Workspace))
+		currentHistory = memory.EnsureCheckpoint(currentHistory, memory.LatestSummaryForUser(a.Config.Workspace, chatKey))
 	}
 	originalInput := userMessage
 	currentInput := userMessage
@@ -963,6 +963,10 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 	const maxMidRunCompactions = 6
 	shrinkAttempt := 0
 	overflowRetries := 0
+	// compactedOnce marks that a summary checkpoint already exists for this
+	// turn, so consecutive overflow/token-limit hits can shrink the compacted
+	// history instead of paying for another summarization of the same content.
+	compactedOnce := false
 	for attempt := 0; attempt <= maxMidRunCompactions; attempt++ {
 		memoryContent := ""
 		if a.Config != nil {
@@ -1023,10 +1027,25 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 				log.Printf("[ai] context overflow, forcing compaction retry=%d: %v", overflowRetries, rerr)
 				prevSummary := memory.CheckpointSummary(currentHistory)
 				if prevSummary == "" && a.Config != nil {
-					prevSummary = memory.LatestSummary(a.Config.Workspace)
+					prevSummary = memory.LatestSummaryForUser(a.Config.Workspace, chatKey)
 				}
 				goalTranscript := a.midRunTranscript(currentHistory, originalInput, accumulatedInjected, accumulatedResp, prevSummary)
 				taskGoal = a.midRunGoal(ctx, opts, taskGoal, goalTranscript)
+				if compactedOnce {
+					// The previous compaction's checkpoint is still current:
+					// this run was rejected before producing new responses, so
+					// re-summarizing would only repeat the same summary. Shrink
+					// the compacted history one more level instead.
+					currentHistory = shrinkCompactedHistory(currentHistory, taskGoal, overflowRetries-1)
+					log.Printf("[ai] overflow compact #%d reusing checkpoint, shrink-only tokens=%d goal_len=%d", overflowRetries, tokens.CountConversation(currentHistory), len([]rune(taskGoal)))
+					currentInput = midRunCompactionHint
+					if taskGoal != "" {
+						currentInput = midRunCompactionHint + "\n\nPINNED USER GOAL:\n" + taskGoal
+					}
+					accumulatedResp = nil
+					accumulatedInjected = nil
+					continue
+				}
 				if opts.OnCompacting != nil {
 					opts.OnCompacting(true)
 				}
@@ -1047,6 +1066,7 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 					log.Printf("[ai] overflow compaction failed: %v", cerr)
 					return makeResult("Context too long and compaction failed. Please /clear or shorten the request.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
 				}
+				compactedOnce = true
 				currentHistory = ensureGoalInHistory(compacted, taskGoal)
 				if overflowRetries >= 2 || (historyLimit > 0 && tokens.CountConversation(currentHistory) >= historyLimit) {
 					// Provider rejected the request, so aim lower on each
@@ -1089,31 +1109,45 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			}
 			prevSummary := memory.CheckpointSummary(currentHistory)
 			if prevSummary == "" && a.Config != nil {
-				prevSummary = memory.LatestSummary(a.Config.Workspace)
+				prevSummary = memory.LatestSummaryForUser(a.Config.Workspace, chatKey)
 			}
 			goalTranscript := a.midRunTranscript(currentHistory, originalInput, accumulatedInjected, accumulatedResp, prevSummary)
 			taskGoal = a.midRunGoal(ctx, opts, taskGoal, goalTranscript)
-			if opts.OnCompacting != nil {
-				opts.OnCompacting(true)
-			}
-			compactMsgs := compactMessagesForSummary(currentHistory, originalInput, taskGoal, prevSummary, accumulatedInjected, accumulatedResp)
-			beforeTokens := tokens.CountConversation(compactMsgs)
-			budget := 0
-			if historyLimit > 0 && shrinkAttempt > 0 {
-				idx := shrinkAttempt
-				if idx >= len(compactionShrinkSteps) {
-					idx = len(compactionShrinkSteps) - 1
+			// Reuse the existing checkpoint when this segment produced no new
+			// responses since the last compaction; the shrink ladder below
+			// (afterTokens check) then reduces it further without paying for
+			// another summarization of identical content.
+			reuseSummary := compactedOnce && len(accumulatedResp) == 0 && len(accumulatedInjected) == 0
+			beforeTokens := tokens.CountConversation(currentHistory)
+			var compacted []*messages.Message
+			if reuseSummary {
+				compacted = currentHistory
+				log.Printf("[ai] mid-run compact #%d reusing checkpoint (shrink only) chat=%d tokens=%d", attempt+1, chatKey, beforeTokens)
+			} else {
+				if opts.OnCompacting != nil {
+					opts.OnCompacting(true)
 				}
-				budget = int(float64(historyLimit) * compactionShrinkSteps[idx])
-			}
-			log.Printf("[ai] mid-run compact #%d chat=%d msgs=%d tokens=%d budget=%d shrink=%d goal_len=%d prev_summary=%d", attempt+1, chatKey, len(compactMsgs), beforeTokens, budget, shrinkAttempt, len([]rune(taskGoal)), len([]rune(prevSummary)))
-			compacted, cerr := compactMidRun(ctx, opts, compactMsgs, budget)
-			if opts.OnCompacting != nil {
-				opts.OnCompacting(false)
-			}
-			if cerr != nil {
-				log.Printf("[ai] mid-run compact failed: %v", cerr)
-				return makeResult("Token limit reached during execution and compaction failed.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
+				compactMsgs := compactMessagesForSummary(currentHistory, originalInput, taskGoal, prevSummary, accumulatedInjected, accumulatedResp)
+				beforeTokens = tokens.CountConversation(compactMsgs)
+				budget := 0
+				if historyLimit > 0 && shrinkAttempt > 0 {
+					idx := shrinkAttempt
+					if idx >= len(compactionShrinkSteps) {
+						idx = len(compactionShrinkSteps) - 1
+					}
+					budget = int(float64(historyLimit) * compactionShrinkSteps[idx])
+				}
+				log.Printf("[ai] mid-run compact #%d chat=%d msgs=%d tokens=%d budget=%d shrink=%d goal_len=%d prev_summary=%d", attempt+1, chatKey, len(compactMsgs), beforeTokens, budget, shrinkAttempt, len([]rune(taskGoal)), len([]rune(prevSummary)))
+				c, cerr := compactMidRun(ctx, opts, compactMsgs, budget)
+				if opts.OnCompacting != nil {
+					opts.OnCompacting(false)
+				}
+				if cerr != nil {
+					log.Printf("[ai] mid-run compact failed: %v", cerr)
+					return makeResult("Token limit reached during execution and compaction failed.", allResp, totalTokens, lastUsage, lastFinishReason, allInjected, persistHistory(currentHistory, currentInput, accumulatedInjected, accumulatedResp))
+				}
+				compacted = c
+				compactedOnce = true
 			}
 			currentHistory = ensureGoalInHistory(compacted, taskGoal)
 			afterTokens := tokens.CountConversation(currentHistory)

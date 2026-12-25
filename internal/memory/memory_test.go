@@ -59,14 +59,15 @@ func TestCompactSummarizesToMD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, sec := range []string{"# goal", "# complete", "# next-move", "# relevant-file"} {
+	// Legacy model output is normalized to the canonical sections.
+	for _, sec := range []string{"## Objective", "### Completed", "## Next Move", "## Relevant Files", "bahas topik A", "lanjut topik A"} {
 		if !strings.Contains(string(b), sec) {
-			t.Fatalf("file harus ringkasan model dengan section %q: %q", sec, b)
+			t.Fatalf("file harus ringkasan ternormalisasi dengan section %q: %q", sec, b)
 		}
 	}
 	// Latest summary is available for injection into the system prompt.
 	got := m.Latest()
-	for _, sec := range []string{"# goal", "# complete", "# next-move", "# relevant-file"} {
+	for _, sec := range []string{"## Objective", "### Completed", "## Next Move", "## Relevant Files", "bahas topik A"} {
 		if !strings.Contains(got, sec) {
 			t.Fatalf("Latest missing %q: %q", sec, got)
 		}
@@ -90,6 +91,38 @@ func TestCompactFailsClosedWithoutModel(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(m.ContextDir()); len(entries) != 0 {
 		t.Fatalf("tanpa model tidak boleh menulis file")
+	}
+	// Per-call model: a non-nil model overrides Manager.Model for that call
+	// only (Manager.Model stays nil), and summaries land per-user.
+	stub := &stubModel{summary: "## Objective\n- per-call\n"}
+	only, err := m.SummarizeOnlyForUserModel(context.Background(), []*messages.Message{textMsg("user", "x")}, 0, 42, stub)
+	if err != nil || !strings.Contains(only, "## Objective") || !strings.Contains(only, "per-call") {
+		t.Fatalf("SummarizeOnlyForUserModel: only=%q err=%v", only, err)
+	}
+	if m.Model != nil {
+		t.Fatalf("Manager.Model must not be mutated by a per-call model")
+	}
+	if entries, _ := os.ReadDir(filepath.Join(ws, "memory", "context", "42")); len(entries) != 0 {
+		t.Fatalf("SummarizeOnly must not write files")
+	}
+	rel, summary, err := m.CompactWithSummaryBudgetForUserModel(context.Background(), []*messages.Message{textMsg("user", "x")}, 0, 42, stub)
+	if err != nil {
+		t.Fatalf("CompactWithSummaryBudgetForUserModel: %v", err)
+	}
+	if !strings.HasPrefix(rel, "memory/context/42/") || !strings.Contains(summary, "per-call") {
+		t.Fatalf("rel=%q summary=%q", rel, summary)
+	}
+	if m.Model != nil {
+		t.Fatalf("Manager.Model must stay nil after per-call compact")
+	}
+	if got := m.LatestForUser(42); !strings.Contains(got, "per-call") {
+		t.Fatalf("LatestForUser(42) = %q", got)
+	}
+	if got := m.LatestForUser(43); got != "" {
+		t.Fatalf("LatestForUser(43) should be empty, got %q", got)
+	}
+	if got := m.Latest(); got != "" {
+		t.Fatalf("Latest (user 0) must not read per-user dirs, got %q", got)
 	}
 }
 
@@ -172,8 +205,8 @@ func TestCompactFallsBackToReasoningContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "# goal") {
-		t.Fatalf("expected summary content, got %q", string(b))
+	if !strings.Contains(string(b), "## Objective") || !strings.Contains(string(b), "- g") {
+		t.Fatalf("expected normalized summary content, got %q", string(b))
 	}
 }
 
@@ -222,11 +255,28 @@ func TestHistoryTextLevelDropsToolOutputs(t *testing.T) {
 	}
 }
 
-func TestSummaryHasRequiredHeadingsAcceptsLegacy(t *testing.T) {
-	if !summaryHasRequiredHeadings("# goal\nx\n# complete\nx\n# next-move\nx\n# relevant-file\nx") {
+func TestNormalizeSummaryAcceptsLegacyAndPartial(t *testing.T) {
+	norm, ok := normalizeSummary("# goal\nx\n# complete\nx\n# next-move\nx\n# relevant-file\nx")
+	if !ok {
 		t.Fatalf("legacy format should be accepted")
 	}
-	if summaryHasRequiredHeadings("random text") {
+	for _, sec := range []string{"## Objective", "### Completed", "## Next Move", "## Relevant Files"} {
+		if !strings.Contains(norm, sec) {
+			t.Fatalf("normalized missing %q: %q", sec, norm)
+		}
+	}
+	if _, ok := normalizeSummary("random text"); ok {
 		t.Fatalf("random text should not be accepted")
+	}
+	// Partial new format: missing sections are filled, unknown sections
+	// are appended under Important Context.
+	norm, ok = normalizeSummary("## Objective\n- y\n\n## Odd Section\n- z\n")
+	if !ok {
+		t.Fatalf("partial format should be accepted")
+	}
+	for _, want := range []string{"## Requirements\n- (none)", "## Next Move\n1. (none)", "## Odd Section", "- z"} {
+		if !strings.Contains(norm, want) {
+			t.Fatalf("normalized missing %q: %q", want, norm)
+		}
 	}
 }

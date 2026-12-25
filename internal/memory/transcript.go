@@ -51,10 +51,7 @@ func BuildTranscript(in TranscriptInput) []*messages.Message {
 		out = append(out, m)
 	}
 	if prev := strings.TrimSpace(prevSummary); prev != "" {
-		const maxPrev = 6000
-		if r := []rune(prev); len(r) > maxPrev {
-			prev = string(r[:maxPrev]) + "\n...[truncated]"
-		}
+		// No hard cap here: the summary level/budget loop bounds the request.
 		m := &messages.Message{Role: "user"}
 		messages.SetContentString(m, PreviousSummaryPrefix+prev)
 		out = append(out, m)

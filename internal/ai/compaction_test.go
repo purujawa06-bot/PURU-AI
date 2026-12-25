@@ -82,10 +82,12 @@ func TestMidRunCompactionPreservesPinnedGoalAcrossMultipleCompactions(t *testing
 			}
 		}
 		snaps = append(snaps, s)
-		// simulate real compact: write summary to disk so next iteration sees it
-		_ = os.MkdirAll(cfg.ContextDir(), 0o755)
+		// simulate real compact: write summary to disk (per-user dir, matching
+		// LatestSummaryForUser with ChatID 42) so next iteration sees it
+		summaryDir := filepath.Join(cfg.ContextDir(), "42")
+		_ = os.MkdirAll(summaryDir, 0o755)
 		sumName := fmt.Sprintf("2026-12-01_00-00-0%d.md", compacted)
-		_ = os.WriteFile(filepath.Join(cfg.ContextDir(), sumName), []byte("# goal\n"+goal+"\n# complete\n- step\n# next-move\n- lanjut\n# relevant-file\n- (none)\n"), 0o644)
+		_ = os.WriteFile(filepath.Join(summaryDir, sumName), []byte("# goal\n"+goal+"\n# complete\n- step\n# next-move\n- lanjut\n# relevant-file\n- (none)\n"), 0o644)
 
 		// Return large history for first 2 compactions to force another compaction,
 		// then small history so run can finish.

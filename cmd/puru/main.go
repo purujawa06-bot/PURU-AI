@@ -37,6 +37,7 @@ import (
 	"github.com/purujawa06-bot/PURU-AI/internal/prompt"
 	"github.com/purujawa06-bot/PURU-AI/internal/schedule"
 	"github.com/purujawa06-bot/PURU-AI/internal/telegram"
+	"github.com/tmc/langchaingo/llms"
 )
 
 // version is injected at release time: -ldflags="-X main.version=v1.2.3".
@@ -278,23 +279,56 @@ func runSetup(args []string) error {
 	temperature := envOrFloat("PURU_TEMPERATURE", prev.Model.EffectiveTemperature())
 	restrictWorkspace := envOrBool("PURU_RESTRICT_WORKSPACE", prev.restrictWorkspaceDefault())
 	maxIterations := envOrInt("PURU_MAX_ITERATIONS", firstNonZero(prev.MaxIterations, config.DefaultMaxIterations))
-	compactAt, keepPercent := prev.CompactionPercents()
-	compactAt = envOrInt("PURU_COMPACT_AT_PERCENT", compactAt)
-	keepPercent = envOrInt("PURU_KEEP_PERCENT", keepPercent)
+	prevCompaction := prev.CompactionSettings()
+	bufferPercent := prevCompaction.BufferPercent
+	keepTokens := prevCompaction.KeepTokens
+	bufferMinTokens := prevCompaction.BufferMinTokens
+	compactionAuto := prevCompaction.Auto
+	compactionBackground := prevCompaction.Background
+	compactionModel := prevCompaction.Model
+	if v := strings.TrimSpace(os.Getenv("PURU_BUFFER_PERCENT")); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			bufferPercent = f
+		}
+	}
+	keepTokens = envOrInt("PURU_KEEP_TOKENS", keepTokens)
+	compactionAuto = envOrBool("PURU_COMPACT_AUTO", compactionAuto)
+	compactionBackground = envOrBool("PURU_COMPACT_BACKGROUND", compactionBackground)
+	compactionModel = envOrString("PURU_COMPACT_MODEL", compactionModel)
+	// Legacy percent envs still work when the new envs are unset.
+	if _, ok := os.LookupEnv("PURU_BUFFER_PERCENT"); !ok {
+		if _, ok := os.LookupEnv("PURU_COMPACT_AT_PERCENT"); ok {
+			bufferPercent = float64(100 - envOrInt("PURU_COMPACT_AT_PERCENT", 0))
+		}
+	}
+	if _, ok := os.LookupEnv("PURU_KEEP_TOKENS"); !ok {
+		if _, ok := os.LookupEnv("PURU_KEEP_PERCENT"); ok {
+			window, _ := prev.EffectiveContextWindowFor("")
+			keepTokens = window * envOrInt("PURU_KEEP_PERCENT", 0) / 100
+		}
+	}
 	legacyHistoryLimit := envOrInt("PURU_HISTORY_TOKEN_LIMIT", prev.HistoryTokenLimit)
-	if prev.Compaction == nil && prev.HistoryTokenLimit > 0 && os.Getenv("PURU_COMPACT_AT_PERCENT") == "" {
-		// Preserve legacy intent when upgrading an old config non-interactively.
-		compactAt = (legacyHistoryLimit*100 + config.DefaultAssumedContextWindow/2) / config.DefaultAssumedContextWindow
+	if prev.Compaction == nil && prev.HistoryTokenLimit > 0 && os.Getenv("PURU_BUFFER_PERCENT") == "" && os.Getenv("PURU_COMPACT_AT_PERCENT") == "" {
+		// Preserve legacy intent when upgrading an old config non-interactively:
+		// trigger from history_token_limit over the assumed window, tail = limit/5
+		// clamped to [4000, 12000] (the old legacy tail rule).
+		compactAt := (legacyHistoryLimit*100 + config.DefaultAssumedContextWindow/2) / config.DefaultAssumedContextWindow
 		if compactAt < 1 {
 			compactAt = 1
 		}
 		if compactAt > 95 {
 			compactAt = 95
 		}
-		if keepPercent >= compactAt {
-			keepPercent = compactAt / 5
-			if keepPercent < 1 {
-				keepPercent = 1
+		bufferPercent = float64(100 - compactAt)
+		if _, ok := os.LookupEnv("PURU_KEEP_TOKENS"); !ok {
+			if _, ok := os.LookupEnv("PURU_KEEP_PERCENT"); !ok {
+				keepTokens = legacyHistoryLimit / 5
+				if keepTokens < 4000 {
+					keepTokens = 4000
+				}
+				if keepTokens > 12000 {
+					keepTokens = 12000
+				}
 			}
 		}
 	}
@@ -372,8 +406,8 @@ func runSetup(args []string) error {
 		if full {
 			section("Runtime")
 			maxIterations = askInt(in, "Max iterations per message", maxIterations)
-			compactAt = askInt(in, "Compact at percent of context window (1-95)", compactAt)
-			keepPercent = askInt(in, "Keep recent percent of context window", keepPercent)
+			bufferPercent = float64(askInt(in, "Buffer percent of context window kept free before compaction (1-99)", int(bufferPercent+0.5)))
+			keepTokens = askInt(in, "Keep recent tokens beside summary", keepTokens)
 			toolsPreview = askBool(in, "Tools preview (live tool calls)", toolsPreview)
 			loopDelay = askInt(in, "Loop delay seconds", loopDelay)
 			execMemory = askInt(in, "Exec memory MB (min 64)", execMemory)
@@ -474,20 +508,14 @@ func runSetup(args []string) error {
 			}
 		}
 	}
-	if compactAt <= 0 {
-		compactAt = config.DefaultCompactAtPercent
+	if bufferPercent <= 0 || bufferPercent >= 100 {
+		bufferPercent = config.DefaultCompactionBufferPercent
 	}
-	if compactAt > 95 {
-		compactAt = 95
+	if bufferMinTokens <= 0 {
+		bufferMinTokens = config.DefaultCompactionBufferMinTokens
 	}
-	if keepPercent <= 0 {
-		keepPercent = config.DefaultKeepPercent
-	}
-	if keepPercent >= compactAt {
-		keepPercent = compactAt / 5
-		if keepPercent < 1 {
-			keepPercent = 1
-		}
+	if keepTokens < 0 {
+		keepTokens = 0
 	}
 	if goalMaxRounds <= 0 {
 		goalMaxRounds = config.DefaultGoalMaxRounds
@@ -510,6 +538,16 @@ func runSetup(args []string) error {
 			"models":       modelEntries,
 		}
 	}
+	compactionCfg := map[string]any{
+		"auto":              compactionAuto,
+		"background":        compactionBackground,
+		"buffer_percent":    bufferPercent,
+		"buffer_min_tokens": bufferMinTokens,
+		"keep_tokens":       keepTokens,
+	}
+	if strings.TrimSpace(compactionModel) != "" {
+		compactionCfg["model"] = strings.TrimSpace(compactionModel)
+	}
 	cfg := map[string]any{
 		"telegram_bot_token":     strings.TrimSpace(token),
 		"telegram_allowed_users": allowedUsers,
@@ -517,19 +555,16 @@ func runSetup(args []string) error {
 		"workspace":              strings.TrimSpace(workspace),
 		"restrict_workspace":     restrictWorkspace,
 		"max_iterations":         maxIterations,
-		"compaction": map[string]any{
-			"compact_at_percent": compactAt,
-			"keep_percent":       keepPercent,
-		},
-		"host":               strings.TrimSpace(host),
-		"port":               port,
-		"tools_preview":      toolsPreview,
-		"loop_delay_seconds": loopDelay,
-		"exec_memory_mb":     execMemory,
-		"skills_mode":        strings.TrimSpace(skillsMode),
-		"skills_allow":       skillsAllow,
-		"timezone":           strings.TrimSpace(timezone),
-		"lang":               config.NormalizeLanguage(lang),
+		"compaction":             compactionCfg,
+		"host":                   strings.TrimSpace(host),
+		"port":                   port,
+		"tools_preview":          toolsPreview,
+		"loop_delay_seconds":     loopDelay,
+		"exec_memory_mb":         execMemory,
+		"skills_mode":            strings.TrimSpace(skillsMode),
+		"skills_allow":           skillsAllow,
+		"timezone":               strings.TrimSpace(timezone),
+		"lang":                   config.NormalizeLanguage(lang),
 		"goal": map[string]any{
 			"enabled":    goalEnabled,
 			"max_rounds": goalMaxRounds,
@@ -573,8 +608,8 @@ func runSetup(args []string) error {
 		rows = append(rows,
 			[2]string{"restrict_workspace", boolText(restrictWorkspace)},
 			[2]string{"max_iterations", strconv.Itoa(maxIterations)},
-			[2]string{"compaction.compact_at_percent", strconv.Itoa(compactAt)},
-			[2]string{"compaction.keep_percent", strconv.Itoa(keepPercent)},
+			[2]string{"compaction.buffer_percent", strconv.FormatFloat(bufferPercent, 'f', -1, 64)},
+			[2]string{"compaction.keep_tokens", strconv.Itoa(keepTokens)},
 			[2]string{"tools_preview", boolText(toolsPreview)},
 			[2]string{"loop_delay_seconds", strconv.Itoa(loopDelay)},
 			[2]string{"exec_memory_mb", strconv.Itoa(execMemory)},
@@ -1117,23 +1152,52 @@ func cliTailBudget(cfg *config.Config) int {
 	return cfg.EffectiveRecentTailBudgetFor("")
 }
 
+// cliCompactionModel resolves the summarizer model for CLI compaction:
+// compaction.model from config when resolvable, else the agent client.
+func cliCompactionModel(agent *ai.Agent, cfg *config.Config) llms.Model {
+	if cfg != nil && agent != nil && agent.Models != nil {
+		if name := strings.TrimSpace(cfg.CompactionSettings().Model); name != "" {
+			if m, _, _ := agent.Models.Resolve(name); m != nil {
+				return m
+			}
+		}
+	}
+	if agent != nil {
+		return agent.Client
+	}
+	return nil
+}
+
+func cliKeepAfterCompact(msgs []*messages.Message, summary string, budget int, cfg *config.Config, goal string) []*messages.Message {
+	tail := cliTailBudget(cfg)
+	if budget > 0 && budget < tail {
+		tail = budget
+	}
+	kept := history.KeepRecentTail(memory.WithoutCheckpoint(msgs), tail)
+	kept = memory.PrependCheckpoint(kept, summary)
+	kept = memory.EnsureGoalInHistory(kept, goal)
+	if budget > 0 {
+		kept = history.FitMessagesToBudget(kept, budget)
+	}
+	return kept
+}
+
 func processChat(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *memory.Manager, cfg *config.Config, chatID int64, p string) string {
 	stored := hist.Get(chatID)
-	if history.TokenCountFull(renderedSystemPrompt(cfg), stored) >= cfg.EffectiveHistoryTokenBudget() && len(stored) > 0 {
+	if limit := cfg.EffectiveHistoryTokenBudget(); limit > 0 && len(stored) > 0 && history.TokenCountFull(renderedSystemPrompt(cfg), stored) >= limit {
 		cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		prevSummary := memory.LatestSummary(cfg.Workspace)
+		prevSummary := memory.LatestSummaryForUser(cfg.Workspace, chatID)
 		transcript := memory.BuildTranscript(memory.TranscriptInput{
 			Goal:        p,
 			PrevSummary: prevSummary,
 			History:     stored,
 		})
-		rel, cerr := mem.Compact(cctx, transcript)
+		rel, summary, cerr := mem.CompactWithSummaryBudgetForUserModel(cctx, transcript, cfg.EffectiveSummaryInputBudgetFor(""), chatID, cliCompactionModel(agent, cfg))
 		cancel()
 		if cerr != nil {
 			log.Printf("compact: %v", cerr)
-		} else if rel != "" {
-			stored = history.KeepRecentTail(stored, cliTailBudget(cfg))
-			stored = memory.EnsureGoalInHistory(stored, p)
+		} else if strings.TrimSpace(summary) != "" {
+			stored = cliKeepAfterCompact(stored, summary, 0, cfg, p)
 			_ = hist.Set(chatID, stored)
 			fmt.Printf("(saved: %s)\n", rel)
 		}
@@ -1144,17 +1208,21 @@ func processChat(ctx context.Context, agent *ai.Agent, hist *history.Store, mem 
 			fmt.Printf("?? %s\n", name)
 		}
 	}
-	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
-		if mem.Model == nil && agent != nil {
-			mem.Model = agent.Client
-		}
-		if _, err := mem.Compact(ctx, msgs); err != nil {
+	compactWithBudget := func(ctx context.Context, msgs []*messages.Message, budget int) ([]*messages.Message, error) {
+		_, summary, err := mem.CompactWithSummaryBudgetForUserModel(ctx, msgs, cfg.EffectiveSummaryInputBudgetFor(""), chatID, cliCompactionModel(agent, cfg))
+		if err != nil {
 			return nil, err
 		}
-		kept := history.KeepRecentTail(msgs, cliTailBudget(cfg))
-		kept = memory.EnsureGoalInHistory(kept, p)
+		if strings.TrimSpace(summary) == "" {
+			return msgs, nil
+		}
+		kept := cliKeepAfterCompact(msgs, summary, budget, cfg, p)
 		_ = hist.Set(chatID, kept)
 		return kept, nil
+	}
+	opts.CompactWithBudget = compactWithBudget
+	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
+		return compactWithBudget(ctx, msgs, 0)
 	}
 	res := agent.ProcessMessage(ctx, p, stored, opts)
 	var saved []*messages.Message

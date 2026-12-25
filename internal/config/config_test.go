@@ -35,8 +35,10 @@ func TestLoadDefaults(t *testing.T) {
 	if c.HistoryTokenLimit != 0 {
 		t.Errorf("HistoryTokenLimit = %d, want 0 for new canonical config", c.HistoryTokenLimit)
 	}
-	if got := c.EffectiveHistoryTokenBudget(); got != 30000 {
-		t.Errorf("EffectiveHistoryTokenBudget = %d, want 30000", got)
+	// No compaction block, no history limit, unknown window: new mode has
+	// no auto-compaction trigger (0) instead of the old assumed-40k budget.
+	if got := c.EffectiveHistoryTokenBudget(); got != 0 {
+		t.Errorf("EffectiveHistoryTokenBudget = %d, want 0 (unknown window, new mode)", got)
 	}
 	if !c.RestrictWorkspace && c.Workspace == "" {
 		t.Errorf("workspace default tidak diterapkan")
@@ -704,9 +706,11 @@ func TestNormalizeFileAndInspectFile(t *testing.T) {
 }
 
 func TestCompactionPercentsDefaults(t *testing.T) {
+	// Derived from new-mode defaults (display only): compactAt =
+	// 100-15 = 85; keep = 15000 tokens as % of the assumed 40k window = 37.
 	c := &Config{}
 	ca, keep := c.CompactionPercents()
-	if ca != 75 || keep != 10 {
+	if ca != 85 || keep != 37 {
 		t.Fatalf("got %d/%d", ca, keep)
 	}
 }
@@ -790,8 +794,17 @@ func TestNormalizeMigratesHistoryTokenLimit(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing compaction: %s", norm)
 	}
-	if comp["compact_at_percent"] != float64(75) || comp["keep_percent"] != float64(10) {
-		t.Fatalf("compaction=%v", comp)
+	// Migrated via normalizeCompactionRaw: canonical new fields derived
+	// from the legacy percents (buffer 100-75=25; keep 10% of the assumed
+	// 40k window = 4000 tokens), legacy fields dropped.
+	if _, ok := comp["compact_at_percent"]; ok {
+		t.Fatalf("compact_at_percent should be dropped after normalize: %v", comp)
+	}
+	if _, ok := comp["keep_percent"]; ok {
+		t.Fatalf("keep_percent should be dropped after normalize: %v", comp)
+	}
+	if comp["auto"] != true || comp["background"] != true || comp["buffer_percent"] != float64(25) || comp["buffer_min_tokens"] != float64(16000) || comp["keep_tokens"] != float64(4000) {
+		t.Fatalf("compaction new fields=%v", comp)
 	}
 	norm2, err := Normalize(norm, NormalizeOptions{})
 	if err != nil {

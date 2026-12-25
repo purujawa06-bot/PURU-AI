@@ -30,8 +30,11 @@
   "restrict_workspace": true,
   "max_iterations": 500,
   "compaction": {
-    "compact_at_percent": 75,
-    "keep_percent": 10
+    "auto": true,
+    "background": true,
+    "buffer_percent": 15,
+    "buffer_min_tokens": 16000,
+    "keep_tokens": 15000
   },
   "host": "0.0.0.0",
   "port": 8080,

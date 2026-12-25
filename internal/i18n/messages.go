@@ -51,31 +51,36 @@ type Messages struct {
 	MenuCommand string
 	HelpCommand string
 
-	TokenTitle     string
-	TokenUsage     func(used, limit, pct, left string) string
-	TokenWindow    func(window string, assumed bool) string
-	TokenPolicy    func(compactAt, compactAtPct, keep, keepPct string) string
-	TokenRemaining func(left string) string
-	TokenAssumed   string
+	TokenTitle       string
+	TokenUsage       func(used, limit, pct, left string) string
+	TokenWindow      func(window string, assumed bool) string
+	TokenPolicy      func(compactAt, compactAtPct, keep, keepPct string) string
+	TokenRemaining   func(left string) string
+	TokenAssumed     string
+	TokenNoAutoLimit string
+	CompactNone      string
+	CompactDone      func(tokens int) string
+	CompactFailed    string
 
-	GoalNone            string
-	GoalShow            func(objective, status, reason string, rounds, maxRounds int) string
-	GoalSet             string
-	GoalCleared         string
-	GoalPaused          string
-	GoalResumed         string
-	GoalComplete        string
-	GoalLimit           func(maxRounds int) string
-	GoalStalled         func(reason string) string
-	GoalBlocked         func(reason string) string
-	GoalPausedByUser    string
-	GoalNoActive        string
-	GoalNoPaused        string
-	GoalNoGoal          string
-	GoalUsage           string
-	GoalSaveFailed      func(err string) string
-	GoalDisabled        string
-	GoalPausedByRestart string
+	GoalNone             string
+	GoalShow             func(objective, status, reason string, rounds, maxRounds int) string
+	GoalSet              string
+	GoalCleared          string
+	GoalPaused           string
+	GoalResumed          string
+	GoalComplete         string
+	GoalLimit            func(maxRounds int) string
+	GoalStalled          func(reason string) string
+	GoalBlocked          func(reason string) string
+	GoalPausedByUser     string
+	GoalNoActive         string
+	GoalNoPaused         string
+	GoalNoGoal           string
+	GoalUsage            string
+	GoalSaveFailed       func(err string) string
+	GoalDisabled         string
+	GoalPausedByRestart  string
+	GoalObjectiveTooLong func(limit int) string
 
 	ModelNotConfigured string
 	ModelNotReady      string
@@ -227,6 +232,7 @@ var english = Messages{
 		"<code>/settings</code> — Configure bot (model, access, language)",
 		"<code>/clear</code> — Clear history and goal",
 		"<code>/token</code> — Show token usage",
+		"<code>/compact</code> — Summarize conversation history now",
 		"<code>/stop</code> — Stop the running task",
 		"<code>/model</code> — List or switch AI model",
 		"<code>/goal</code> — Show, set, pause, resume, or clear goal",
@@ -252,8 +258,14 @@ var english = Messages{
 	TokenPolicy: func(compactAt, compactAtPct, keep, keepPct string) string {
 		return "<b>Compaction:</b> at <code>" + compactAt + "</code> (" + compactAtPct + "%), keep <code>" + keep + "</code> (" + keepPct + "%)"
 	},
-	TokenRemaining: func(left string) string { return "<b>Remaining before compaction:</b> <code>" + left + "</code>" },
-	TokenAssumed:   "assumed",
+	TokenRemaining:   func(left string) string { return "<b>Remaining before compaction:</b> <code>" + left + "</code>" },
+	TokenAssumed:     "assumed",
+	TokenNoAutoLimit: "📊 <b>Token Usage</b>\n<b>Auto-compaction:</b> <i>off for this model (context window unknown)</i>\nUse <code>/compact</code> to compact manually, or set context_window in config.",
+	CompactNone:      "Nothing to compact yet — no conversation history.",
+	CompactDone: func(tokens int) string {
+		return "🗜️ <b>Compacted.</b> History is now ~" + fmt.Sprintf("%d", tokens) + " tokens."
+	},
+	CompactFailed: "⛔ <b>Compaction failed.</b> History was kept as-is; try again in a moment.",
 
 	GoalNone: "No goal is currently set. Use <code>/goal &lt;text&gt;</code> to set one.",
 	GoalShow: func(objective, status, reason string, rounds, maxRounds int) string {
@@ -289,6 +301,9 @@ var english = Messages{
 	},
 	GoalDisabled:        "Goal automation is disabled in config (<code>goal.enabled=false</code>).",
 	GoalPausedByRestart: "Paused after restart (previous run was interrupted). Use /goal resume to continue.",
+	GoalObjectiveTooLong: func(limit int) string {
+		return "⛔ <b>Goal objective too long.</b>\nLimited to " + fmt.Sprintf("%d", limit) + " characters."
+	},
 
 	ModelNotConfigured: "Model registry is not configured.",
 	ModelNotReady:      "⚠️ <b>AI model is not configured yet.</b>\nOpen <code>/settings</code> to set provider, API key, and default model.",
@@ -453,6 +468,7 @@ var indonesian = Messages{
 		"<code>/settings</code> — Atur bot (model, akses, bahasa)",
 		"<code>/clear</code> — Bersihkan riwayat dan goal",
 		"<code>/token</code> — Lihat penggunaan token",
+		"<code>/compact</code> — Ringkas riwayat percakapan sekarang",
 		"<code>/stop</code> — Hentikan tugas yang berjalan",
 		"<code>/model</code> — Lihat atau ganti model AI",
 		"<code>/goal</code> — Lihat, atur, jeda, lanjutkan, atau hapus goal",
@@ -478,8 +494,14 @@ var indonesian = Messages{
 	TokenPolicy: func(compactAt, compactAtPct, keep, keepPct string) string {
 		return "<b>Ringkas:</b> pada <code>" + compactAt + "</code> (" + compactAtPct + "%), simpan <code>" + keep + "</code> (" + keepPct + "%)"
 	},
-	TokenRemaining: func(left string) string { return "<b>Sisa sebelum ringkas:</b> <code>" + left + "</code>" },
-	TokenAssumed:   "asumsi",
+	TokenRemaining:   func(left string) string { return "<b>Sisa sebelum ringkas:</b> <code>" + left + "</code>" },
+	TokenAssumed:     "asumsi",
+	TokenNoAutoLimit: "📊 <b>Penggunaan Token</b>\n<b>Ringkas otomatis:</b> <i>nonaktif untuk model ini (jendela konteks tidak diketahui)</i>\nGunakan <code>/compact</code> untuk ringkas manual, atau atur context_window di config.",
+	CompactNone:      "Belum ada yang bisa diringkas — riwayat percakapan kosong.",
+	CompactDone: func(tokens int) string {
+		return "🗜️ <b>Diringkas.</b> Riwayat sekarang ~" + fmt.Sprintf("%d", tokens) + " token."
+	},
+	CompactFailed: "⛔ <b>Ringkas gagal.</b> Riwayat dipertahankan apa adanya; coba lagi sebentar.",
 
 	GoalNone: "Belum ada goal. Gunakan <code>/goal &lt;teks&gt;</code> untuk mengatur.",
 	GoalShow: func(objective, status, reason string, rounds, maxRounds int) string {
@@ -515,6 +537,9 @@ var indonesian = Messages{
 	},
 	GoalDisabled:        "Otomasi goal dinonaktifkan di config (<code>goal.enabled=false</code>).",
 	GoalPausedByRestart: "Dijeda setelah restart (iterasi sebelumnya terhenti). Gunakan /goal resume untuk melanjutkan.",
+	GoalObjectiveTooLong: func(limit int) string {
+		return "⛔ <b>Objective goal terlalu panjang.</b>\nBatas " + fmt.Sprintf("%d", limit) + " karakter."
+	},
 
 	ModelNotConfigured: "Registri model belum dikonfigurasi.",
 	ModelNotReady:      "⚠️ <b>Model AI belum disiapkan.</b>\nBuka <code>/settings</code> untuk mengisi provider, API key, dan model default.",
