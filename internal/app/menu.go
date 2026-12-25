@@ -585,6 +585,10 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 	case data == navToken:
 		text, markup = a.renderTokenScreen(userID)
 	case data == navMCP:
+		// Going back to the MCP list abandons any in-progress MCP-add input,
+		// so the Cancel button on that prompt actually cancels.
+		a.clearPending(userID)
+		a.clearModelDraft(userID)
 		text, markup = a.renderMCPScreen()
 	case data == navMCPRuntimes:
 		text, markup = a.renderMCPRuntimesScreen()
@@ -597,7 +601,7 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 		}
 		a.setPending(userID, pendingSetting{Kind: pendingMCPAddServer, ChatID: chatID, MessageID: cb.MessageID})
 		_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)
-		text = m.MenuMCP + "\n\nSend: <code>&lt;name&gt; &lt;command&gt; [args...]</code>\nExample: <code>filesystem npx -y @modelcontextprotocol/server-filesystem ${WORKSPACE}</code>\n\nType <code>/cancel</code> to cancel."
+		text = m.MenuMCP + "\n\nSend: <code>&lt;name&gt; &lt;command&gt; [args...]</code>\nExample: <code>filesystem npx -y @modelcontextprotocol/server-filesystem ${WORKSPACE}</code>\n\nTap Cancel to abort."
 		markup = &telegram.InlineKeyboard{Rows: [][]telegram.Button{{{Text: m.BtnCancel, Data: navMCP}}}}
 		return true, a.editNav(ctx, cb, text, markup)
 	case strings.HasPrefix(data, navMCPTogglePref):

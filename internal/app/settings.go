@@ -92,6 +92,18 @@ func (a *App) handleCallback(ctx context.Context, cb *telegram.CallbackQuery) er
 		markup *telegram.InlineKeyboard
 		alert  string
 	)
+	// Navigating to another settings screen abandons any in-progress text
+	// input (same as tapping Cancel): otherwise the next chat message is
+	// silently consumed as the pending setting's value.
+	switch data {
+	case cbSettingsCatModel, cbSettingsCatAccess, cbSettingsCatGeneral, stCatAgent, stCatGoal, stCatUpdate, stCatSearch, stModelCtx, "st:back:model", "st:back:general":
+		a.clearPending(cb.From.ID)
+		a.clearModelDraft(cb.From.ID)
+	}
+	if strings.HasPrefix(data, stModelList) {
+		a.clearPending(cb.From.ID)
+		a.clearModelDraft(cb.From.ID)
+	}
 	switch {
 	case data == cbSettingsClose:
 		a.clearPending(cb.From.ID)
