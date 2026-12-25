@@ -3,24 +3,168 @@
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/launcher	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.108s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.094s
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/updater	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	209.024s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.013s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.027s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.595s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.014s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.010s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.572s
+2026/12/25 10:01:20 [ai] empty final answer (finish_reason="", attempt=1/10) — retrying in 0s
+2026/12/25 10:01:20 [ai] empty final answer (finish_reason="", attempt=2/10) — retrying in 0s
+2026/12/25 10:01:20 [ai] empty final answer (finish_reason="", attempt=1/10) — retrying in 0s
+2026/12/25 10:01:20 [ai] empty final answer (finish_reason="", attempt=2/10) — retrying in 0s
+2026/12/25 10:01:20 [ai] empty final answer (finish_reason="", attempt=3/10) — retrying in 0s
+2026/12/25 10:01:20 [ai] empty final answer (finish_reason="", attempt=4/10) — retrying in 0s
+2026/12/25 10:01:20 [ai] empty final answer (finish_reason="", attempt=5/10) — retrying in 0s
+2026/12/25 10:01:20 [ai] empty final answer (finish_reason="", attempt=6/10) — retrying in 0s
+2026/12/25 10:01:20 [ai] empty final answer (finish_reason="", attempt=7/10) — retrying in 0s
+2026/12/25 10:01:20 [ai] empty final answer (finish_reason="", attempt=8/10) — retrying in 0s
+2026/12/25 10:01:20 [ai] empty final answer (finish_reason="", attempt=9/10) — retrying in 0s
+2026/12/25 10:01:20 [ai] model returned no final answer after 10 attempts (finish_reason="")
+2026/12/25 10:01:20 [ai] run failed: empty model response
+2026/12/25 10:01:21 [ai] mid-run compact #1 chat=7 msgs=3 tokens=10025 budget=0 shrink=0 goal_len=4 prev_summary=0
+2026/12/25 10:01:21 [ai] mid-run compact #1 before=10025 after=22 limit=2000
+2026/12/25 10:01:21 [ai] mid-run compact #2 reusing checkpoint (shrink only) chat=7 tokens=22
+2026/12/25 10:01:21 [ai] mid-run compact #2 before=22 after=22 limit=2000
+2026/12/25 10:01:21 [ai] mid-run compact #3 reusing checkpoint (shrink only) chat=7 tokens=22
+2026/12/25 10:01:21 [ai] mid-run compact #3 before=22 after=22 limit=2000
+2026/12/25 10:01:21 [ai] mid-run compact #4 reusing checkpoint (shrink only) chat=7 tokens=22
+2026/12/25 10:01:21 [ai] mid-run compact #4 before=22 after=22 limit=2000
+2026/12/25 10:01:21 [ai] mid-run compact #5 reusing checkpoint (shrink only) chat=7 tokens=22
+2026/12/25 10:01:21 [ai] mid-run compact #5 before=22 after=22 limit=2000
+2026/12/25 10:01:21 [ai] mid-run compact #6 reusing checkpoint (shrink only) chat=7 tokens=22
+2026/12/25 10:01:21 [ai] mid-run compact #6 before=22 after=22 limit=2000
+2026/12/25 10:01:21 [ai] mid-run compaction unavailable or exhausted (attempt=6)
+2026/12/25 10:01:22 [ai] mid-run compact #1 chat=42 msgs=3 tokens=10053 budget=0 shrink=0 goal_len=43 prev_summary=0
+2026/12/25 10:01:23 [ai] mid-run compact #1 before=10053 after=3035 limit=4000
+2026/12/25 10:01:24 [ai] mid-run compact #2 reusing checkpoint (shrink only) chat=42 tokens=3035
+2026/12/25 10:01:24 [ai] mid-run compact #2 before=3035 after=3035 limit=4000
+2026/12/25 10:01:25 [ai] mid-run compact #3 reusing checkpoint (shrink only) chat=42 tokens=3035
+2026/12/25 10:01:25 [ai] mid-run compact #3 before=3035 after=3035 limit=4000
+2026/12/25 10:01:26 [ai] mid-run compact #4 reusing checkpoint (shrink only) chat=42 tokens=3035
+2026/12/25 10:01:26 [ai] mid-run compact #4 before=3035 after=3035 limit=4000
+2026/12/25 10:01:27 [ai] mid-run compact #5 reusing checkpoint (shrink only) chat=42 tokens=3035
+2026/12/25 10:01:27 [ai] mid-run compact #5 before=3035 after=3035 limit=4000
+2026/12/25 10:01:28 [ai] mid-run compact #6 reusing checkpoint (shrink only) chat=42 tokens=3035
+2026/12/25 10:01:28 [ai] mid-run compact #6 before=3035 after=3035 limit=4000
+2026/12/25 10:01:29 [ai] mid-run compaction unavailable or exhausted (attempt=6)
+--- FAIL: TestMidRunCompactionPreservesPinnedGoalAcrossMultipleCompactions (7.36s)
+    compaction_test.go:114: expected >=2 compactions, got 1
+2026/12/25 10:01:38 [ai] mid-run compact #1 chat=99 msgs=3 tokens=40025 budget=0 shrink=0 goal_len=4 prev_summary=0
+2026/12/25 10:03:55 [ai] mid-run compact #1 still over budget: before=40025 after=37526 shrunk=37526 level=1 limit=30000
+2026/12/25 10:06:12 [ai] mid-run compact #2 reusing checkpoint (shrink only) chat=99 tokens=37526
+2026/12/25 10:07:20 [ai] mid-run compact #2 still over budget: before=37526 after=37526 shrunk=23 level=2 limit=30000
+--- FAIL: TestMidRunCompactionShrinksOversizedNewestTurn (351.05s)
+    compaction_test.go:194: expected repeated compaction with shrink, got 1
+2026/12/25 10:07:20 [ai] mid-run compact #1 chat=8 msgs=5 tokens=10065 budget=0 shrink=0 goal_len=41 prev_summary=0
+2026/12/25 10:07:20 [ai] mid-run compact #1 before=10065 after=34 limit=2000
+2026/12/25 10:07:20 [ai] mid-run compact #2 reusing checkpoint (shrink only) chat=8 tokens=34
+2026/12/25 10:07:20 [ai] mid-run compact #2 before=34 after=34 limit=2000
+2026/12/25 10:07:20 [ai] mid-run compact #3 reusing checkpoint (shrink only) chat=8 tokens=34
+2026/12/25 10:07:20 [ai] mid-run compact #3 before=34 after=34 limit=2000
+2026/12/25 10:07:20 [ai] mid-run compact #4 reusing checkpoint (shrink only) chat=8 tokens=34
+2026/12/25 10:07:20 [ai] mid-run compact #4 before=34 after=34 limit=2000
+2026/12/25 10:07:20 [ai] mid-run compact #5 reusing checkpoint (shrink only) chat=8 tokens=34
+2026/12/25 10:07:20 [ai] mid-run compact #5 before=34 after=34 limit=2000
+2026/12/25 10:07:20 [ai] mid-run compact #6 reusing checkpoint (shrink only) chat=8 tokens=34
+2026/12/25 10:07:20 [ai] mid-run compact #6 before=34 after=34 limit=2000
+2026/12/25 10:07:20 [ai] mid-run compaction unavailable or exhausted (attempt=6)
+2026/12/25 10:07:21 [exec] background completion session=sess_a chat=42 exit=0 success=true timed_out=false mem=false
+2026/12/25 10:07:21 [exec] background completion session=sess_1798193241414298867 chat=7 exit=0 success=true timed_out=false mem=false
+2026/12/25 10:07:23 [ai] API call failed (Call 1/10): API returned unexpected status code: 503 — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (Call 2/10): API returned unexpected status code: 503 — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (Call 1/10): API returned unexpected status code: 503 — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (Call 2/10): API returned unexpected status code: 503 — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (Call 3/10): API returned unexpected status code: 503 — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (Call 4/10): API returned unexpected status code: 503 — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (Call 5/10): API returned unexpected status code: 503 — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (Call 6/10): API returned unexpected status code: 503 — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (Call 7/10): API returned unexpected status code: 503 — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (Call 8/10): API returned unexpected status code: 503 — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (Call 9/10): API returned unexpected status code: 503 — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (GenerateContent 1/10): empty model response — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (GenerateContent 2/10): empty model response — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (GenerateContent 1/10): empty model response — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (GenerateContent 2/10): empty model response — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (GenerateContent 3/10): empty model response — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (GenerateContent 4/10): empty model response — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (GenerateContent 5/10): empty model response — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (GenerateContent 6/10): empty model response — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (GenerateContent 7/10): empty model response — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (GenerateContent 8/10): empty model response — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (GenerateContent 9/10): empty model response — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (Call 1/10): empty model response — retrying in 0s
+2026/12/25 10:07:23 [ai] API call failed (Call 2/10): empty model response — retrying in 0s
+FAIL
+FAIL	github.com/purujawa06-bot/PURU-AI/internal/ai	370.133s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.026s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.039s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.652s
+--- FAIL: TestNormalizeMigratesHistoryTokenLimit (0.00s)
+    config_test.go:814: not idempotent:
+        {
+          "compaction": {
+            "auto": true,
+            "background": true,
+            "buffer_percent": 25,
+            "buffer_min_tokens": 16000,
+            "keep_tokens": 4000
+          },
+          "model": {
+            "base_url": "http://m/v1",
+            "default": "m",
+            "models": [
+              {
+                "model": "m",
+                "name": "m"
+              }
+            ],
+            "provider": "openai",
+            "temperature": 0.7,
+            "tools_method": "native"
+          },
+          "telegram_bot_token": "x"
+        }
+        
+        ---
+        {
+          "compaction": {
+            "auto": true,
+            "background": true,
+            "buffer_min_tokens": 16000,
+            "buffer_percent": 25,
+            "keep_tokens": 4000
+          },
+          "model": {
+            "base_url": "http://m/v1",
+            "default": "m",
+            "models": [
+              {
+                "model": "m",
+                "name": "m"
+              }
+            ],
+            "provider": "openai",
+            "temperature": 0.7,
+            "tools_method": "native"
+          },
+          "telegram_bot_token": "x"
+        }
+FAIL
+FAIL	github.com/purujawa06-bot/PURU-AI/internal/config	0.030s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.007s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.006s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	1.190s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.012s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.031s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.004s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.002s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.106s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.016s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.050s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.006s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.004s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.087s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.008s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.038s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.026s
+2026/12/25 10:01:25 telegram: Execution error getMe: request call: http do request: Post "http://127.0.0.1:44861/botBOT_TOKEN/getMe": EOF
+2026/12/25 10:01:25 telegram: Execution error getMe: request call: http do request: Post "http://127.0.0.1:35207/botBOT_TOKEN/getMe": EOF
+--- FAIL: TestSetCommands (0.00s)
+    telegram_test.go:167: menu must have 12 commands, got [{Command:menu Description:Show menu IsEphemeral:false} {Command:init Description:Set up your profile IsEphemeral:false} {Command:settings Description:Configure bot (model, access, language) IsEphemeral:false} {Command:clear Description:Clear history and goal IsEphemeral:false} {Command:token Description:Show token usage IsEphemeral:false} {Command:compact Description:Summarize conversation history now IsEphemeral:false} {Command:stop Description:Stop the running task IsEphemeral:false} {Command:model Description:List or switch AI model IsEphemeral:false} {Command:goal Description:Show, set, pause, resume, or clear goal IsEphemeral:false} {Command:sched Description:List scheduled jobs IsEphemeral:false} {Command:mcp Description:Manage MCP servers IsEphemeral:false} {Command:skills Description:List installed skills IsEphemeral:false} {Command:update Description:Check/update PURU version IsEphemeral:false}]
+FAIL
+FAIL	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.052s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.044s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/update	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.015s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.012s
+FAIL
