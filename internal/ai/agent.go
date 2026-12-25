@@ -342,6 +342,13 @@ type requestAgent struct {
 	lastReasoning    string
 	consumedInjected []string
 	needsCompaction  bool
+
+	// Measured-anchor token counting (OpenCode-style): when the provider
+	// reports prompt/input tokens, use them as the ground-truth anchor and
+	// only estimate the delta of messages added since that measurement.
+	// Falls back to pure estimation when usage is unavailable.
+	anchorPromptTokens int
+	anchorEstimate     int
 }
 
 func newRequestAgent(model llms.Model, system string, history []*messages.Message, toolMap map[string]*Tool, protocol *toolProtocol, temperature float64, loopDelay time.Duration, chatKey int64, tokenLimit int) *requestAgent {
@@ -395,6 +402,30 @@ func estimateMessageContentTokens(msgs []llms.MessageContent) int {
 	return total
 }
 
+// contextTokens returns the best available context-size estimate for msgList.
+// It uses the provider-reported prompt/input token count as a measured anchor
+// and adds only the estimated delta of messages added since that measurement
+// (OpenCode-style). When no usage anchor exists, it falls back to pure
+// estimation. This keeps compaction triggers accurate across SSE/streaming and
+// non-stream JSON responses alike.
+func (ra *requestAgent) contextTokens(msgList []llms.MessageContent) int {
+	est := estimateMessageContentTokens(msgList)
+	if ra.anchorPromptTokens <= 0 {
+		return est
+	}
+	delta := est - ra.anchorEstimate
+	if delta < 0 {
+		delta = 0
+	}
+	measured := ra.anchorPromptTokens + delta
+	// Trust the larger signal so we never miss compaction when the estimate
+	// grows (e.g. after context mutation not reflected in the anchor).
+	if est > measured {
+		return est
+	}
+	return measured
+}
+
 func (ra *requestAgent) Plan(
 	ctx context.Context,
 	intermediateSteps []schema.AgentStep,
@@ -445,7 +476,7 @@ func (ra *requestAgent) Plan(
 		}
 	}
 
-	if ra.tokenLimit > 0 && estimateMessageContentTokens(msgList) >= ra.tokenLimit {
+	if ra.tokenLimit > 0 && ra.contextTokens(msgList) >= ra.tokenLimit {
 		ra.needsCompaction = true
 		return nil, &schema.AgentFinish{ReturnValues: map[string]any{"output": ""}}, nil
 	}
@@ -501,6 +532,14 @@ func (ra *requestAgent) Plan(
 		}
 		ra.totalTokens += usageFromChoices(r)
 		ra.lastUsage = lastUsageFrom(r)
+		promptTokens := ra.lastUsage.InputTokens
+		if promptTokens <= 0 && ra.lastUsage.TotalTokens > 0 && ra.lastUsage.OutputTokens > 0 {
+			promptTokens = ra.lastUsage.TotalTokens - ra.lastUsage.OutputTokens
+		}
+		if promptTokens > 0 {
+			ra.anchorPromptTokens = promptTokens
+			ra.anchorEstimate = estimateMessageContentTokens(mlist)
+		}
 		return r, nil
 	}
 
