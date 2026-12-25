@@ -77,7 +77,12 @@ func buildScheduleTool(a *Agent, opts *ProcessOptions, mk func(string, func(cont
 			chatID := int64(0)
 			userID := int64(0)
 			if opts != nil {
-				chatID = opts.ChatID
+				// Schedules are chat-scoped: in a group the job belongs to the
+				// group chat (DeliveryChatID), not the requesting user.
+				chatID = opts.DeliveryChatID
+				if chatID == 0 {
+					chatID = opts.ChatID
+				}
 				if opts.User != nil {
 					userID = opts.User.ID
 				}

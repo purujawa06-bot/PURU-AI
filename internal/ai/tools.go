@@ -263,10 +263,17 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 				if name == "" {
 					name = filepath.Base(abs)
 				}
-				if err := a.Telegram.SendFile(ctx, opts.ChatID, name, b, argStr(args, "caption")); err != nil {
+				// ChatID is the user/session key, not the destination chat:
+				// in a group the file must go to DeliveryChatID (the group),
+				// not to the user's private chat.
+				destChatID := opts.DeliveryChatID
+				if destChatID == 0 {
+					destChatID = opts.ChatID
+				}
+				if err := a.Telegram.SendFile(ctx, destChatID, name, b, argStr(args, "caption")); err != nil {
 					return errVal("telegram_sendfile", err)
 				}
-				return okResult("telegram_sendfile", map[string]any{"path": path, "filename": name, "bytes": len(b)}), nil
+				return okResult("telegram_sendfile", map[string]any{"path": path, "filename": name, "bytes": len(b), "chat_id": destChatID}), nil
 			}),
 		"telegram_getuser": mk("telegram_getuser",
 			func(ctx context.Context, args map[string]any) (any, error) {

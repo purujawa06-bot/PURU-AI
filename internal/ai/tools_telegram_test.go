@@ -103,6 +103,31 @@ func TestTelegramSendFile(t *testing.T) {
 	}
 }
 
+func TestTelegramSendFileGroupChat(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "doc.txt"), []byte("isi file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := testAgent(ws)
+	sender := &fakeSender{}
+	a.Telegram = sender
+	// ChatID is the user/session key (111); in a group the delivery target
+	// is DeliveryChatID (-222), not the user's private chat.
+	opts := &ProcessOptions{ChatID: 111, DeliveryChatID: -222, User: &TelegramUser{ID: 111}}
+	tools := BuildTools(a, opts)
+	r, _ := tools["telegram_sendfile"].Run(context.Background(), map[string]any{"path": filepath.Join(ws, "doc.txt")})
+	m, _ := r.(map[string]any)
+	if m["ok"] != true {
+		t.Fatalf("sendfile failed: %v", r)
+	}
+	if sender.chatID != -222 {
+		t.Fatalf("group sendfile went to chat %d, want group -222", sender.chatID)
+	}
+	if m["chat_id"] != int64(-222) {
+		t.Fatalf("result chat_id = %v, want -222", m["chat_id"])
+	}
+}
+
 func TestOnToolHookFires(t *testing.T) {
 	a := testAgent(t.TempDir())
 	var calls []string
