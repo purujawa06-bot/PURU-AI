@@ -39,7 +39,7 @@ type TelegramClient interface {
 const maxSendFileBytes = 20 << 20
 
 // BuildTools returns 12 tools by default: file tools (read_file, write_file,
-// list_dir, edit_file, edit_file_by_line, append_file) + run_shell_command +
+// list_dir, edit_file, append_file, grep) + run_shell_command +
 // Telegram tools (telegram_sendfile, telegram_getuser) + get_env + web_fetch +
 // manage_schedule. web_search (third-party, opt-in: Google AI Studio with
 // googleSearch grounding and/or Exa) is added as the 13th tool only when at
@@ -122,6 +122,9 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 				if !ok {
 					return errVal("edit_file", outputErr("edit_file.new_required"))
 				}
+				if oldText == newText {
+					return errVal("edit_file", outputErr("edit_file.same"))
+				}
 				path := argStr(args, "path")
 				if mcpProtectedPath(path, mcpConfigPath) {
 					return errVal("edit_file", outputErr("mcp.config_write_blocked", path))
@@ -131,22 +134,17 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 				}
 				return okResult("edit_file", map[string]any{"path": path}), nil
 			}),
-		"edit_file_by_line": mk("edit_file_by_line",
+		"grep": mk("grep",
 			func(ctx context.Context, args map[string]any) (any, error) {
-				content, ok := args["content"].(string)
-				if !ok {
-					return errVal("edit_file_by_line", outputErr("fs.content_required"))
+				caseSensitive := true
+				if _, ok := args["case_sensitive"]; ok {
+					caseSensitive = argBool(args, "case_sensitive")
 				}
-				path := argStr(args, "path")
-				if mcpProtectedPath(path, mcpConfigPath) {
-					return errVal("edit_file_by_line", outputErr("mcp.config_write_blocked", path))
+				res, err := grepLocal(ctx, ws, restrict, argStr(args, "path"), argStr(args, "pattern"), argStr(args, "include"), argBool(args, "literal"), caseSensitive, int(argInt(args, "limit")))
+				if err != nil {
+					return errVal("grep", err)
 				}
-				start := argInt(args, "start_line")
-				end := argInt(args, "end_line")
-				if err := editLocalFileByLine(ws, restrict, path, start, end, content); err != nil {
-					return errVal("edit_file_by_line", err)
-				}
-				return okResult("edit_file_by_line", map[string]any{"path": path, "start_line": start, "end_line": end}), nil
+				return okResult("grep", res), nil
 			}),
 		"append_file": mk("append_file",
 			func(ctx context.Context, args map[string]any) (any, error) {

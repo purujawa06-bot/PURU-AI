@@ -4,7 +4,8 @@
 // Config.RestrictWorkspace is true) — declarations mirror picoclaw:
 //   - read_file (path, start_line, length), write_file (path, content, overwrite),
 //     list_dir (path), edit_file (path, old_string, new_string),
-//     edit_file_by_line (path, start_line, end_line, content),
+//     append_file (path, content), grep (pattern, path, include, literal,
+//     case_sensitive, limit),
 //     run_shell_command (action
 //     wajib: run/list/poll/read/kill; command, sessionId, background, cwd,
 //     timeout opsional)
@@ -16,9 +17,13 @@ package ai
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -173,46 +178,245 @@ func editLocalFile(workspace string, restrict bool, p, oldStr, newStr string) er
 	return outputErr("edit_file.old_missing", p)
 }
 
-func editLocalFileByLine(workspace string, restrict bool, p string, startLine, endLine int64, content string) error {
-	abs, err := resolvePath(workspace, restrict, p)
-	if err != nil {
-		return err
+const (
+	grepDefaultLimit     = 100
+	grepMaxLimit         = 1000
+	grepMaxFileBytes     = 1_000_000
+	grepLinePreviewRunes = 500
+)
+
+var errGrepLimitReached = errors.New("grep limit reached")
+
+// grepLocal searches files under p (a file, or a directory recursively;
+// empty path = workspace root) for pattern, OpenCode grep parity: regex by
+// default, literal text when literal is true, optional glob include filter,
+// returns matching paths, line numbers, and line previews.
+func grepLocal(ctx context.Context, workspace string, restrict bool, p, pattern, include string, literal, caseSensitive bool, limit int) (map[string]any, error) {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" {
+		return nil, outputErr("grep.pattern_required")
 	}
-	b, err := os.ReadFile(abs)
-	if err != nil {
-		return outputErr("edit_file.read_failed", p, err)
+	if limit <= 0 {
+		limit = grepDefaultLimit
 	}
-	s := string(b)
-	hasNL := strings.HasSuffix(s, "\n")
-	var lines []string
-	if s == "" {
-		lines = []string{}
+	if limit > grepMaxLimit {
+		limit = grepMaxLimit
+	}
+	expr := pattern
+	if literal {
+		expr = regexp.QuoteMeta(pattern)
+	}
+	if !caseSensitive {
+		expr = "(?i)" + expr
+	}
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		return nil, outputErr("grep.invalid_regex", err)
+	}
+
+	root := filepath.Clean(workspace)
+	displayPath := workspace
+	if strings.TrimSpace(p) != "" {
+		abs, err := resolvePath(workspace, restrict, p)
+		if err != nil {
+			return nil, err
+		}
+		root = abs
+		displayPath = p
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, outputErr("grep.path_not_found", displayPath)
+		}
+		return nil, outputErr("grep.stat_failed", err)
+	}
+
+	matches := []map[string]any{}
+	filesScanned := 0
+	truncated := false
+
+	scanFile := func(abs string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		st, err := os.Stat(abs)
+		if err != nil || st.IsDir() || st.Size() > grepMaxFileBytes {
+			return nil
+		}
+		if include != "" && !grepIncludeMatch(abs, root, include) {
+			return nil
+		}
+		f, err := os.Open(abs)
+		if err != nil {
+			return nil
+		}
+		defer f.Close()
+		filesScanned++
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 64*1024), 1024*1024)
+		lineNo := 0
+		for sc.Scan() {
+			lineNo++
+			line := sc.Text()
+			if strings.ContainsRune(line, 0) {
+				continue
+			}
+			loc := re.FindStringIndex(line)
+			if loc == nil {
+				continue
+			}
+			if len(matches) >= limit {
+				truncated = true
+				return errGrepLimitReached
+			}
+			matches = append(matches, map[string]any{
+				"path": abs,
+				"line": lineNo,
+				"text": grepLinePreview(line, loc),
+			})
+		}
+		return nil
+	}
+
+	var walkErr error
+	if !info.IsDir() {
+		walkErr = scanFile(root)
 	} else {
-		lines = strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+		var walk func(dir string) error
+		walk = func(dir string) error {
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				return nil
+			}
+			for _, e := range entries {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				full := filepath.Join(dir, e.Name())
+				if e.IsDir() {
+					if skipGrepDir(e.Name()) {
+						continue
+					}
+					if err := walk(full); err != nil {
+						return err
+					}
+					continue
+				}
+				if err := scanFile(full); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		walkErr = walk(root)
 	}
-	if startLine <= 0 {
-		return outputErr("edit_file_by_line.start_min")
+	if walkErr != nil && !errors.Is(walkErr, errGrepLimitReached) {
+		return nil, walkErr
 	}
-	if endLine == 0 {
-		endLine = startLine
+
+	return map[string]any{
+		"path":          displayPath,
+		"pattern":       pattern,
+		"matches":       matches,
+		"total":         len(matches),
+		"truncated":     truncated,
+		"files_scanned": filesScanned,
+	}, nil
+}
+
+func skipGrepDir(name string) bool {
+	if strings.HasPrefix(name, ".") {
+		return true
 	}
-	if endLine < startLine {
-		return outputErr("edit_file_by_line.end_first", endLine, startLine)
+	switch name {
+	case "node_modules", "vendor", "dist", "build", "target", "__pycache__":
+		return true
 	}
-	if startLine > int64(len(lines)) || endLine > int64(len(lines)) {
-		return outputErr("edit_file_by_line.out_of_bounds", startLine, endLine, len(lines))
+	return false
+}
+
+// grepIncludeMatch reports whether abs passes the include glob filter.
+// Supports one level of {a,b} alternation and a leading "**/" prefix.
+func grepIncludeMatch(abs, root, include string) bool {
+	rel, err := filepath.Rel(root, abs)
+	if err != nil {
+		rel = abs
 	}
-	var rep []string
-	if content != "" {
-		rep = strings.Split(strings.TrimSuffix(content, "\n"), "\n")
+	rel = filepath.ToSlash(rel)
+	base := filepath.Base(abs)
+	for _, pat := range expandBraces(strings.TrimSpace(include)) {
+		pat = filepath.ToSlash(strings.TrimSpace(pat))
+		if pat == "" {
+			continue
+		}
+		if !strings.Contains(pat, "/") {
+			if ok, _ := path.Match(pat, base); ok {
+				return true
+			}
+			continue
+		}
+		if ok, _ := path.Match(pat, rel); ok {
+			return true
+		}
+		if strings.HasPrefix(pat, "**/") {
+			rest := pat[3:]
+			if ok, _ := path.Match(rest, base); ok {
+				return true
+			}
+			if ok, _ := path.Match(rest, rel); ok {
+				return true
+			}
+		}
 	}
-	s1, e1 := int(startLine-1), int(endLine)
-	newLines := append(append(append([]string{}, lines[:s1]...), rep...), lines[e1:]...)
-	out := strings.Join(newLines, "\n")
-	if hasNL && len(newLines) > 0 {
-		out += "\n"
+	return false
+}
+
+func expandBraces(s string) []string {
+	i := strings.Index(s, "{")
+	if i < 0 {
+		return []string{s}
 	}
-	return os.WriteFile(abs, []byte(out), 0o644)
+	j := strings.Index(s[i:], "}")
+	if j < 0 {
+		return []string{s}
+	}
+	j += i
+	alts := strings.Split(s[i+1:j], ",")
+	var out []string
+	for _, alt := range alts {
+		out = append(out, expandBraces(s[:i]+alt+s[j+1:])...)
+	}
+	return out
+}
+
+// grepLinePreview windows long lines around their first match.
+func grepLinePreview(line string, loc []int) string {
+	r := []rune(line)
+	if len(r) <= grepLinePreviewRunes {
+		return line
+	}
+	matchStart := len([]rune(line[:loc[0]]))
+	start := matchStart - 200
+	if start < 0 {
+		start = 0
+	}
+	end := start + grepLinePreviewRunes
+	if end > len(r) {
+		end = len(r)
+		start = end - grepLinePreviewRunes
+		if start < 0 {
+			start = 0
+		}
+	}
+	out := string(r[start:end])
+	if start > 0 {
+		out = "…" + out
+	}
+	if end < len(r) {
+		out += "…"
+	}
+	return out
 }
 
 // readLocalFile reads path with line pagination and returns structured content.

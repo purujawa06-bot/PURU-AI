@@ -1,7 +1,7 @@
 // Package ai implements the lightweight local tool-calling agent.
 //
 // Single model from config.json, 12 tools by default (read_file, write_file,
-// list_dir, edit_file, edit_file_by_line, append_file, run_shell_command,
+// list_dir, edit_file, append_file, grep, run_shell_command,
 // telegram_sendfile, telegram_getuser, get_env, web_fetch, manage_schedule)
 // plus opt-in web_search (13th, only when at least one web_search provider
 // is ready in config.json), no

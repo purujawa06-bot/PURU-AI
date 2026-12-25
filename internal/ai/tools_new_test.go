@@ -58,7 +58,7 @@ func TestToolCount(t *testing.T) {
 	if len(tools) != 12 {
 		t.Fatalf("tools = %d, want exactly 12 (web_search opt-in)", len(tools))
 	}
-	for _, n := range []string{"read_file", "write_file", "list_dir", "edit_file", "edit_file_by_line", "append_file", "run_shell_command", "telegram_sendfile", "telegram_getuser", "get_env", "web_fetch", "manage_schedule"} {
+	for _, n := range []string{"read_file", "write_file", "list_dir", "edit_file", "append_file", "grep", "run_shell_command", "telegram_sendfile", "telegram_getuser", "get_env", "web_fetch", "manage_schedule"} {
 		if tools[n] == nil {
 			t.Fatalf("tool %s missing", n)
 		}
@@ -91,7 +91,7 @@ func TestPicoclawParamDeclarations(t *testing.T) {
 		"write_file":        {"path", "content", "overwrite"},
 		"list_dir":          {"path"},
 		"edit_file":         {"path", "old_string", "new_string"},
-		"edit_file_by_line": {"path", "start_line", "end_line", "content"},
+		"grep":              {"pattern", "path", "include", "literal", "case_sensitive", "limit"},
 		"append_file":       {"path", "content"},
 		"run_shell_command": {"action", "command", "sessionId", "background", "cwd", "timeout"},
 	}
@@ -100,7 +100,7 @@ func TestPicoclawParamDeclarations(t *testing.T) {
 		"write_file":        {"path", "content"},
 		"list_dir":          {"path"},
 		"edit_file":         {"path", "old_string", "new_string"},
-		"edit_file_by_line": {"path", "start_line", "content"},
+		"grep":              {"pattern"},
 		"append_file":       {"path", "content"},
 		"run_shell_command": {"action"},
 	}
@@ -170,6 +170,55 @@ func TestWorkspaceJail(t *testing.T) {
 	wo, _ := tools["edit_file"].Run(ctx, map[string]any{"path": filepath.Join(ws, "..", "out.txt"), "old_string": "x", "new_string": "y"})
 	if resultMap(t, wo)["ok"] != false {
 		t.Fatalf("escape edit must fail: %v", wo)
+	}
+}
+
+func TestGrepTool(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "sub", "a.go"), []byte("package x\nfunc Hello() {}\nHELLO\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "sub", "b.txt"), []byte("hello text\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tools := BuildTools(testAgent(ws), nil)
+	ctx := context.Background()
+
+	// Case-insensitive + include glob: only a.go matches, lines 2 and 3.
+	res, _ := tools["grep"].Run(ctx, map[string]any{
+		"pattern": "hello", "path": ws, "include": "*.go", "case_sensitive": false,
+	})
+	m := resultMap(t, res)
+	if m["ok"] != true {
+		t.Fatalf("grep failed: %v", res)
+	}
+	if m["total"] != 2 {
+		t.Fatalf("grep total = %v, want 2 (%v)", m["total"], res)
+	}
+	matches, _ := m["matches"].([]map[string]any)
+	if len(matches) != 2 || matches[0]["line"] != 2 || !strings.HasSuffix(matches[0]["path"].(string), "a.go") {
+		t.Fatalf("grep first match = %v", matches)
+	}
+
+	// Literal mode treats regex metacharacters as text.
+	res, _ = tools["grep"].Run(ctx, map[string]any{
+		"pattern": "func Hello() {}", "path": ws, "literal": true,
+	})
+	if m := resultMap(t, res); m["ok"] != true || m["total"] != 1 {
+		t.Fatalf("literal grep = %v", res)
+	}
+
+	// Invalid regex and outside-workspace paths fail closed.
+	res, _ = tools["grep"].Run(ctx, map[string]any{"pattern": "[", "path": ws})
+	if resultMap(t, res)["ok"] != false {
+		t.Fatalf("invalid regex must fail: %v", res)
+	}
+	res, _ = tools["grep"].Run(ctx, map[string]any{"pattern": "x", "path": "/etc"})
+	if resultMap(t, res)["ok"] != false {
+		t.Fatalf("outside-workspace grep must fail: %v", res)
 	}
 }
 
