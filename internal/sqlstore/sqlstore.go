@@ -1,10 +1,14 @@
 // Package sqlstore provides the shared SQLite backbone for PURU's runtime
 // state (session history, goal/profile/model state, MCP config, schedules).
 //
-// Safety: WAL journaling + synchronous=FULL + busy_timeout, single-writer
-// connection pool, and transactional upserts replace the previous
-// tmp-file+rename writes. Legacy JSON/TXT stores are migrated automatically
-// on first use (files renamed to *.migrated, never deleted silently).
+// Safety: rollback-journal DELETE mode + synchronous=FULL + busy_timeout,
+// single-writer connection pool, and transactional upserts replace the
+// previous tmp-file+rename writes. DELETE (not WAL) is deliberate: with a
+// single writer connection there are no concurrent readers to serve, and
+// avoiding persistent -wal/-shm sidecars keeps TempDir cleanup race-free
+// when a store is opened inside a test temp dir. Legacy JSON/TXT stores
+// are migrated automatically on first use (files renamed to *.migrated,
+// never deleted silently).
 //
 // Open is cached by absolute path: stores are recreated frequently (and
 // tests point HOME at a fresh temp dir), so the same *sql.DB handle is
@@ -57,7 +61,7 @@ func Open(path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("create sqlite dir: %w", err)
 	}
 	dsnPath := strings.ReplaceAll(abs, "\\", "/") // Windows-safe DSN path
-	dsn := "file:" + dsnPath + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=foreign_keys(ON)"
+	dsn := "file:" + dsnPath + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)&_pragma=foreign_keys(ON)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %s: %w", abs, err)
