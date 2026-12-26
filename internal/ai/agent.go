@@ -305,6 +305,18 @@ func toFunctionDefinitions(toolMap map[string]*Tool) []llms.FunctionDefinition {
 	return out
 }
 
+// marshalFunctionDefinitions renders function definitions in the wire shape
+// the OpenAI-compatible provider sends ({"type":"function","function":{...}})
+// so token counting measures the same JSON the provider tokenizes.
+func marshalFunctionDefinitions(fns []llms.FunctionDefinition) string {
+	wire := make([]map[string]any, 0, len(fns))
+	for _, fn := range fns {
+		wire = append(wire, map[string]any{"type": "function", "function": fn})
+	}
+	b, _ := json.Marshal(wire)
+	return string(b)
+}
+
 func sanitizeParams(p map[string]any) map[string]any {
 	if p == nil {
 		p = map[string]any{}
@@ -349,6 +361,12 @@ type requestAgent struct {
 	// Falls back to pure estimation when usage is unavailable.
 	anchorPromptTokens int
 	anchorEstimate     int
+
+	// toolTokens is the estimated size of the native function definitions
+	// sent with every call (0 in text-protocol modes, where the tool
+	// descriptions already ride inside the system prompt). The provider's
+	// prompt-token anchor includes them, so estimates must too.
+	toolTokens int
 }
 
 func newRequestAgent(model llms.Model, system string, history []*messages.Message, toolMap map[string]*Tool, protocol *toolProtocol, temperature float64, loopDelay time.Duration, chatKey int64, tokenLimit int) *requestAgent {
@@ -356,11 +374,17 @@ func newRequestAgent(model llms.Model, system string, history []*messages.Messag
 	if conv == nil {
 		conv = []llms.ChatMessage{}
 	}
+	functions := toFunctionDefinitions(toolMap)
+	toolTokens := 0
+	if protocol == nil && len(functions) > 0 {
+		toolTokens = tokens.Count(marshalFunctionDefinitions(functions))
+	}
 	return &requestAgent{
 		llm:         model,
 		system:      system,
 		tools:       wrapTools(toolMap),
-		functions:   toFunctionDefinitions(toolMap),
+		functions:   functions,
+		toolTokens:  toolTokens,
 		temperature: temperature,
 		history:     conv,
 		loopDelay:   loopDelay,
@@ -386,11 +410,14 @@ func estimateMessageContentTokens(msgs []llms.MessageContent) int {
 			case llms.TextContent:
 				total += tokens.Count(v.Text)
 			case llms.ToolCall:
+				total += tokens.Count(v.ID)
 				if v.FunctionCall != nil {
 					total += tokens.Count(v.FunctionCall.Name)
 					total += tokens.Count(v.FunctionCall.Arguments)
 				}
 			case llms.ToolCallResponse:
+				total += tokens.Count(v.ToolCallID)
+				total += tokens.Count(v.Name)
 				total += tokens.Count(v.Content)
 			default:
 				if b, err := json.Marshal(v); err == nil {
@@ -406,10 +433,11 @@ func estimateMessageContentTokens(msgs []llms.MessageContent) int {
 // It uses the provider-reported prompt/input token count as a measured anchor
 // and adds only the estimated delta of messages added since that measurement
 // (OpenCode-style). When no usage anchor exists, it falls back to pure
-// estimation. This keeps compaction triggers accurate across SSE/streaming and
-// non-stream JSON responses alike.
+// estimation. Native tool definitions are always included: the provider
+// tokenizes them with every call, and so must we. This keeps compaction
+// triggers accurate across SSE/streaming and non-stream JSON responses alike.
 func (ra *requestAgent) contextTokens(msgList []llms.MessageContent) int {
-	est := estimateMessageContentTokens(msgList)
+	est := estimateMessageContentTokens(msgList) + ra.toolTokens
 	if ra.anchorPromptTokens <= 0 {
 		return est
 	}
@@ -538,7 +566,7 @@ func (ra *requestAgent) Plan(
 		}
 		if promptTokens > 0 {
 			ra.anchorPromptTokens = promptTokens
-			ra.anchorEstimate = estimateMessageContentTokens(mlist)
+			ra.anchorEstimate = estimateMessageContentTokens(mlist) + ra.toolTokens
 		}
 		return r, nil
 	}
@@ -776,6 +804,29 @@ func (a *Agent) ToolProtocolPrompt(opts *ProcessOptions) string {
 		return ""
 	}
 	return p.SystemPrompt()
+}
+
+// ToolDefinitionsJSON returns the marshaled native tool definitions for the
+// given request, or empty string in text-protocol modes. Used for token
+// accounting: in native mode the definitions ride alongside the messages on
+// every call and the provider bills tokens for them; in puru/morph mode the
+// protocol prompt (see ToolProtocolPrompt) already carries them.
+func (a *Agent) ToolDefinitionsJSON(opts *ProcessOptions) string {
+	if a == nil {
+		return ""
+	}
+	toolMap, err := a.toolsFor(opts)
+	if err != nil || len(toolMap) == 0 {
+		return ""
+	}
+	if a.toolProtocolFor(opts, toolMap) != nil {
+		return ""
+	}
+	fns := toFunctionDefinitions(toolMap)
+	if len(fns) == 0 {
+		return ""
+	}
+	return marshalFunctionDefinitions(fns)
 }
 
 func (a *Agent) runOnce(ctx context.Context, system string, history []*messages.Message, userText string, opts *ProcessOptions, toolMap map[string]*Tool, protocol *toolProtocol) (*runResult, error) {

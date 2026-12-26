@@ -11,7 +11,7 @@
       {
         "name": "gpt-4o-mini",
         "model": "gpt-4o-mini",
-        "context_window": 128000
+        "context_window": 100000
       },
       {
         "name": "gpt-4o",

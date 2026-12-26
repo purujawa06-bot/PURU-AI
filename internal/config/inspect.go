@@ -810,7 +810,7 @@ func migrateLegacyHistoryLimit(root map[string]json.RawMessage) (json.RawMessage
 	}
 	compactAt := DefaultCompactAtPercent
 	if limit > 0 {
-		// Migrate using assumed 40k window to keep legacy intent.
+		// Migrate using assumed 100k window to keep legacy intent.
 		compactAt = (limit*100 + DefaultAssumedContextWindow/2) / DefaultAssumedContextWindow
 		if compactAt < 1 {
 			compactAt = 1

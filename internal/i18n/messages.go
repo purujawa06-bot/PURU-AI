@@ -260,7 +260,7 @@ var english = Messages{
 	},
 	TokenRemaining:   func(left string) string { return "<b>Remaining before compaction:</b> <code>" + left + "</code>" },
 	TokenAssumed:     "assumed",
-	TokenNoAutoLimit: "📊 <b>Token Usage</b>\n<b>Auto-compaction:</b> <i>off for this model (context window unknown)</i>\nUse <code>/compact</code> to compact manually, or set context_window in config.",
+	TokenNoAutoLimit: "📊 <b>Token Usage</b>\n<b>Auto-compaction:</b> <i>off (compaction.auto disabled)</i>\nUse <code>/compact</code> to compact manually, or enable compaction.auto in config.",
 	CompactNone:      "Nothing to compact yet — no conversation history.",
 	CompactDone: func(tokens int) string {
 		return "🗜️ <b>Compacted.</b> History is now ~" + fmt.Sprintf("%d", tokens) + " tokens."
@@ -496,7 +496,7 @@ var indonesian = Messages{
 	},
 	TokenRemaining:   func(left string) string { return "<b>Sisa sebelum ringkas:</b> <code>" + left + "</code>" },
 	TokenAssumed:     "asumsi",
-	TokenNoAutoLimit: "📊 <b>Penggunaan Token</b>\n<b>Ringkas otomatis:</b> <i>nonaktif untuk model ini (jendela konteks tidak diketahui)</i>\nGunakan <code>/compact</code> untuk ringkas manual, atau atur context_window di config.",
+	TokenNoAutoLimit: "📊 <b>Penggunaan Token</b>\n<b>Ringkas otomatis:</b> <i>nonaktif (compaction.auto mati)</i>\nGunakan <code>/compact</code> untuk ringkas manual, atau aktifkan compaction.auto di config.",
 	CompactNone:      "Belum ada yang bisa diringkas — riwayat percakapan kosong.",
 	CompactDone: func(tokens int) string {
 		return "🗜️ <b>Diringkas.</b> Riwayat sekarang ~" + fmt.Sprintf("%d", tokens) + " token."

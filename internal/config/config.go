@@ -29,19 +29,30 @@ const (
 )
 
 const (
-	DefaultMaxIterations        = 500
-	DefaultHistoryTokLimit      = 30000 // legacy fallback when compaction is unset
-	DefaultCompactAtPercent     = 75
-	DefaultKeepPercent          = 10
-	DefaultAssumedContextWindow = 40000
+	DefaultMaxIterations    = 500
+	DefaultHistoryTokLimit  = 30000 // legacy fallback when compaction is unset
+	DefaultCompactAtPercent = 75
+	DefaultKeepPercent      = 10
+	// DefaultAssumedContextWindow is the assumed context window for models
+	// without an explicit context_window: 100k tokens.
+	DefaultAssumedContextWindow = 100000
 	// OpenCode-style compaction defaults: trigger at window-buffer, buffer is
 	// max(buffer_percent, buffer_min_tokens guarded), keep a fixed recent tail.
 	DefaultCompactionBufferPercent   = 15.0
 	DefaultCompactionBufferMinTokens = 16000
 	DefaultCompactionKeepTokens      = 15000
-	DefaultUnknownCompactionWindow   = 200000
-	DefaultExecTimeoutSec            = 60
-	MaxExecTimeoutSec                = 300
+	// DefaultUnknownCompactionWindow is the window assumed for summarizer
+	// input budgeting when the model's window is unknown; aligned with the
+	// 100k assumed default so triggers and summaries share one basis.
+	DefaultUnknownCompactionWindow = 100000
+	// Injected workspace-file compaction: AGENTS.md, SOUL.md, USER.md and
+	// memory/MEMORY.md are injected into every system prompt. Past the
+	// trigger size a background AI rewrite condenses the file toward the
+	// target size (original kept as <file>.bak).
+	DefaultWorkspaceFileTriggerTokens = 4000
+	DefaultWorkspaceFileTargetTokens  = 2000
+	DefaultExecTimeoutSec             = 60
+	MaxExecTimeoutSec                 = 300
 	// DefaultHealthHost/Port: HTTP health check only (GET /health).
 	DefaultHealthHost = "0.0.0.0"
 	DefaultHealthPort = 8080
@@ -1097,12 +1108,12 @@ func (c *Config) EffectiveHistoryTokenBudget() int {
 // EffectiveHistoryTokenBudgetFor returns the compaction trigger budget for a model.
 //
 // Legacy percent configs (CompactionSettings.Legacy) keep the old behavior:
-// percent of EffectiveContextWindowFor (assumed 40k when unknown). Legacy
+// percent of EffectiveContextWindowFor (assumed 100k when unknown). Legacy
 // configs without a compaction block keep history_token_limit (capped by
 // 75% of a known window). New/default mode (including no compaction block
-// with history_token_limit == 0): auto=false -> 0; unknown window -> 0 (no
-// auto compaction; overflow recovery is handled by callers); known window
-// -> window - reserve (see compactionReserve).
+// with history_token_limit == 0): auto=false -> 0; otherwise the effective
+// window (explicit context_window, or the assumed 100k default when unknown)
+// minus the compaction reserve (see compactionReserve).
 func (c *Config) EffectiveHistoryTokenBudgetFor(model string) int {
 	if c == nil {
 		return (DefaultAssumedContextWindow * DefaultCompactAtPercent) / 100
@@ -1133,22 +1144,14 @@ func (c *Config) EffectiveHistoryTokenBudgetFor(model string) int {
 			}
 			return limit
 		}
-		known, ok := c.KnownContextWindowFor(model)
-		if !ok {
-			return 0
-		}
-		ceiling := known - compactionReserve(known, settings, nil)
+		ceiling := window - compactionReserve(window, settings, nil)
 		if ceiling <= 0 {
 			return 0
 		}
 		return ceiling
 	}
 
-	known, ok := c.KnownContextWindowFor(model)
-	if !ok {
-		return 0
-	}
-	ceiling := known - compactionReserve(known, settings, c.Compaction)
+	ceiling := window - compactionReserve(window, settings, c.Compaction)
 	if ceiling <= 0 {
 		return 0
 	}
@@ -1159,7 +1162,7 @@ func (c *Config) EffectiveHistoryTokenBudgetFor(model string) int {
 // verbatim after compaction for a model.
 //
 // Legacy percent configs keep keep_percent of the effective window (assumed
-// 40k when unknown). No compaction block with history_token_limit keeps the
+// 100k when unknown). No compaction block with history_token_limit keeps the
 // old limit/5 tail clamped 4000..12000. Otherwise new mode: keep_tokens
 // (default 15000), capped at half the window for known windows — except
 // when keep_tokens is unset and keep_percent > 0, which still honors the
@@ -1227,8 +1230,8 @@ func (c *Config) EffectiveRecentTailBudgetFor(model string) int {
 // capped by EffectiveHistoryTokenBudgetFor when smaller. New mode: known
 // window -> window - buffer_min_tokens (when window <= buffer_min_tokens,
 // the trigger ceiling, or 85% of the window when that ceiling is 0);
-// unknown window -> ceiling over DefaultUnknownCompactionWindow with the
-// same buffer formula (170000 with defaults).
+// unknown window -> ceiling over DefaultUnknownCompactionWindow (100k) with
+// the same buffer formula (84000 with defaults).
 func (c *Config) EffectiveSummaryInputBudgetFor(model string) int {
 	if c == nil {
 		window := DefaultAssumedContextWindow

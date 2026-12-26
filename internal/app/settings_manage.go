@@ -88,7 +88,7 @@ func (a *App) renderPendingPrompt(p pendingSetting, alert string) (string, *tele
 	case pendingModelEntryAPIKey:
 		field, current, back = "API Key (empty = inherit)", maskSecret(modelEntryAPIKey(cfg, p.Index)), stModelPickPref+strconv.Itoa(p.Index)
 	case pendingModelEntryContext:
-		field, current, back = "Context window (tokens, 0 = default 40000)", strconv.Itoa(modelEntryContext(cfg, p.Index)), stModelPickPref+strconv.Itoa(p.Index)
+		field, current, back = fmt.Sprintf("Context window (tokens, 0 = default %d)", config.DefaultAssumedContextWindow), strconv.Itoa(modelEntryContext(cfg, p.Index)), stModelPickPref+strconv.Itoa(p.Index)
 	case pendingCompactionCompact:
 		cs := cfg.CompactionSettings()
 		field, current, back = "Compaction buffer_percent (1-99)", strconv.Itoa(int(cs.BufferPercent+0.5)), stModelCtx
@@ -133,7 +133,7 @@ func (a *App) renderPendingPrompt(p pendingSetting, alert string) (string, *tele
 	case pendingModelDraftAPIKey:
 		field, current, back = "API key (optional, empty = inherit global)", "", stDraftCancel
 	case pendingModelDraftContext:
-		field, current, back = "Context window tokens (optional, 0/empty = default 40000)", "", stDraftCancel
+		field, current, back = fmt.Sprintf("Context window tokens (optional, 0/empty = default %d)", config.DefaultAssumedContextWindow), "", stDraftCancel
 	default:
 		field, current, back = "Value", "", cbSettingsMenu
 	}
@@ -275,7 +275,7 @@ func (a *App) renderModelEntryMenu(index int) (string, *telegram.InlineKeyboard)
 	if key == "" {
 		key = "(inherit)"
 	}
-	cw := "0 (default 40000)"
+	cw := fmt.Sprintf("0 (default %d)", config.DefaultAssumedContextWindow)
 	if e.ContextWindow > 0 {
 		cw = strconv.Itoa(e.ContextWindow)
 	}
@@ -542,7 +542,7 @@ func (a *App) handleSettingsExtraCallback(ctx context.Context, cb *telegram.Call
 		case "key":
 			kind, label, current = pendingModelEntryAPIKey, "API Key (empty = inherit)", maskSecret(cfg.Model.Models[idx].APIKey)
 		case "ctx":
-			kind, label, current = pendingModelEntryContext, "Context window (tokens, 0 = default 40000)", strconv.Itoa(cfg.Model.Models[idx].ContextWindow)
+			kind, label, current = pendingModelEntryContext, fmt.Sprintf("Context window (tokens, 0 = default %d)", config.DefaultAssumedContextWindow), strconv.Itoa(cfg.Model.Models[idx].ContextWindow)
 		default:
 			return true, "", nil, "unknown field"
 		}
@@ -884,7 +884,7 @@ func (a *App) renderModelDraftConfirm(d *modelDraft) (string, *telegram.InlineKe
 	if tools == "" {
 		tools = "(inherit)"
 	}
-	cw := "default (40000)"
+	cw := fmt.Sprintf("default (%d)", config.DefaultAssumedContextWindow)
 	if d.ContextWindow > 0 {
 		cw = strconv.Itoa(d.ContextWindow)
 	}
@@ -973,7 +973,7 @@ func (a *App) maybeHandleModelDraftInput(ctx context.Context, msg *telegram.Mess
 		d.Step = modelDraftStepContext
 		a.setModelDraft(userID, d)
 		a.setPending(userID, pendingSetting{Kind: pendingModelDraftContext, ChatID: chatID, MessageID: p.MessageID})
-		return a.editDraftPrompt(ctx, msg, p, "Context window tokens (optional, 0/empty = default 40000)", "0")
+		return a.editDraftPrompt(ctx, msg, p, fmt.Sprintf("Context window tokens (optional, 0/empty = default %d)", config.DefaultAssumedContextWindow), "0")
 	case pendingModelDraftContext:
 		v := strings.TrimSpace(value)
 		if v == "" {

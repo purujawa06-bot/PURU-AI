@@ -35,10 +35,10 @@ func TestLoadDefaults(t *testing.T) {
 	if c.HistoryTokenLimit != 0 {
 		t.Errorf("HistoryTokenLimit = %d, want 0 for new canonical config", c.HistoryTokenLimit)
 	}
-	// No compaction block, no history limit, unknown window: new mode has
-	// no auto-compaction trigger (0) instead of the old assumed-40k budget.
-	if got := c.EffectiveHistoryTokenBudget(); got != 0 {
-		t.Errorf("EffectiveHistoryTokenBudget = %d, want 0 (unknown window, new mode)", got)
+	// No compaction block, no history limit, unknown window: new mode uses
+	// the assumed 100k window minus the default reserve (16k) = 84k trigger.
+	if got := c.EffectiveHistoryTokenBudget(); got != 84000 {
+		t.Errorf("EffectiveHistoryTokenBudget = %d, want 84000 (assumed 100k window, new mode)", got)
 	}
 	if !c.RestrictWorkspace && c.Workspace == "" {
 		t.Errorf("workspace default tidak diterapkan")
@@ -707,10 +707,10 @@ func TestNormalizeFileAndInspectFile(t *testing.T) {
 
 func TestCompactionPercentsDefaults(t *testing.T) {
 	// Derived from new-mode defaults (display only): compactAt =
-	// 100-15 = 85; keep = 15000 tokens as % of the assumed 40k window = 37.
+	// 100-15 = 85; keep = 15000 tokens as % of the assumed 100k window = 15.
 	c := &Config{}
 	ca, keep := c.CompactionPercents()
-	if ca != 85 || keep != 37 {
+	if ca != 85 || keep != 15 {
 		t.Fatalf("got %d/%d", ca, keep)
 	}
 }
@@ -726,13 +726,13 @@ func TestCompactionBudget128k(t *testing.T) {
 	}
 }
 
-func TestCompactionBudgetAssumed40k(t *testing.T) {
+func TestCompactionBudgetAssumed100k(t *testing.T) {
 	c := &Config{Compaction: &CompactionConfig{CompactAtPercent: 75, KeepPercent: 10}}
 	c.Model = ModelConfig{Provider: ProviderOpenAI, BaseURL: "http://m/v1", Models: []ModelEntry{{Name: "m", Model: "m"}}}
-	if got := c.EffectiveHistoryTokenBudgetFor("m"); got != 30000 {
+	if got := c.EffectiveHistoryTokenBudgetFor("m"); got != 75000 {
 		t.Fatalf("trigger=%d", got)
 	}
-	if got := c.EffectiveRecentTailBudgetFor("m"); got != 4000 {
+	if got := c.EffectiveRecentTailBudgetFor("m"); got != 10000 {
 		t.Fatalf("keep=%d", got)
 	}
 }
@@ -795,15 +795,16 @@ func TestNormalizeMigratesHistoryTokenLimit(t *testing.T) {
 		t.Fatalf("missing compaction: %s", norm)
 	}
 	// Migrated via normalizeCompactionRaw: canonical new fields derived
-	// from the legacy percents (buffer 100-75=25; keep 10% of the assumed
-	// 40k window = 4000 tokens), legacy fields dropped.
+	// from the legacy percents (compactAt = 30000 as % of the assumed 100k
+	// window = 30, so buffer 100-30=70; keep 10% of the assumed 100k
+	// window = 10000 tokens), legacy fields dropped.
 	if _, ok := comp["compact_at_percent"]; ok {
 		t.Fatalf("compact_at_percent should be dropped after normalize: %v", comp)
 	}
 	if _, ok := comp["keep_percent"]; ok {
 		t.Fatalf("keep_percent should be dropped after normalize: %v", comp)
 	}
-	if comp["auto"] != true || comp["background"] != true || comp["buffer_percent"] != float64(25) || comp["buffer_min_tokens"] != float64(16000) || comp["keep_tokens"] != float64(4000) {
+	if comp["auto"] != true || comp["background"] != true || comp["buffer_percent"] != float64(70) || comp["buffer_min_tokens"] != float64(16000) || comp["keep_tokens"] != float64(10000) {
 		t.Fatalf("compaction new fields=%v", comp)
 	}
 	norm2, err := Normalize(norm, NormalizeOptions{})

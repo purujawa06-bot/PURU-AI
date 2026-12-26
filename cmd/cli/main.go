@@ -83,7 +83,12 @@ func main() {
 
 func process(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *memory.Manager, cfg *config.Config, chatID int64, prompt string) string {
 	stored := hist.Get(chatID)
-	if limit := cfg.EffectiveHistoryTokenBudget(); limit > 0 && len(stored) > 0 && history.TokenCountFull(renderedSystemPrompt(cfg), stored) >= limit {
+	opts := &ai.ProcessOptions{ChatID: chatID, Channel: "cli"}
+	toolDefs := ""
+	if agent != nil {
+		toolDefs = agent.ToolDefinitionsJSON(opts)
+	}
+	if limit := cfg.EffectiveHistoryTokenBudget(); limit > 0 && len(stored) > 0 && history.TokenCountFullWithTools(renderedSystemPrompt(cfg, agent, opts), stored, prompt, toolDefs) >= limit {
 		cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		transcript := memory.BuildTranscript(memory.TranscriptInput{Goal: prompt, PrevSummary: memory.LatestSummaryForUser(cfg.Workspace, chatID), History: stored})
 		rel, summary, cerr := mem.CompactWithSummaryBudgetForUser(cctx, transcript, cfg.EffectiveSummaryInputBudgetFor(""), chatID)
@@ -98,7 +103,6 @@ func process(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *mem
 			fmt.Printf("(saved: %s)\n", rel)
 		}
 	}
-	opts := &ai.ProcessOptions{ChatID: chatID, Channel: "cli"}
 	if cfg.ShowToolsPreview() {
 		opts.OnTool = func(name string, args map[string]any) {
 			fmt.Printf("?? %s\n", name)
@@ -129,6 +133,7 @@ func process(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *mem
 	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
 		return compactWithBudget(ctx, msgs, 0)
 	}
+	mem.MaybeStartFileCompactionAsync(config.DefaultWorkspaceFileTriggerTokens, config.DefaultWorkspaceFileTargetTokens, nil)
 	res := agent.ProcessMessage(ctx, prompt, stored, opts)
 	var saved []*messages.Message
 	if len(res.PersistHistory) > 0 {
@@ -144,17 +149,28 @@ func process(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *mem
 // renderedSystemPrompt renders the same system prompt the agent sends so
 // token counting matches the real request context (MEMORY.md + latest
 // context/*.md summary).
-func renderedSystemPrompt(cfg *config.Config) string {
+func renderedSystemPrompt(cfg *config.Config, agent *ai.Agent, opts *ai.ProcessOptions) string {
 	mem := ""
 	if b, err := os.ReadFile(cfg.MemoryPath()); err == nil {
 		mem = string(b)
 	}
-	s, err := prompt.Build(prompt.Request{
+	req := prompt.Request{
 		Workspace: cfg.Workspace,
 		Memory:    mem,
 		Policy:    cfg.SkillsPolicy(),
 		Timezone:  cfg.EffectiveTimezone(),
-	})
+	}
+	if agent != nil {
+		req.ToolProtocol = agent.ToolProtocolPrompt(opts)
+		req.MCP = agent.MCPPromptCatalog()
+	}
+	if opts != nil {
+		req.Channel = opts.Channel
+		if opts.ChatID != 0 {
+			req.ChatID = fmt.Sprint(opts.ChatID)
+		}
+	}
+	s, err := prompt.Build(req)
 	if err != nil {
 		return ""
 	}

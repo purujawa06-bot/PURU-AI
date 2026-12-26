@@ -13,8 +13,12 @@
 //   - On summarize failure Compact returns an error and history is kept
 //     as-is (the next message retries).
 //
-// memory/MEMORY.md is NEVER touched here: it holds lasting user facts
-// (name, hobby, personal info) written by the agent itself.
+// Conversation compaction NEVER touches memory/MEMORY.md (it holds lasting
+// user facts written by the agent itself). The one exception is the separate
+// background workspace-file compaction (filecompact.go): when an injected
+// .md file (AGENTS.md, SOUL.md, USER.md, memory/MEMORY.md) grows past its
+// token trigger, an AI rewrite condenses it in the background, keeping the
+// original as <file>.bak.
 package memory
 
 import (
@@ -25,6 +29,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tmc/langchaingo/llms"
@@ -83,6 +88,16 @@ type Manager struct {
 	// Model summarizes history (retryModel: non-streaming call, 10x retry).
 	// Nil = Compact fails closed (history is kept, next message retries).
 	Model llms.Model
+
+	// Workspace-file compaction state (filecompact.go), guarded by
+	// fileCompactMu and lazily initialized: paths with a rewrite in flight,
+	// the token size at the last attempt per path (retry suppression), and
+	// a stat-signature cache so unchanged files are not re-tokenized on
+	// every check.
+	fileCompactMu     sync.Mutex
+	fileCompactActive map[string]bool
+	fileCompactTried  map[string]int
+	fileCompactSigs   map[string]fileTokenSig
 }
 
 func New(workspace string) *Manager {

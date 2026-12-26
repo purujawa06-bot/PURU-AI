@@ -678,7 +678,7 @@ func (a *App) handleCommand(ctx context.Context, msg *telegram.Message) error {
 // compaction policy.
 func tokenInfo(m i18n.Messages, used, limit, window int, assumed bool, compactAt, keep, keepBudget int) string {
 	if limit <= 0 {
-		limit = 30000
+		limit = config.DefaultAssumedContextWindow * config.DefaultCompactAtPercent / 100
 	}
 	if used < 0 {
 		used = 0
@@ -752,29 +752,56 @@ func (a *App) renderedSystemFor(chatID int64) string {
 		toolProto = a.agent.ToolProtocolPrompt(opts)
 		mcpCatalog = a.agent.MCPPromptCatalog()
 	}
-	s, err := prompt.Build(prompt.Request{
+	req := prompt.Request{
 		Workspace:    workspace,
 		Memory:       mem,
 		ToolProtocol: toolProto,
 		MCP:          mcpCatalog,
 		Policy:       a.cfg.SkillsPolicy(),
 		Timezone:     a.cfg.EffectiveTimezone(),
-	})
+	}
+	if chatID != 0 {
+		// Match the runtime session lines the agent injects so the count
+		// tracks the real request (sender line remains uncounted; it is a
+		// handful of tokens and not known at this layer).
+		req.Channel = "telegram"
+		req.ChatID = strconv.FormatInt(chatID, 10)
+	}
+	s, err := prompt.Build(req)
 	if err != nil {
 		return ""
 	}
 	return s
 }
 
+// requestTokens estimates the complete next-request context for a chat:
+// rendered system prompt (template, workspace bootstrap, skill catalog,
+// MEMORY.md, MCP catalog, runtime header) + native tool definitions +
+// stored history (checkpoints, goals, tool calls/results, reasoning) +
+// the incoming user input. This is the number compaction triggers and
+// /token compare against the effective budget.
+func (a *App) requestTokens(chatID int64, stored []*messages.Message, input string) int {
+	toolDefs := ""
+	if a.agent != nil {
+		opts := &ai.ProcessOptions{ChatID: chatID}
+		if chatID != 0 {
+			opts.Model = loadModelName(chatID)
+		}
+		toolDefs = a.agent.ToolDefinitionsJSON(opts)
+	}
+	return history.TokenCountFullWithTools(a.renderedSystemFor(chatID), stored, input, toolDefs)
+}
+
 // compactNeeded reports whether stored history hits the summarize trigger.
 // Single token-count check shared by maybeCompact and the feedback variant.
 func (a *App) compactNeeded(stored []*messages.Message) bool {
-	return a.compactNeededFor(0, stored)
+	return a.compactNeededFor(0, stored, "")
 }
 
 // compactNeededFor is the per-chat variant: the token count includes that
-// chat's runtime-active skills so compaction triggers on the real size.
-func (a *App) compactNeededFor(chatID int64, stored []*messages.Message) bool {
+// chat's runtime-active skills and the incoming message so compaction
+// triggers on the real request size.
+func (a *App) compactNeededFor(chatID int64, stored []*messages.Message, input string) bool {
 	limit := 0
 	if a.cfg != nil {
 		limit = a.cfg.EffectiveHistoryTokenBudgetFor(loadModelName(chatID))
@@ -782,7 +809,7 @@ func (a *App) compactNeededFor(chatID int64, stored []*messages.Message) bool {
 	if limit <= 0 || a.mem == nil || len(stored) == 0 {
 		return false
 	}
-	return history.TokenCountFull(a.renderedSystemFor(chatID), stored) >= limit
+	return a.requestTokens(chatID, stored, input) >= limit
 }
 
 // runCompact summarizes history into memory/context, keeps a recent token tail,
@@ -1019,7 +1046,7 @@ func (a *App) maybeStartBackgroundCompact(userID int64, stored []*messages.Messa
 	if limit <= 0 {
 		return
 	}
-	used := history.TokenCountFull(a.renderedSystemFor(userID), stored)
+	used := a.requestTokens(userID, stored, userMessage)
 	if used >= limit {
 		return
 	}
@@ -1090,6 +1117,17 @@ func (a *App) editThinking(ctx context.Context, chatID, msgID int64, text string
 	}
 }
 
+// maybeStartFileCompaction kicks background AI rewrites of oversized
+// injected workspace files (AGENTS.md/SOUL.md/USER.md/memory/MEMORY.md are
+// injected into every system prompt). Detection is stat-cached and de-duped
+// inside the memory manager, so this is cheap to call on every message.
+func (a *App) maybeStartFileCompaction(userID int64) {
+	if a == nil || a.mem == nil {
+		return
+	}
+	a.mem.MaybeStartFileCompactionAsync(config.DefaultWorkspaceFileTriggerTokens, config.DefaultWorkspaceFileTargetTokens, a.compactionModelFor(userID))
+}
+
 // maybeCompact checks the token trigger BEFORE the new prompt: when hit,
 // the model summarizes full history into memory/context/YYYY-MM-DD_HH-MM-SS.md,
 // keeps a recent token tail, and prepends a checkpoint user message to history.
@@ -1097,7 +1135,8 @@ func (a *App) editThinking(ctx context.Context, chatID, msgID int64, text string
 // userMessage supplies the pre-turn objective when no goal is active.
 func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages.Message, userMessage string) []*messages.Message {
 	a.maybeStartBackgroundCompact(userID, stored, activeGoalObjective(userID), userMessage)
-	if !a.compactNeededFor(userID, stored) {
+	a.maybeStartFileCompaction(userID)
+	if !a.compactNeededFor(userID, stored, userMessage) {
 		return stored
 	}
 	return a.runCompact(ctx, userID, stored, activeGoalObjective(userID), userMessage)
@@ -1111,7 +1150,8 @@ func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages
 // untouched without any Telegram edit.
 func (a *App) maybeCompactWithFeedback(ctx context.Context, userID int64, stored []*messages.Message, chatID, thinkingID int64, goal, userMessage string) []*messages.Message {
 	a.maybeStartBackgroundCompact(userID, stored, goal, userMessage)
-	if !a.compactNeededFor(userID, stored) {
+	a.maybeStartFileCompaction(userID)
+	if !a.compactNeededFor(userID, stored, userMessage) {
 		return stored
 	}
 	a.editThinking(ctx, chatID, thinkingID, a.msg().Compacting)

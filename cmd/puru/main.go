@@ -1187,7 +1187,12 @@ func cliKeepAfterCompact(msgs []*messages.Message, summary string, budget int, c
 
 func processChat(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *memory.Manager, cfg *config.Config, chatID int64, p string) string {
 	stored := hist.Get(chatID)
-	if limit := cfg.EffectiveHistoryTokenBudget(); limit > 0 && len(stored) > 0 && history.TokenCountFull(renderedSystemPrompt(cfg), stored) >= limit {
+	opts := &ai.ProcessOptions{ChatID: chatID, Channel: "cli", TaskGoal: p}
+	toolDefs := ""
+	if agent != nil {
+		toolDefs = agent.ToolDefinitionsJSON(opts)
+	}
+	if limit := cfg.EffectiveHistoryTokenBudget(); limit > 0 && len(stored) > 0 && history.TokenCountFullWithTools(renderedSystemPrompt(cfg, agent, opts), stored, p, toolDefs) >= limit {
 		cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		prevSummary := memory.LatestSummaryForUser(cfg.Workspace, chatID)
 		transcript := memory.BuildTranscript(memory.TranscriptInput{
@@ -1205,7 +1210,6 @@ func processChat(ctx context.Context, agent *ai.Agent, hist *history.Store, mem 
 			fmt.Printf("(saved: %s)\n", rel)
 		}
 	}
-	opts := &ai.ProcessOptions{ChatID: chatID, Channel: "cli", TaskGoal: p}
 	if cfg.ShowToolsPreview() {
 		opts.OnTool = func(name string, args map[string]any) {
 			fmt.Printf("?? %s\n", name)
@@ -1227,6 +1231,7 @@ func processChat(ctx context.Context, agent *ai.Agent, hist *history.Store, mem 
 	opts.Compact = func(ctx context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
 		return compactWithBudget(ctx, msgs, 0)
 	}
+	mem.MaybeStartFileCompactionAsync(config.DefaultWorkspaceFileTriggerTokens, config.DefaultWorkspaceFileTargetTokens, cliCompactionModel(agent, cfg))
 	res := agent.ProcessMessage(ctx, p, stored, opts)
 	var saved []*messages.Message
 	if len(res.PersistHistory) > 0 {
@@ -1239,17 +1244,28 @@ func processChat(ctx context.Context, agent *ai.Agent, hist *history.Store, mem 
 	return res.Text
 }
 
-func renderedSystemPrompt(cfg *config.Config) string {
+func renderedSystemPrompt(cfg *config.Config, agent *ai.Agent, opts *ai.ProcessOptions) string {
 	mem := ""
 	if b, err := os.ReadFile(cfg.MemoryPath()); err == nil {
 		mem = string(b)
 	}
-	s, err := prompt.Build(prompt.Request{
+	req := prompt.Request{
 		Workspace: cfg.Workspace,
 		Memory:    mem,
 		Policy:    cfg.SkillsPolicy(),
 		Timezone:  cfg.EffectiveTimezone(),
-	})
+	}
+	if agent != nil {
+		req.ToolProtocol = agent.ToolProtocolPrompt(opts)
+		req.MCP = agent.MCPPromptCatalog()
+	}
+	if opts != nil {
+		req.Channel = opts.Channel
+		if opts.ChatID != 0 {
+			req.ChatID = strconv.FormatInt(opts.ChatID, 10)
+		}
+	}
+	s, err := prompt.Build(req)
 	if err != nil {
 		return ""
 	}

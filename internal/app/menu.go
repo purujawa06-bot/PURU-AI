@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/purujawa06-bot/PURU-AI/internal/config"
 	goalpkg "github.com/purujawa06-bot/PURU-AI/internal/goal"
-	"github.com/purujawa06-bot/PURU-AI/internal/history"
 	"github.com/purujawa06-bot/PURU-AI/internal/i18n"
 	profpkg "github.com/purujawa06-bot/PURU-AI/internal/profile"
 	"github.com/purujawa06-bot/PURU-AI/internal/telegram"
@@ -110,10 +110,10 @@ func (a *App) renderHome(userID, chatID int64) (string, *telegram.InlineKeyboard
 	tokenStatus := "-"
 	if cfg != nil && a.hist != nil {
 		modelName := loadModelName(userID)
-		used := history.TokenCountFull(a.renderedSystemFor(userID), a.hist.Get(userID))
+		used := a.requestTokens(userID, a.hist.Get(userID), "")
 		limit := cfg.EffectiveHistoryTokenBudgetFor(modelName)
 		if limit <= 0 {
-			limit = 30000
+			limit = config.DefaultAssumedContextWindow * config.DefaultCompactAtPercent / 100
 		}
 		pct := float64(used) / float64(limit) * 100
 		tokenStatus = fmtPct(pct) + " (" + fmtInt(used) + "/" + fmtInt(limit) + ")"
@@ -376,7 +376,7 @@ func (a *App) renderTokenScreen(userID int64) (string, *telegram.InlineKeyboard)
 		return m.MenuToken + "\n\n-", &telegram.InlineKeyboard{Rows: [][]telegram.Button{a.navBackHomeRow()}}
 	}
 	modelName := loadModelName(userID)
-	used := history.TokenCountFull(a.renderedSystemFor(userID), a.hist.Get(userID))
+	used := a.requestTokens(userID, a.hist.Get(userID), "")
 	limit := cfg.EffectiveHistoryTokenBudgetFor(modelName)
 	window, assumed := cfg.EffectiveContextWindowFor(modelName)
 	compactAt, keep := cfg.CompactionPercents()

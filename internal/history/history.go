@@ -169,6 +169,12 @@ func TokenCountFull(system string, msgs []*messages.Message) int {
 	return tokens.CountRequest(system, msgs, "")
 }
 
+// TokenCountFullWithTools is TokenCountFull plus the current user input and
+// native tool definitions — everything the next model call will carry.
+func TokenCountFullWithTools(system string, msgs []*messages.Message, input, toolDefsJSON string) int {
+	return tokens.CountRequestWithTools(system, msgs, input, toolDefsJSON)
+}
+
 // DefaultTailTokenBudget is the default recent-tail budget kept after
 // compaction when no context-window-derived budget is available.
 const DefaultTailTokenBudget = 6000

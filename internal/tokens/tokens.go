@@ -3,12 +3,15 @@
 //
 // The counters mirror exactly what is sent to the model on every request
 // (see ai.toChatHistory + the rendered system prompt): system prompt, user
-// text, assistant text, tool-call names+args, tool-result outputs and
-// replayed reasoning — plus a small per-message framing overhead.
+// text, assistant text, tool-call names+args, tool-result outputs,
+// replayed reasoning, injected prompts and — for native function calling —
+// the marshaled tool definitions — plus a small per-message framing
+// overhead.
 package tokens
 
 import (
 	"encoding/json"
+	"strings"
 	"sync"
 
 	"github.com/tiktoken-go/tokenizer"
@@ -97,10 +100,28 @@ func CountConversation(msgs []*messages.Message) int {
 	return total
 }
 
+// CountToolDefinitions counts the tokens of marshaled native tool
+// definitions (the tools array sent alongside the messages). Text-protocol
+// modes (puru/morph) describe tools inside the system prompt instead, so
+// callers pass "" for them to avoid double counting.
+func CountToolDefinitions(jsonText string) int {
+	if strings.TrimSpace(jsonText) == "" {
+		return 0
+	}
+	return Count(jsonText)
+}
+
 // CountRequest estimates the full context of one model call: the rendered
 // system prompt + stored history + the current user input. This is what the
 // compaction trigger and /token compare against the effective compaction budget.
 func CountRequest(system string, msgs []*messages.Message, input string) int {
+	return CountRequestWithTools(system, msgs, input, "")
+}
+
+// CountRequestWithTools is CountRequest plus native tool definitions: the
+// complete prompt the provider tokenizes on every call (system + history +
+// current input + injected turns in msgs/input + tool schemas).
+func CountRequestWithTools(system string, msgs []*messages.Message, input, toolDefsJSON string) int {
 	total := CountConversation(msgs)
 	if system != "" {
 		total += messageOverhead + Count(system)
@@ -108,6 +129,7 @@ func CountRequest(system string, msgs []*messages.Message, input string) int {
 	if input != "" {
 		total += messageOverhead + Count(input)
 	}
+	total += CountToolDefinitions(toolDefsJSON)
 	return total
 }
 
