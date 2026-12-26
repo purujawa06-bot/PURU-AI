@@ -549,6 +549,45 @@ func (a *App) maybeHandlePendingSetting(ctx context.Context, msg *telegram.Messa
 		return true, nil
 	}
 
+	if kind, isTimeout := mcpTimeoutKindForPending(p.Kind); isTimeout {
+		secs, perr := strconv.Atoi(value)
+		var serr error
+		if perr != nil {
+			serr = fmt.Errorf("timeout harus angka detik (1-%d)", mcp.MaxTimeoutSeconds)
+		} else if mgr := a.ensureMCP(); mgr == nil {
+			serr = fmt.Errorf("MCP manager not configured")
+		} else {
+			serr = mgr.SetTimeout(kind, secs)
+		}
+		if serr != nil {
+			// Keep pending so the user can retry (or tap Cancel).
+			text, markup := a.renderMCPTimeoutPrompt(p, serr.Error())
+			if a.tg != nil {
+				_ = a.tg.DeleteMessage(ctx, msg.Chat.ID, msg.MessageID)
+				if p.MessageID > 0 {
+					return true, a.tg.EditMessageWithMarkup(ctx, msg.Chat.ID, p.MessageID, text, markup)
+				}
+				_, err := a.tg.SendMessageWithMarkup(ctx, msg.Chat.ID, text, markup)
+				return true, err
+			}
+			return true, nil
+		}
+		a.clearPending(msg.From.ID)
+		if a.tg != nil {
+			_ = a.tg.DeleteMessage(ctx, msg.Chat.ID, msg.MessageID)
+		}
+		text, markup := a.renderMCPTimeoutsScreen()
+		text = "✅ Timeout updated.\n\n" + text
+		if a.tg != nil && p.MessageID > 0 {
+			return true, a.tg.EditMessageWithMarkup(ctx, msg.Chat.ID, p.MessageID, text, markup)
+		}
+		if a.tg != nil {
+			_, err := a.tg.SendMessageWithMarkup(ctx, msg.Chat.ID, text, markup)
+			return true, err
+		}
+		return true, nil
+	}
+
 	// Model wizard draft steps.
 	if handled, err := a.maybeHandleModelDraftInput(ctx, msg, p, value); handled || err != nil {
 		return handled, err

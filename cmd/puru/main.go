@@ -171,6 +171,9 @@ Usage:
   puru mcp mode [confirm|auto|off] [--config PATH]
     Show or set settings.ai_install. confirm asks before AI-driven changes.
 
+  puru mcp timeout [connect|call|install] [seconds] [--config PATH]
+    Show or set MCP timeouts in seconds (connect/call/install, range 1-1800).
+
   puru mcp repair [--config PATH]
     Restore mcp.json from the last known good mcp.json.bak.
 
@@ -1392,7 +1395,7 @@ func runMCP(args []string) error {
 		rest = append(rest, args[i])
 	}
 	if len(rest) == 0 {
-		return errors.New("usage: puru mcp <list|add|remove|mode|repair> ...")
+		return errors.New("usage: puru mcp <list|add|remove|mode|timeout|repair> ...")
 	}
 	// config is optional for mcp; we only need config dir/workspace defaults.
 	cfg, err := config.Load(configPath)
@@ -1402,7 +1405,14 @@ func runMCP(args []string) error {
 	}
 	store := mcp.NewStore(cfg.ConfigDir)
 	mgr := mcp.NewManager(store, cfg.Workspace, cfg.ConfigDir)
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	opTimeout := 60 * time.Second
+	if to := mgr.Timeouts(); to.InstallTimeout() > opTimeout {
+		opTimeout = to.InstallTimeout()
+	}
+	if to := mgr.Timeouts(); to.ConnectTimeout() > opTimeout {
+		opTimeout = to.ConnectTimeout()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
 	defer cancel()
 	switch rest[0] {
 	case "list":
@@ -1463,6 +1473,24 @@ func runMCP(args []string) error {
 			return err
 		}
 		fmt.Println("ai_install mode:", mgr.AIInstallMode())
+		return nil
+	case "timeout":
+		show := func() {
+			to := mgr.Timeouts()
+			fmt.Printf("connect=%ds call=%ds install=%ds\n", to.ConnectTimeoutSeconds, to.CallTimeoutSeconds, to.InstallTimeoutSeconds)
+		}
+		if len(rest) < 3 {
+			show()
+			return nil
+		}
+		secs, err := strconv.Atoi(rest[2])
+		if err != nil {
+			return fmt.Errorf("timeout must be seconds (1-%d)", mcp.MaxTimeoutSeconds)
+		}
+		if err := mgr.SetTimeout(rest[1], secs); err != nil {
+			return err
+		}
+		show()
 		return nil
 	case "repair":
 		if err := mgr.RestoreBackup(); err != nil {

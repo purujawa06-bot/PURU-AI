@@ -102,6 +102,45 @@ func (m *Manager) SetAIInstallMode(mode string) error {
 	return m.saveFile(f)
 }
 
+// Timeouts returns the current timeout settings (defaults applied).
+func (m *Manager) Timeouts() Settings {
+	f, err := m.loadFile()
+	if err != nil {
+		return DefaultSettings()
+	}
+	return f.Settings.withDefaults()
+}
+
+// SetTimeout updates one timeout setting ("connect"|"call"|"install", in
+// seconds). Like ai_install, this is a user-facing setting (MCP menu,
+// /mcp timeout, puru mcp timeout) and is deliberately not exposed as an
+// mcp_manage action. Connect is used on the next connect/reconnect, call on
+// the next tool call, and install as the floor for the connect window when a
+// server is first added (its package may still need downloading).
+func (m *Manager) SetTimeout(kind string, seconds int) error {
+	if m == nil || m.store == nil {
+		return fmt.Errorf("mcp store not configured")
+	}
+	if seconds < MinTimeoutSeconds || seconds > MaxTimeoutSeconds {
+		return fmt.Errorf("timeout %d out of range (1-%d seconds)", seconds, MaxTimeoutSeconds)
+	}
+	f, err := m.loadFile()
+	if err != nil {
+		return err
+	}
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "connect":
+		f.Settings.ConnectTimeoutSeconds = seconds
+	case "call":
+		f.Settings.CallTimeoutSeconds = seconds
+	case "install":
+		f.Settings.InstallTimeoutSeconds = seconds
+	default:
+		return fmt.Errorf("unsupported timeout %q (use connect|call|install)", kind)
+	}
+	return m.saveFile(f)
+}
+
 // RestoreBackup replaces mcp.json with the last known good backup and reloads
 // enabled servers.
 func (m *Manager) RestoreBackup() error {
@@ -564,9 +603,15 @@ func (m *Manager) AddServer(ctx context.Context, name string, cfg ServerConfig) 
 	if err := m.saveFile(f); err != nil {
 		return ServerStatus{}, err
 	}
-	// connect best-effort
+	// Connect best-effort. A first connect may still be downloading the
+	// server package (e.g. npx -y), so honor install_timeout as a floor for
+	// the connect window on this path.
+	connectSettings := f.Settings
+	if f.Settings.InstallTimeoutSeconds > connectSettings.ConnectTimeoutSeconds {
+		connectSettings.ConnectTimeoutSeconds = f.Settings.InstallTimeoutSeconds
+	}
 	if f.Settings.EnabledValue() && cfg.EnabledValue() {
-		if err := m.ensureConnected(ctx, name, cfg, f.Settings); err != nil {
+		if err := m.ensureConnected(ctx, name, cfg, connectSettings); err != nil {
 			m.setServerError(name, cfg, err)
 			// keep saved config but report error
 			m.rebuildIndex()

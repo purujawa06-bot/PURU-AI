@@ -13,6 +13,10 @@ const (
 	DefaultCallTimeoutSeconds    = 60
 	DefaultMaxToolsPerServer     = 40
 
+	// Timeout values settable from the MCP menu / commands (seconds).
+	MinTimeoutSeconds = 1
+	MaxTimeoutSeconds = 1800
+
 	TransportStdio = "stdio"
 	TransportHTTP  = "http"
 	TransportSSE   = "sse"

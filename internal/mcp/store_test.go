@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,13 +25,14 @@ func TestStoreLoadRecoversBackup(t *testing.T) {
 		t.Fatalf("backup not recovered: %+v", f.MCPServers)
 	}
 
-	var repaired File
-	b, err := os.ReadFile(s.Path)
-	if err != nil {
-		t.Fatal(err)
+	// Migrated: the legacy file is renamed aside and the recovered config
+	// now lives in SQLite (a second Load must return the same servers).
+	if _, err := os.Stat(s.Path + ".migrated"); err != nil {
+		t.Fatalf("legacy mcp.json should be renamed after migration: %v", err)
 	}
-	if err := json.Unmarshal(b, &repaired); err != nil {
-		t.Fatalf("main config was not repaired: %v", err)
+	repaired, err := s.Load()
+	if err != nil {
+		t.Fatalf("reload migrated config: %v", err)
 	}
 	if _, ok := repaired.MCPServers["demo"]; !ok {
 		t.Fatalf("repaired config missing server: %+v", repaired.MCPServers)

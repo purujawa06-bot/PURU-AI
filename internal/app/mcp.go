@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -109,7 +110,7 @@ func (a *App) handleMCPCommand(ctx context.Context, msg *telegram.Message) error
 		return a.safeReplyHTML(ctx, msg, "MCP manager not configured.", true)
 	}
 	parts := strings.Fields(strings.TrimSpace(msg.Text))
-	// /mcp [list|runtimes|mode|repair|remove|enable|disable|restart|add ...]
+	// /mcp [list|runtimes|mode|timeout|repair|remove|enable|disable|restart|add ...]
 	if len(parts) <= 1 || parts[1] == "list" {
 		return a.replyMCPStatus(ctx, msg)
 	}
@@ -126,6 +127,22 @@ func (a *App) handleMCPCommand(ctx context.Context, msg *telegram.Message) error
 			return a.safeReplyHTML(ctx, msg, "MCP error: "+htmlEscape(err.Error()), true)
 		}
 		return a.replyMCPStatus(ctx, msg)
+	case "timeout":
+		// /mcp timeout           -> show current values (menu with buttons)
+		// /mcp timeout <connect|call|install> <seconds>
+		if len(parts) < 4 {
+			text, markup := a.renderMCPTimeoutsScreen()
+			return a.safeReplyScreen(ctx, msg, text, markup)
+		}
+		secs, err := strconv.Atoi(parts[3])
+		if err != nil {
+			return a.safeReplyHTML(ctx, msg, "MCP error: timeout must be seconds (1-"+strconv.Itoa(mcp.MaxTimeoutSeconds)+")", true)
+		}
+		if err := a.agent.MCP.SetTimeout(parts[2], secs); err != nil {
+			return a.safeReplyHTML(ctx, msg, "MCP error: "+htmlEscape(err.Error()), true)
+		}
+		text, markup := a.renderMCPTimeoutsScreen()
+		return a.safeReplyScreen(ctx, msg, "✅ Timeout updated.\n\n"+text, markup)
 	case "repair":
 		if err := a.agent.MCP.RestoreBackup(); err != nil {
 			return a.safeReplyHTML(ctx, msg, "MCP repair failed: "+htmlEscape(err.Error()), true)
@@ -190,7 +207,7 @@ func (a *App) handleMCPCommand(ctx context.Context, msg *telegram.Message) error
 		}
 		return a.replyMCPStatus(ctx, msg)
 	default:
-		return a.safeReplyHTML(ctx, msg, "Usage: /mcp [list|runtimes|mode|repair|add|remove|enable|disable|restart]", true)
+		return a.safeReplyHTML(ctx, msg, "Usage: /mcp [list|runtimes|mode|timeout|repair|add|remove|enable|disable|restart]", true)
 	}
 }
 
@@ -234,11 +251,114 @@ func (a *App) renderMCPRuntimesScreen() (string, *telegram.InlineKeyboard) {
 	return b.String(), &telegram.InlineKeyboard{Rows: rows}
 }
 
+// mcpTimeoutLabel describes one timeout kind for menu/prompt text.
+func mcpTimeoutLabel(kind string) string {
+	switch kind {
+	case "connect":
+		return "Connect (server handshake)"
+	case "call":
+		return "Call (per tool call)"
+	case "install":
+		return "Install (first connect on add)"
+	default:
+		return kind
+	}
+}
+
+func pendingKindForMCPTimeout(kind string) (pendingSettingKind, bool) {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "connect":
+		return pendingMCPTimeoutConnect, true
+	case "call":
+		return pendingMCPTimeoutCall, true
+	case "install":
+		return pendingMCPTimeoutInstall, true
+	default:
+		return "", false
+	}
+}
+
+func mcpTimeoutKindForPending(pk pendingSettingKind) (string, bool) {
+	switch pk {
+	case pendingMCPTimeoutConnect:
+		return "connect", true
+	case pendingMCPTimeoutCall:
+		return "call", true
+	case pendingMCPTimeoutInstall:
+		return "install", true
+	default:
+		return "", false
+	}
+}
+
+func (a *App) mcpTimeoutSeconds(kind string) int {
+	if a == nil || a.agent == nil || a.ensureMCP() == nil {
+		return 0
+	}
+	to := a.agent.MCP.Timeouts()
+	switch kind {
+	case "connect":
+		return to.ConnectTimeoutSeconds
+	case "call":
+		return to.CallTimeoutSeconds
+	case "install":
+		return to.InstallTimeoutSeconds
+	default:
+		return 0
+	}
+}
+
+func (a *App) renderMCPTimeoutsScreen() (string, *telegram.InlineKeyboard) {
+	m := a.msg()
+	if a == nil || a.agent == nil || a.ensureMCP() == nil {
+		return m.MenuMCP + "\n\nMCP manager not configured.", &telegram.InlineKeyboard{Rows: [][]telegram.Button{a.navBackHomeRow()}}
+	}
+	to := a.agent.MCP.Timeouts()
+	var b strings.Builder
+	b.WriteString(m.MenuMCP + " — Timeouts\n")
+	b.WriteString("────────────────\n")
+	b.WriteString(fmt.Sprintf("🔌 Connect: <code>%ds</code> — next server connect/reconnect\n", to.ConnectTimeoutSeconds))
+	b.WriteString(fmt.Sprintf("🛠 Call: <code>%ds</code> — per MCP tool call, applies immediately\n", to.CallTimeoutSeconds))
+	b.WriteString(fmt.Sprintf("📦 Install: <code>%ds</code> — floor for the connect window when adding a server\n", to.InstallTimeoutSeconds))
+	b.WriteString(fmt.Sprintf("\nRange: 1–%d seconds. Defaults: connect %ds · call %ds · install %ds.\n", mcp.MaxTimeoutSeconds, mcp.DefaultConnectTimeoutSeconds, mcp.DefaultCallTimeoutSeconds, mcp.DefaultInstallTimeoutSeconds))
+	b.WriteString("Or use <code>/mcp timeout &lt;connect|call|install&gt; &lt;seconds&gt;</code>.")
+	rows := [][]telegram.Button{
+		{{Text: fmt.Sprintf("🔌 Connect %ds", to.ConnectTimeoutSeconds), Data: navMCPTimeoutPref + "connect"}},
+		{{Text: fmt.Sprintf("🛠 Call %ds", to.CallTimeoutSeconds), Data: navMCPTimeoutPref + "call"}},
+		{{Text: fmt.Sprintf("📦 Install %ds", to.InstallTimeoutSeconds), Data: navMCPTimeoutPref + "install"}},
+		{{Text: m.BtnBack, Data: navMCP}, {Text: m.BtnClose, Data: navClose}},
+	}
+	return b.String(), &telegram.InlineKeyboard{Rows: rows}
+}
+
+// renderMCPTimeoutPrompt renders the typed-input prompt for one MCP timeout.
+// alert is shown when a previous value was rejected (input stays pending).
+func (a *App) renderMCPTimeoutPrompt(p pendingSetting, alert string) (string, *telegram.InlineKeyboard) {
+	m := a.msg()
+	kind, _ := mcpTimeoutKindForPending(p.Kind)
+	current := a.mcpTimeoutSeconds(kind)
+	var b strings.Builder
+	if alert != "" {
+		b.WriteString("⚠️ <code>" + htmlEscape(alert) + "</code>\n\n")
+	}
+	b.WriteString(m.MenuMCP + " — Timeout: <b>" + htmlEscape(mcpTimeoutLabel(kind)) + "</b>\n")
+	b.WriteString(fmt.Sprintf("Current: <code>%ds</code>\n\nSend seconds (1–%d), e.g. <code>120</code>.\nTap Cancel to abort.", current, mcp.MaxTimeoutSeconds))
+	markup := &telegram.InlineKeyboard{Rows: [][]telegram.Button{{{Text: m.BtnCancel, Data: navMCPTimeouts}}}}
+	return b.String(), markup
+}
+
 func (a *App) handleMCPAddPending(ctx context.Context, chatID int64, menuMessageID int64, value string) {
 	if a == nil || a.agent == nil || a.ensureMCP() == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	outer := 3 * time.Minute
+	if d := a.agent.MCP.Timeouts().InstallTimeout(); d > outer {
+		outer = d
+	}
+	if d := a.agent.MCP.Timeouts().ConnectTimeout(); d > outer {
+		outer = d
+	}
+	ctx, cancel := context.WithTimeout(ctx, outer)
 	defer cancel()
 	parts := strings.Fields(strings.TrimSpace(value))
 	if len(parts) < 2 {
@@ -325,6 +445,8 @@ func (a *App) renderMCPScreen() (string, *telegram.InlineKeyboard) {
 		b.WriteString("Restore the last good config with <code>/mcp repair</code>.\n\n")
 	}
 	b.WriteString("ai_install: <code>" + htmlEscape(a.agent.MCP.AIInstallMode()) + "</code> — <code>/mcp mode confirm|auto|off</code>\n")
+	to := a.agent.MCP.Timeouts()
+	b.WriteString(fmt.Sprintf("⏱ timeouts: connect <code>%ds</code> · call <code>%ds</code> · install <code>%ds</code>\n", to.ConnectTimeoutSeconds, to.CallTimeoutSeconds, to.InstallTimeoutSeconds))
 	b.WriteString("────────────────\n")
 	if len(statuses) == 0 {
 		b.WriteString("No MCP servers configured.\n")
@@ -363,7 +485,7 @@ func (a *App) renderMCPScreen() (string, *telegram.InlineKeyboard) {
 		})
 	}
 	rows = append(rows, []telegram.Button{{Text: "➕ Add server", Data: navMCPAdd}, {Text: "🧰 Runtimes", Data: navMCPRuntimes}})
-	rows = append(rows, []telegram.Button{{Text: m.BtnRefresh, Data: navMCP}})
+	rows = append(rows, []telegram.Button{{Text: "⏱ Timeouts", Data: navMCPTimeouts}, {Text: m.BtnRefresh, Data: navMCP}})
 	rows = append(rows, a.navBackHomeRow())
 	return b.String(), &telegram.InlineKeyboard{Rows: rows}
 }

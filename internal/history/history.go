@@ -1,7 +1,10 @@
 // Package history: lightweight local per-chat history.
 //
-// Files: ~/.puru/history/{chatID}.json (JSON array of messages).
-// No Firebase, no cache TTL complexity — small in-memory map + disk.
+// Storage: SQLite (<dir>/puru.db, kv ns='history', one JSON-array blob per
+// chat) with an in-memory cache. Legacy per-chat files
+// (~/.puru/history/{chatID}.json) migrate automatically on first open and
+// are renamed to *.migrated. If SQLite cannot be opened, the store falls
+// back to the legacy per-chat files.
 // History is NEVER trimmed here; the app layer summarizes it with the model
 // into a memory/context/*.md file when the token limit is hit, keeps only
 // the last user+assistant exchange, and the newest summary is injected
@@ -9,24 +12,75 @@
 package history
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
+	"github.com/purujawa06-bot/PURU-AI/internal/sqlstore"
 	"github.com/purujawa06-bot/PURU-AI/internal/tokens"
 )
+
+const nsHistory = "history"
 
 type Store struct {
 	dir string
 	mu  sync.Mutex
 	mem map[string][]*messages.Message
+	db  *sql.DB // nil when SQLite unavailable (legacy file fallback)
 }
 
 func New(dir string) *Store {
-	return &Store{dir: dir, mem: map[string][]*messages.Message{}}
+	s := &Store{dir: dir, mem: map[string][]*messages.Message{}}
+	if db, err := sqlstore.Open(filepath.Join(dir, "puru.db")); err == nil {
+		s.db = db
+		s.migrateLegacy()
+	}
+	return s
+}
+
+// migrateLegacy imports legacy {chatID}.json files into SQLite.
+// Corrupt files are left in place (Get historically returned nil for them).
+func (s *Store) migrateLegacy() {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		idStr := strings.TrimSuffix(name, ".json")
+		if _, err := strconv.ParseInt(idStr, 10, 64); err != nil {
+			continue
+		}
+		path := filepath.Join(s.dir, name)
+		if _, ok, err := sqlstore.KVGet(s.db, nsHistory, idStr); err == nil && ok {
+			sqlstore.RenameMigrated(path)
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		var msgs []*messages.Message
+		if json.Unmarshal(raw, &msgs) != nil {
+			continue
+		}
+		if err := sqlstore.KVSet(s.db, nsHistory, idStr, string(raw)); err != nil {
+			continue
+		}
+		sqlstore.RenameMigrated(path)
+	}
 }
 
 func (s *Store) path(chatID int64) string {
@@ -39,6 +93,16 @@ func (s *Store) Get(chatID int64) []*messages.Message {
 	key := fmt.Sprint(chatID)
 	if m, ok := s.mem[key]; ok {
 		return append([]*messages.Message{}, m...)
+	}
+	if s.db != nil {
+		if raw, ok, err := sqlstore.KVGet(s.db, nsHistory, key); err == nil && ok {
+			var msgs []*messages.Message
+			if json.Unmarshal([]byte(raw), &msgs) != nil {
+				return nil
+			}
+			s.mem[key] = msgs
+			return append([]*messages.Message{}, msgs...)
+		}
 	}
 	raw, err := os.ReadFile(s.path(chatID))
 	if err != nil || len(raw) == 0 {
@@ -58,14 +122,17 @@ func (s *Store) Set(chatID int64, msgs []*messages.Message) error {
 	key := fmt.Sprint(chatID)
 	cp := append([]*messages.Message{}, msgs...)
 	s.mem[key] = cp
-	if err := os.MkdirAll(s.dir, 0o755); err != nil {
-		return err
-	}
 	b, err := json.Marshal(cp)
 	if err != nil {
 		return err
 	}
-	// Atomic write (tmp + rename) so a crash never leaves corrupt JSON.
+	if s.db != nil {
+		return sqlstore.KVSet(s.db, nsHistory, key, string(b))
+	}
+	if err := os.MkdirAll(s.dir, 0o755); err != nil {
+		return err
+	}
+	// Legacy fallback: atomic write (tmp + rename).
 	path := s.path(chatID)
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o644); err != nil {
@@ -79,6 +146,11 @@ func (s *Store) Clear(chatID int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.mem, fmt.Sprint(chatID))
+	if s.db != nil {
+		if err := sqlstore.KVDelete(s.db, nsHistory, fmt.Sprint(chatID)); err != nil {
+			return err
+		}
+	}
 	if err := os.Remove(s.path(chatID)); err != nil && !os.IsNotExist(err) {
 		return err
 	}

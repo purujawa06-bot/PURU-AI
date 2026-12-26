@@ -1,6 +1,8 @@
 // Package schedule provides lightweight scheduled tasks, Picoclaw cron-like.
 //
-// Jobs persist in <workspace>/schedule/jobs.json and fire as agent turns.
+// Jobs persist in SQLite (<workspace>/schedule/puru.db, kv ns='schedule',
+// key='jobs'); a legacy jobs.json is migrated automatically on first use.
+// Jobs fire as agent turns.
 // Supported types: once (wall-clock), every (interval seconds), daily
 // (HH:MM with optional weekdays), cron (5-field expression). All wall-clock
 // times resolve in the job timezone, default Asia/Jakarta.
@@ -8,6 +10,7 @@ package schedule
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -18,6 +21,8 @@ import (
 	"sync"
 	"time"
 	_ "time/tzdata" // Embed IANA timezone database so jobs resolve Asia/Jakarta without host zoneinfo.
+
+	"github.com/purujawa06-bot/PURU-AI/internal/sqlstore"
 )
 
 // DefaultTimezone is used when a job or config leaves timezone empty.
@@ -55,26 +60,66 @@ type Job struct {
 	RunCount     int        `json:"run_count"`
 }
 
-// Store persists jobs in <workspace>/schedule/jobs.json.
+const nsSchedule = "schedule"
+
+// Store persists jobs in SQLite (<workspace>/schedule/puru.db).
 type Store struct {
 	mu   sync.Mutex
-	path string
+	dir  string
+	path string // legacy jobs.json, migration source only
 }
 
 // NewStore returns a store rooted at workspace (no I/O until first call).
 func NewStore(workspace string) *Store {
-	return &Store{path: filepath.Join(workspace, "schedule", "jobs.json")}
+	dir := filepath.Join(workspace, "schedule")
+	return &Store{dir: dir, path: filepath.Join(dir, "jobs.json")}
 }
 
-// JobsPath reports the backing file, useful for logs.
+// JobsPath reports the SQLite backing file, useful for logs.
 func (s *Store) JobsPath() string {
 	if s == nil {
 		return ""
 	}
-	return s.path
+	return filepath.Join(s.dir, "puru.db")
+}
+
+// dbLocked returns the cached SQLite handle, or nil to use the legacy file.
+func (s *Store) dbLocked() *sql.DB {
+	db, err := sqlstore.Open(filepath.Join(s.dir, "puru.db"))
+	if err != nil {
+		return nil
+	}
+	return db
 }
 
 func (s *Store) loadLocked() ([]Job, error) {
+	if db := s.dbLocked(); db != nil {
+		raw, ok, err := sqlstore.KVGet(db, nsSchedule, "jobs")
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			var jobs []Job
+			if err := json.Unmarshal([]byte(raw), &jobs); err != nil {
+				return nil, fmt.Errorf("parse jobs store: %w", err)
+			}
+			return jobs, nil
+		}
+		// No row yet: migrate legacy jobs.json if present.
+		jobs, err := s.loadLegacyLocked()
+		if err != nil {
+			return nil, err
+		}
+		if jobs != nil {
+			_ = s.saveLocked(jobs)
+			sqlstore.RenameMigrated(s.path)
+		}
+		return jobs, nil
+	}
+	return s.loadLegacyLocked()
+}
+
+func (s *Store) loadLegacyLocked() ([]Job, error) {
 	raw, err := os.ReadFile(s.path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -93,14 +138,17 @@ func (s *Store) loadLocked() ([]Job, error) {
 }
 
 func (s *Store) saveLocked(jobs []Job) error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return err
-	}
 	raw, err := json.MarshalIndent(jobs, "", "  ")
 	if err != nil {
 		return err
 	}
 	raw = append(raw, '\n')
+	if db := s.dbLocked(); db != nil {
+		return sqlstore.KVSet(db, nsSchedule, "jobs", string(raw))
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		return err
+	}
 	tmp := s.path + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
 		return err

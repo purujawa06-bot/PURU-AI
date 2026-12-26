@@ -41,6 +41,8 @@ const (
 	navMCPRestartPref = "nav:mcp:restart:"
 	navMCPRmPref      = "nav:mcp:rm:"
 	navMCPRmOkPref    = "nav:mcp:rmok:"
+	navMCPTimeouts    = "nav:mcp:timeouts"
+	navMCPTimeoutPref = "nav:mcp:timeout:"
 	navClear          = "nav:clear"
 	navClearYes       = "nav:clear:yes"
 	navStop           = "nav:stop"
@@ -592,6 +594,25 @@ func (a *App) handleNavCallback(ctx context.Context, cb *telegram.CallbackQuery,
 		text, markup = a.renderMCPScreen()
 	case data == navMCPRuntimes:
 		text, markup = a.renderMCPRuntimesScreen()
+	case data == navMCPTimeouts:
+		// Like navMCP: going back abandons any in-progress timeout input,
+		// so the Cancel button on that prompt actually cancels.
+		a.clearPending(userID)
+		a.clearModelDraft(userID)
+		text, markup = a.renderMCPTimeoutsScreen()
+	case strings.HasPrefix(data, navMCPTimeoutPref):
+		kind := strings.TrimPrefix(data, navMCPTimeoutPref)
+		pk, ok := pendingKindForMCPTimeout(kind)
+		if !ok {
+			alert = "Unknown timeout: " + kind
+			text, markup = a.renderMCPTimeoutsScreen()
+			break
+		}
+		p := pendingSetting{Kind: pk, ChatID: chatID, MessageID: cb.MessageID}
+		a.setPending(userID, p)
+		_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)
+		text, markup = a.renderMCPTimeoutPrompt(p, "")
+		return true, a.editNav(ctx, cb, text, markup)
 	case data == navMCPAdd:
 		if isGroupChat(cb.Chat.Type) {
 			_ = a.tg.AnswerCallback(ctx, cb.ID, "", false)

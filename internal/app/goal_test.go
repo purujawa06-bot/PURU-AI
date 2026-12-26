@@ -83,8 +83,10 @@ func TestGoalLegacyTxtMigration(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(goalDir, "7.txt")); !os.IsNotExist(err) {
 		t.Fatalf("legacy txt should be removed, err=%v", err)
 	}
-	if _, err := os.Stat(filepath.Join(goalDir, "7.json")); err != nil {
-		t.Fatalf("json should exist: %v", err)
+	// Migrated state lives in SQLite and survives a reload.
+	st2, err := goal.Load(chatID)
+	if err != nil || st2 == nil || st2.Objective != "legacy goal" {
+		t.Fatalf("reload after migration: %v %+v", err, st2)
 	}
 }
 
