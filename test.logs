@@ -3,49 +3,25 @@
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/launcher	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.070s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.090s
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/updater	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	267.163s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.011s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.020s
-2026/12/26 11:29:43 [memory] summarize level=4 tokens=443 budget=1 msgs=5
-2026/12/26 11:29:43 [memory] compacted -> memory/context/42/2026-12-26_11-29-43.md for user 42 tokens=147 budget=0
-2026/12/26 11:29:43 [memory] summarize level=4 tokens=437 budget=1 msgs=3
-2026/12/26 11:29:43 [memory] compact failed: boom
-2026/12/26 11:29:43 [memory] summarize level=4 tokens=477 budget=1 msgs=5
-2026/12/26 11:29:43 [memory] compacted -> memory/context/987654321/2026-12-26_11-29-43.md for user 987654321 tokens=130 budget=0
-2026/12/26 11:29:43 [memory] summarize level=4 tokens=436 budget=1 msgs=3
-2026/12/26 11:29:43 [memory] compacted -> memory/context/987654322/2026-12-26_11-29-43.md for user 987654322 tokens=141 budget=0
-2026/12/26 11:29:43 [app] blocked unauthorized user 999
-2026/12/26 11:29:43 [notify] background exec finished session=sess_1 chat=99 status_ok=true exit=0
-2026/12/26 11:29:43 [notify] enqueued (busy) chat=99 session=sess_1
-2026/12/26 11:29:43 [notify] delivering 1 event(s) to chat 99 (delivery 99)
-2026/12/26 11:29:43 [notify] delivered 1 event(s) chat 99
-2026/12/26 11:29:43 [notify] background exec finished session=sess_retry chat=100 status_ok=true exit=0
-2026/12/26 11:29:43 [notify] enqueued (busy) chat=100 session=sess_retry
-2026/12/26 11:29:45 [notify] delivering 1 event(s) to chat 100 (delivery 100)
-2026/12/26 11:29:45 [notify] delivered 1 event(s) chat 100
-2026/12/26 11:29:46 [settings] config saved and reloaded from /tmp/TestSaveAndReloadPreservesMCP2587026570/001/config.json (model_configured=false)
-2026/12/26 11:29:46 [settings] config saved and reloaded from /tmp/TestSaveAndReloadNormalizesLegacyModelConfig2994543297/001/config.json (model_configured=true)
---- FAIL: TestSaveAndReloadNormalizesLegacyModelConfig (0.00s)
-    testing.go:1464: TempDir RemoveAll cleanup: unlinkat /tmp/TestSaveAndReloadNormalizesLegacyModelConfig2994543297/001: directory not empty
-2026/12/26 11:29:46 [settings] config saved and reloaded from /tmp/TestSaveAndReloadMigratesHistoryTokenLimitAndModelModel1347393383/001/config.json (model_configured=true)
-FAIL
-FAIL	github.com/purujawa06-bot/PURU-AI/internal/app	2.847s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.015s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.005s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	1.087s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	375.887s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.015s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.033s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.834s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.042s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.013s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.018s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	1.051s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.028s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.032s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.004s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.009s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.044s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.015s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.041s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.040s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.005s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.011s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.037s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.019s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/sqlstore	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.037s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.033s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.045s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.043s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/update	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.011s
-FAIL
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.018s
