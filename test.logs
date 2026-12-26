@@ -3,25 +3,142 @@
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/launcher	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.090s
+saved note.txt (11 bytes)
+saved /tmp/TestRunFetchMarksExecutableBinaries2708441287/001/bin/tool (64 bytes), executable
+puru dev doctor
+platform : linux/amd64, go1.26.11, HOME=/tmp/TestRunDoctorOffline3006154844/001, TMPDIR=
+config   : /tmp/TestRunDoctorOffline3006154844/001/config.json
+OK   config     config.json
+OK   format     canonical
+     workspace: /tmp/TestRunDoctorOffline3006154844/001/workspace
+WARN  allowlist  telegram_allowed_users is empty: anyone on Telegram can use this bot (including shell and file tools). Set your Telegram user ID to restrict access.
+     restrict_workspace=false: the agent may touch any path its OS user can write
+     model default: m
+     model: m provider=openai model=m host=api.example.com tools=native
+OK   workspace  /tmp/TestRunDoctorOffline3006154844/001/workspace
+OK   home       puru can write here
+OK   tmp        /tmp
+OK   shell      /usr/bin/sh, PATH=/opt/hostedtoolcache/go/1.26.11/x64/bin:/home/runner/go/bin:/opt/hostedtoolcache/go/1.26.11/x64/bin:/snap/bin:/home/runner/.local/bin:/opt/pipx_bin:/home/runner/.cargo/bin:/home/runner/.config/composer/vendor/bin:/usr/local/.ghcup/bin:/home/runner/.dotnet/tools:/usr/local/sbin:/usr/local/bin:/usr/sb…
+     tools found: sh ls cat grep sed awk tar unzip curl wget git python3 busybox
+     tools missing: puru (use `puru fetch -o $HOME/bin/<name> <url>` to install a static build)
+     dns/tls checks skipped (-offline)
+
+all checks passed
+puru dev doctor
+platform : linux/amd64, go1.26.11, HOME=/home/runner, TMPDIR=
+config   : /tmp/TestRunDoctorReportsBrokenConfig1797636769/001/config.json
+FAIL config     config.json: config /tmp/TestRunDoctorReportsBrokenConfig1797636769/001/config.json is not valid JSON: invalid character 'n' looking for beginning of object key string
+OK   home       puru can write here
+OK   tmp        /tmp
+OK   shell      /usr/bin/sh, PATH=/opt/hostedtoolcache/go/1.26.11/x64/bin:/home/runner/go/bin:/opt/hostedtoolcache/go/1.26.11/x64/bin:/snap/bin:/home/runner/.local/bin:/opt/pipx_bin:/home/runner/.cargo/bin:/home/runner/.config/composer/vendor/bin:/usr/local/.ghcup/bin:/home/runner/.dotnet/tools:/usr/local/sbin:/usr/local/bin:/usr/sb…
+     tools found: sh ls cat grep sed awk tar unzip curl wget git python3 busybox
+     tools missing: puru (use `puru fetch -o $HOME/bin/<name> <url>` to install a static build)
+     dns/tls checks skipped (-offline)
+
+
+  PURU-AI setup
+  dev · config: /tmp/TestRunSetupKeepsExistingConfigValues1756036576/002/config.json
+  · non-interactive: no questions asked, values kept from /tmp/TestRunSetupKeepsExistingConfigValues1756036576/002/config.json
+
+  ── Configuration ───────────────────────────────────────
+  telegram token  333:****oken
+  telegram users  7
+  provider        openai
+  model default   old-model
+  tools method    native
+  models          old-model
+  base_url        http://old.example/v1
+  api_key         *******
+  workspace       /tmp/TestRunSetupKeepsExistingConfigValues1756036576/001/old-workspace
+
+  ✓ Config saved: /tmp/TestRunSetupKeepsExistingConfigValues1756036576/002/config.json
+    next: puru gateway --config /tmp/TestRunSetupKeepsExistingConfigValues1756036576/002/config.json
+
+--- FAIL: TestRunSetupKeepsExistingConfigValues (0.03s)
+    setup_test.go:112: compaction not migrated from legacy history_token_limit: &{Auto:0x33e7c7694810 Background:0x33e7c7694811 BufferMinTokens:0x33e7c7694818 BufferPercent:0x33e7c7694820 CompactAtPercent:0 KeepPercent:0 KeepTokens:0x33e7c7694828 Model:}
+
+  PURU-AI setup
+  dev · config: /tmp/TestRunSetupFreshConfigUsesBuiltInDefaults1923366877/002/config.json
+  · non-interactive: env vars and defaults, no questions asked
+
+  ── Configuration ───────────────────────────────────────
+  telegram token  222:****oken
+  workspace       /tmp/TestRunSetupFreshConfigUsesBuiltInDefaults1923366877/001/.puru/workspace
+  model           (belum diset — atur via Telegram /settings)
+
+  ✓ Config saved: /tmp/TestRunSetupFreshConfigUsesBuiltInDefaults1923366877/002/config.json
+    next: puru gateway --config /tmp/TestRunSetupFreshConfigUsesBuiltInDefaults1923366877/002/config.json  (lalu buka Telegram → /start → /settings untuk mengisi model AI)
+
+
+  PURU-AI setup
+  dev · config: /tmp/TestRunSetupEnvOverridesEveryField4279316488/002/config.json
+  · non-interactive: no questions asked, values kept from /tmp/TestRunSetupEnvOverridesEveryField4279316488/002/config.json
+
+  ── Configuration ───────────────────────────────────────
+  telegram token  444:****oken
+  telegram users  11, 22, 33
+  provider        openai
+  model default   env-model
+  tools method    native
+  models          env-model
+  base_url        http://env.example/v1
+  api_key         *******
+  workspace       /tmp/TestRunSetupEnvOverridesEveryField4279316488/001/env-workspace
+
+  ✓ Config saved: /tmp/TestRunSetupEnvOverridesEveryField4279316488/002/config.json
+    next: puru gateway --config /tmp/TestRunSetupEnvOverridesEveryField4279316488/002/config.json
+
+--- FAIL: TestRunSetupEnvOverridesEveryField (0.00s)
+    setup_test.go:253: legacy history_token_limit env not migrated: &{Auto:0x33e7c77153d8 Background:0x33e7c77153d9 BufferMinTokens:0x33e7c77153f0 BufferPercent:0x33e7c77153f8 CompactAtPercent:0 KeepPercent:0 KeepTokens:0x33e7c7715400 Model:}
+
+  PURU-AI setup
+  dev · config: /tmp/TestRunSetupIgnoresInvalidEnvValues3559107890/002/config.json
+  · non-interactive: no questions asked, values kept from /tmp/TestRunSetupIgnoresInvalidEnvValues3559107890/002/config.json
+  ! ignoring PURU_ALLOWED_USERS="12,abc": not an integer list
+  ! ignoring PURU_TEMPERATURE="hot": not a number
+  ! ignoring PURU_RESTRICT_WORKSPACE="maybe": not a boolean
+  ! ignoring PURU_MAX_ITERATIONS="five": not a number
+
+  ── Configuration ───────────────────────────────────────
+  telegram token  555:****oken
+  telegram users  12, 34
+  provider        openai
+  model default   old-model
+  tools method    native
+  models          old-model
+  base_url        http://old.example/v1
+  api_key         (not set)
+  workspace       /tmp/TestRunSetupIgnoresInvalidEnvValues3559107890/001/.puru/workspace
+
+  ✓ Config saved: /tmp/TestRunSetupIgnoresInvalidEnvValues3559107890/002/config.json
+    next: puru gateway --config /tmp/TestRunSetupIgnoresInvalidEnvValues3559107890/002/config.json
+
+  ! ignoring existing /tmp/TestLoadPreviousConfigHandlesMissingAndBrokenFiles2241598618/001/broken.json: invalid character 'n' looking for beginning of object key string
+? Bot token:   ! this field is required
+? Bot token:   ! this field is required
+? Bot token: ? Bot token: ? Max iterations [500]:   ! invalid number "abc", keeping default 500
+? Max iterations [500]: ? Max iterations [500]: ? Allowed user IDs:   ! skipping invalid id "oops"
+? Allowlist: FAIL
+FAIL	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.094s
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/updater	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	375.887s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.015s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.033s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.834s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.042s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.013s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.018s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	1.051s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	293.232s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.022s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.028s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.944s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.015s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.007s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.009s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.790s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.041s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.040s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.005s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.011s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.037s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.033s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.037s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.007s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.031s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.052s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.019s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/sqlstore	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.045s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.043s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.048s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.031s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/update	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.018s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.010s
+FAIL
