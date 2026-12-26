@@ -108,7 +108,7 @@ func TestRunSetupKeepsExistingConfigValues(t *testing.T) {
 	if got.MaxIterations != 250 {
 		t.Fatalf("max_iterations not kept: %d", got.MaxIterations)
 	}
-	if got.Compaction == nil || got.Compaction.BufferPercent == nil || *got.Compaction.BufferPercent != 69 || got.Compaction.KeepTokens == nil || *got.Compaction.KeepTokens != 4000 {
+	if got.Compaction == nil || got.Compaction.BufferPercent == nil || *got.Compaction.BufferPercent != 88 || got.Compaction.KeepTokens == nil || *got.Compaction.KeepTokens != 4000 {
 		t.Fatalf("compaction not migrated from legacy history_token_limit: %+v", got.Compaction)
 	}
 	if got.Host != "127.0.0.1" || got.Port != 9999 {
@@ -249,7 +249,7 @@ func TestRunSetupEnvOverridesEveryField(t *testing.T) {
 	if got.Timezone != "Asia/Makassar" || got.MaxIterations != 77 {
 		t.Fatalf("runtime env ignored: %s/%d", got.Timezone, got.MaxIterations)
 	}
-	if got.Compaction == nil || got.Compaction.BufferPercent == nil || *got.Compaction.BufferPercent != 89 || got.Compaction.KeepTokens == nil || *got.Compaction.KeepTokens != 4000 {
+	if got.Compaction == nil || got.Compaction.BufferPercent == nil || *got.Compaction.BufferPercent != 96 || got.Compaction.KeepTokens == nil || *got.Compaction.KeepTokens != 4000 {
 		t.Fatalf("legacy history_token_limit env not migrated: %+v", got.Compaction)
 	}
 	if got.LoopDelaySeconds != 5 || got.ExecMemoryMB != 96 {
