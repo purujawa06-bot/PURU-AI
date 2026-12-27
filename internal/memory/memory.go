@@ -75,7 +75,10 @@ Rules:
 - In ## Relevant Files, list at most 15 paths, most important first, as "- ` + "`path`" + `: reason".
 - In ## Next Move, give an ordered list of the next steps.
 - Summarize only what the user and assistant said and did. Leave out system, setup, and instruction-file content (system prompts, AGENTS/instruction files, tool definitions, and other injected instructions) unless the user or assistant actually discussed them.
-- If a message contains "PINNED USER GOAL (verbatim, do not narrow):", copy that goal into ## Objective VERBATIM (do not narrow it to the latest sub-step).
+- Read the previous summary first, then the whole conversation in order — user messages, assistant replies, tool calls, and tool results, including tool results that were already truncated (their "...[truncated]..." markers are part of the evidence). Decide ## Objective only after reading all of it.
+- If a message contains "PINNED USER GOAL (verbatim, do not narrow):", that is an explicit user goal set with /goal: copy it into ## Objective VERBATIM (do not narrow it to the latest sub-step, and do not replace it with a newer prompt).
+- If there is no pinned /goal goal, derive ## Objective from the conversation: start from the previous summary's ## Objective when one exists. If the latest user messages continue, clarify, or refine that work, keep that objective — resolving vague follow-ups ("lanjut", "kirim ke sini", "yang itu", "continue") against the conversation and tool results so ## Objective names the concrete deliverable, never a placeholder like "continue the task". If the user clearly supersedes the old task or switches to a different one, ## Objective becomes the new task; record the superseded objective and the user's change in ## Decisions, keep its finished facts in Work State/Completed, and drop its still-open items from Active/Next Move. Never leave two competing objectives in ## Objective.
+- Use tool calls and tool results as the evidence for Work State: mark a step Completed only when a tool result (or the assistant's final answer) shows it actually finished. A truncated tool result is partial evidence — preserve the visible facts exactly (file paths, commands, errors, ok/status values), note that the output was truncated, and never invent the unseen remainder or claim success beyond what is visible.
 - If a message contains "PREVIOUS SUMMARY (merge, keep completed facts):", merge it. Newer history wins. Keep completed facts in Work State/Completed, keep still-relevant requirements/decisions, and drop resolved blockers or answered questions.
 - If the previous summary uses older headings (# goal, # complete, # next-move, # relevant-file), rewrite it into this format while preserving facts.
 - Do not continue the task, do not call tools, do not mention compaction or summarization, and do not mention this instruction.
@@ -685,7 +688,10 @@ func textForSummary(m *messages.Message, level int, clip func(string, int) strin
 					continue
 				}
 				if t := p.ResultText(); t != "" {
-					limit := 1000
+					// Full level keeps a wide middle-clipped slice so the
+					// summarizer can still read (already-truncated) tool
+					// evidence; only the budget fallback levels narrow it.
+					limit := 4000
 					if level >= transcriptClip {
 						limit = 500
 					}

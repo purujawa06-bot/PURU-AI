@@ -17,7 +17,7 @@
 - **Fast & lightweight** — Single Go binary, small footprint.
 - **Local tools** — File operations, shell execution, web fetch/search, scheduled jobs.
 - **Context management** — Long-term memory in `memory/MEMORY.md`, automatic compaction summaries in `memory/context/`; summaries are injected as conversation checkpoint messages (not system prompt).
-- **LLM goal loop** — Detects user goals with an LLM classifier, judges completion after each turn, and continues until done/paused/blocked.
+- **LLM goal loop** — Goals are set explicitly with `/goal`; an LLM judge checks completion after each turn and continues until done/paused/blocked. Compaction never creates a goal.
 - **Bilingual UI** — Bot command/menu messages in English (`lang: "en"`) or Indonesian (`lang: "id"`).
 - **Skills** — `skills/*/SKILL.md` catalog loaded on demand via `read_file`.
 - **Security controls** — Workspace restriction, allowed Telegram users, exec memory cap. An empty `telegram_allowed_users` lets anyone use the bot; set your Telegram user ID to restrict access.
@@ -28,7 +28,7 @@
 graph TD
     User[Telegram User] <--> Engine(PURU-AI Engine)
     Engine <--> LLM{AI Model API}
-    Engine <--> Goal[Goal Classifier/Judge]
+    Engine <--> Goal[Goal Judge]
     Engine <--> Workspace[Local Workspace]
     Workspace --- Files[File System]
     Workspace --- Shell[Shell Exec]
@@ -102,15 +102,14 @@ Unknown commands return a hint and are not sent to the AI.
 
 ### Goal Behavior
 
-PURU-AI goal mode is LLM-driven and compaction-triggered:
+PURU-AI goal mode is explicit and judge-driven:
 
-- A goal is created/updated **only when mid-run compaction is needed** (token overflow/limit), to reduce API cost.
-- If no goal exists, the classifier LLM creates one from the current turn using the latest user message plus recent conversation transcript (so vague follow-ups like "send it here" can be resolved into a concrete deliverable).
-- If a goal is `active`, it is kept as-is during compaction (no classifier call).
-- If a goal is `paused` or `blocked`, the classifier may overwrite it on the next mid-run compaction.
-- After each agent turn, an LLM judge returns `done`, `continue`, `blocked`, or `paused`. The judge trusts the assistant's final answer as primary evidence; missing tool-output evidence alone does not force `continue`.
+- A goal is created **only** with `/goal <text>` (or the goal menu) — like OpenCode, compaction never creates, replaces, clears, or reactivates a goal on any path (pre-turn, background, or mid-run).
+- An active `/goal` goal is pinned verbatim into every compaction summary (`## Objective`) and kept across compactions.
+- Without a `/goal` goal, compaction still preserves direction: the summarizer reads the previous summary plus the full conversation — user/assistant messages, tool calls, and tool results (including already-truncated ones) — and decides in summary text only whether to keep the current objective (same task, clarifications, vague follow-ups like "continue"/"send it here") or supersede it (the user clearly switches tasks; the old objective is then recorded as superseded in `## Decisions`).
+- After each agent turn, an LLM judge returns `done`, `continue`, `blocked`, or `paused`. For action/tool goals the verdict must rest on tool evidence (the assistant claiming success is not evidence); for conversational goals the judge trusts the assistant's final answer.
 - `continue` runs another turn automatically (max rounds/stalls limited).
-- `done` marks the goal complete and clears it.
+- `done` marks the goal complete; it persists until `/goal clear` or a new `/goal`.
 - `/goal <text>` sets a goal manually and starts immediately (kickoff).
 - `/goal pause`, `/goal resume`, `/goal clear` are supported.
 
@@ -150,10 +149,10 @@ Important fields:
 | `model.models[].context_window` | Model context window for compaction budgeting. |
 | `compaction.compact_at_percent` | Trigger compaction when total request reaches this percent of context window. |
 | `compaction.keep_percent` | Keep this percent of context window as recent tail after compaction. |
-| `goal.enabled` | Enable LLM goal classifier/judge loop. |
+| `goal.enabled` | Enable the LLM goal judge loop for explicit `/goal` goals. |
 | `goal.max_rounds` | Max continuation rounds (1-50, default 10). |
 | `goal.max_stalls` | Pause after repeated no-progress rounds (default 3). |
-| `goal.model` | Optional model alias for goal classifier/judge; empty uses active/default model. |
+| `goal.model` | Optional model alias for the goal judge; empty uses active/default model. |
 | `restrict_workspace` | Jail file tools and the shell working directory to the workspace (the example config sets `true`). |
 | `telegram_allowed_users` | Telegram user IDs allowed to use the bot. Empty = anyone can use it; set your ID to restrict access. |
 
@@ -177,7 +176,7 @@ go build ./...
 - **Cepat & ringan** — Satu binary Go, footprint kecil.
 - **Tool lokal** — Operasi file, eksekusi shell, web fetch/search, jadwal.
 - **Manajemen konteks** — Memori jangka panjang di `memory/MEMORY.md`, ringkasan compaction otomatis di `memory/context/`; ringkasan disuntikkan sebagai pesan checkpoint percakapan (bukan system prompt).
-- **Goal loop berbasis LLM** — Mendeteksi goal user lewat classifier LLM, menilai selesai/tidak setelah tiap turn, dan melanjutkan otomatis sampai selesai/paused/blocked.
+- **Loop goal LLM** — Goal dibuat eksplisit lewat `/goal`; judge LLM menilai selesai/tidak setelah tiap turn dan melanjutkan otomatis sampai selesai/paused/blocked. Compaction tidak pernah membuat goal.
 - **UI bilingual** — Pesan command/menu bot bisa English (`lang: "en"`) atau Indonesia (`lang: "id"`).
 - **Skills** — Katalog `skills/*/SKILL.md` dimuat on demand via `read_file`.
 - **Kontrol keamanan** — Pembatasan workspace, allowlist user Telegram, batas RAM exec. `telegram_allowed_users` kosong berarti siapa pun bisa memakai bot; isi Telegram user ID Anda untuk membatasi akses.
@@ -188,7 +187,7 @@ go build ./...
 graph TD
     User[Pengguna Telegram] <--> Engine(PURU-AI Engine)
     Engine <--> LLM{API Model AI}
-    Engine <--> Goal[Classifier/Judge Goal]
+    Engine <--> Goal[Judge Goal]
     Engine <--> Workspace[Workspace Lokal]
     Workspace --- Files[Sistem File]
     Workspace --- Shell[Eksekusi Shell]
@@ -262,15 +261,14 @@ Command yang tidak dikenal akan dibalas dengan petunjuk dan tidak dikirim ke AI.
 
 ### Perilaku Goal
 
-Mode goal PURU-AI berbasis LLM dan dipicu saat compaction:
+Mode goal PURU-AI bersifat eksplisit dan digerakkan judge:
 
-- Goal dibuat/diperbarui **hanya saat mid-run compaction dibutuhkan** (overflow/batas token), untuk hemat API.
-- Jika belum ada goal, classifier LLM membuat goal dari pesan turn saat ini memakai pesan user terbaru plus transkrip percakapan terbaru (supaya tindak lanjut yang samar seperti "kirim ke sini" bisa diubah jadi deliverable yang konkret).
-- Jika goal `active`, goal dipertahankan saat compaction (tanpa panggilan classifier).
-- Jika goal `paused` atau `blocked`, classifier boleh menimpa pada mid-run compaction berikutnya.
-- Setelah tiap turn agent selesai, judge LLM mengembalikan `done`, `continue`, `blocked`, atau `paused`. Judge mempercayai jawaban akhir asisten sebagai bukti utama; tidak adanya bukti output tool saja tidak memaksa `continue`.
+- Goal dibuat **hanya** lewat `/goal <text>` (atau menu goal) — seperti OpenCode, compaction tidak pernah membuat, mengganti, menghapus, atau mengaktifkan ulang goal di jalur mana pun (pre-turn, background, atau mid-run).
+- Goal `/goal` yang `active` di-pin verbatim ke setiap ringkasan compaction (`## Objective`) dan dipertahankan antar-compaction.
+- Tanpa goal `/goal`, compaction tetap menjaga arah: summarizer membaca ringkasan sebelumnya plus seluruh percakapan — pesan user/assistant, tool call, dan tool result (termasuk yang sudah ter-truncate) — lalu memutuskan hanya di teks ringkasan apakah objective saat ini dipertahankan (tugas sama, klarifikasi, tindak lanjut samar seperti "lanjut"/"kirim ke sini") atau digantikan (user jelas berganti tugas; objective lama dicatat sebagai superseded di `## Decisions`).
+- Setelah tiap turn agent selesai, judge LLM mengembalikan `done`, `continue`, `blocked`, atau `paused`. Untuk goal aksi/tool, verdict harus berbasis bukti tool (klaim asisten sukses bukan bukti); untuk goal percakapan, judge mempercayai jawaban akhir asisten.
 - `continue` menjalankan turn berikutnya otomatis (dibatasi max rounds/stalls).
-- `done` menandai goal selesai dan menghapus goal.
+- `done` menandai goal selesai; goal tetap tersimpan sampai `/goal clear` atau `/goal` baru.
 - `/goal <text>` mengatur goal manual dan langsung mulai (kickoff).
 - `/goal pause`, `/goal resume`, `/goal clear` didukung.
 
@@ -310,10 +308,10 @@ Field penting:
 | `model.models[].context_window` | Jendela konteks model untuk perhitungan compaction. |
 | `compaction.compact_at_percent` | Trigger ringkas saat total request mencapai persen ini dari context window. |
 | `compaction.keep_percent` | Simpan persen ini dari context window sebagai tail terbaru setelah ringkas. |
-| `goal.enabled` | Aktifkan classifier/judge goal LLM. |
+| `goal.enabled` | Aktifkan loop judge LLM untuk goal `/goal` eksplisit. |
 | `goal.max_rounds` | Maksimal putaran lanjutan (1-50, default 10). |
 | `goal.max_stalls` | Jeda setelah putaran tanpa kemajuan berulang (default 3). |
-| `goal.model` | Alias model opsional untuk classifier/judge goal; kosong = model aktif/default. |
+| `goal.model` | Alias model opsional untuk judge goal; kosong = model aktif/default. |
 | `restrict_workspace` | Kurung tool file dan direktori kerja shell di dalam workspace (contoh config memakai `true`). |
 | `telegram_allowed_users` | ID user Telegram yang boleh memakai bot. Kosong = siapa pun bisa; isi ID Anda untuk membatasi akses. |
 

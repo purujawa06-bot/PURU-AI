@@ -90,7 +90,7 @@ func process(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *mem
 	}
 	if limit := cfg.EffectiveHistoryTokenBudget(); limit > 0 && len(stored) > 0 && history.TokenCountFullWithTools(renderedSystemPrompt(cfg, agent, opts), stored, prompt, toolDefs) >= limit {
 		cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		transcript := memory.BuildTranscript(memory.TranscriptInput{Goal: prompt, PrevSummary: memory.LatestSummaryForUser(cfg.Workspace, chatID), History: stored})
+		transcript := memory.BuildTranscript(memory.TranscriptInput{UserMessage: prompt, PrevSummary: memory.LatestSummaryForUser(cfg.Workspace, chatID), History: stored})
 		rel, summary, cerr := mem.CompactWithSummaryBudgetForUser(cctx, transcript, cfg.EffectiveSummaryInputBudgetFor(""), chatID)
 		cancel()
 		if cerr != nil {
@@ -98,7 +98,6 @@ func process(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *mem
 		} else if strings.TrimSpace(summary) != "" {
 			stored = history.KeepRecentTail(memory.WithoutCheckpoint(stored), cfg.EffectiveRecentTailBudgetFor(""))
 			stored = memory.PrependCheckpoint(stored, summary)
-			stored = memory.EnsureGoalInHistory(stored, prompt)
 			_ = hist.Set(chatID, stored)
 			fmt.Printf("(saved: %s)\n", rel)
 		}
@@ -122,7 +121,6 @@ func process(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *mem
 		}
 		kept := history.KeepRecentTail(memory.WithoutCheckpoint(msgs), tail)
 		kept = memory.PrependCheckpoint(kept, summary)
-		kept = memory.EnsureGoalInHistory(kept, prompt)
 		if budget > 0 {
 			kept = history.FitMessagesToBudget(kept, budget)
 		}

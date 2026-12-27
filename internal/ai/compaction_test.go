@@ -147,7 +147,7 @@ func TestMidRunCompactionPreservesPinnedGoalAcrossMultipleCompactions(t *testing
 	}
 }
 
-func TestCompactMessagesForSummaryStripsToolParts(t *testing.T) {
+func TestCompactMessagesForSummaryPreservesToolParts(t *testing.T) {
 	h := []*messages.Message{{Role: "user"}}
 	messages.SetContentString(h[0], "hi")
 	resp := []*messages.Message{{Role: "assistant"}}
@@ -155,10 +155,15 @@ func TestCompactMessagesForSummaryStripsToolParts(t *testing.T) {
 		{"type": json.RawMessage(`"text"`), "text": json.RawMessage(`"working"`)},
 		{"type": json.RawMessage(`"tool-call"`), "toolCallId": json.RawMessage(`"tc1"`), "toolName": json.RawMessage(`"exec"`), "input": json.RawMessage(`{"command":"ls"}`)},
 	})
+	tool := &messages.Message{Role: "tool"}
+	messages.SetContentParts(tool, []messages.Part{
+		{"type": json.RawMessage(`"tool-result"`), "toolCallId": json.RawMessage(`"tc1"`), "toolName": json.RawMessage(`"exec"`), "output": json.RawMessage(`{"type":"text","value":"file.txt ...[truncated]"}`)},
+	})
+	resp = append(resp, tool)
 	injected := []string{"extra"}
 	out := compactMessagesForSummary(h, "task", "goal asli", "summary lama", injected, resp)
-	// goal + prev summary + history + user + injected + assistant text
-	if len(out) != 6 {
+	// goal + prev summary + history + user + injected + assistant + tool
+	if len(out) != 7 {
 		t.Fatalf("len=%d %#v", len(out), out)
 	}
 	if !strings.Contains(out[0].Text(), "PINNED USER GOAL") || !strings.Contains(out[0].Text(), "goal asli") {
@@ -169,6 +174,18 @@ func TestCompactMessagesForSummaryStripsToolParts(t *testing.T) {
 	}
 	if out[5].Role != "assistant" || strings.TrimSpace(out[5].Text()) != "working" {
 		t.Fatalf("unexpected assistant msg: %#v", out[5])
+	}
+	// Tool evidence from the running segment must survive for the summarizer.
+	parts := messages.ContentParts(out[5])
+	if len(parts) != 2 || parts[1].Type() != "tool-call" || !strings.Contains(parts[1].ToolCallText(), "exec") {
+		t.Fatalf("tool-call part lost: %#v", parts)
+	}
+	if out[6].Role != "tool" {
+		t.Fatalf("tool result msg missing: %#v", out[6])
+	}
+	tparts := messages.ContentParts(out[6])
+	if len(tparts) != 1 || !strings.Contains(tparts[0].ResultText(), "...[truncated]") {
+		t.Fatalf("truncated tool result lost: %#v", tparts)
 	}
 }
 
@@ -201,19 +218,20 @@ func TestMidRunCompactionShrinksOversizedNewestTurn(t *testing.T) {
 	}
 }
 
-func TestMidRunCompactionPassesTranscriptToGoalCallback(t *testing.T) {
+// Mid-run compaction without an explicit /goal goal: the summarizer
+// transcript carries the full conversation (history + latest user message)
+// but no pinned goal — compaction must not invent one.
+func TestMidRunCompactionTranscriptHasConversationNoGoalPin(t *testing.T) {
 	ws := t.TempDir()
 	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 2000, MaxIterations: 5}
 	agent := &Agent{Client: doneModel{}, Config: cfg}
 
 	var gotTranscript []*messages.Message
 	opts := &ProcessOptions{ChatID: 8, Compact: func(_ context.Context, msgs []*messages.Message) ([]*messages.Message, error) {
-		return ensureGoalInHistory(messages.KeepLastExchange(msgs), ""), nil
-	}, OnMidRunCompact: func(_ context.Context, transcript []*messages.Message) string {
 		if gotTranscript == nil {
-			gotTranscript = append([]*messages.Message(nil), transcript...)
+			gotTranscript = append([]*messages.Message(nil), msgs...)
 		}
-		return "Send the On My Way song list to this chat"
+		return ensureGoalInHistory(messages.KeepLastExchange(msgs), ""), nil
 	}}
 
 	history := []*messages.Message{{Role: "user"}, {Role: "assistant"}, {Role: "assistant"}}
@@ -225,7 +243,7 @@ func TestMidRunCompactionPassesTranscriptToGoalCallback(t *testing.T) {
 		t.Fatalf("expected result, got %#v", res)
 	}
 	if len(gotTranscript) == 0 {
-		t.Fatalf("expected transcript passed to goal callback")
+		t.Fatalf("expected compaction transcript")
 	}
 	foundUser := false
 	foundSong := false
@@ -234,6 +252,9 @@ func TestMidRunCompactionPassesTranscriptToGoalCallback(t *testing.T) {
 			continue
 		}
 		txt := m.Text()
+		if strings.Contains(txt, "PINNED USER GOAL") {
+			t.Fatalf("compaction must not pin a goal without /goal: %#v", m)
+		}
 		if m.Role == "user" && strings.Contains(txt, "kirim ke sini") {
 			foundUser = true
 		}

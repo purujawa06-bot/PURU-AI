@@ -1,4 +1,6 @@
-// Package goal implements LLM-based goal detection, judging, and continuation state.
+// Package goal implements explicit /goal state and LLM judging for it.
+// Goals are created only by the user via /goal (command or menu); compaction
+// never creates, replaces, or clears a goal.
 package goal
 
 import (

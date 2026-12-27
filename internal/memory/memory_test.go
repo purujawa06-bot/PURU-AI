@@ -242,8 +242,8 @@ func TestHistoryTextLevelDropsToolOutputs(t *testing.T) {
 	messages.SetContentParts(m, []messages.Part{call, result})
 
 	full := historyTextLevel([]*messages.Message{m}, transcriptFull, 0)
-	if !strings.Contains(full, "[tool-result]") || strings.Contains(full, strings.Repeat("x", 2000)) {
-		t.Fatalf("full level should include a clipped tool result, got %d chars", len(full))
+	if !strings.Contains(full, "[tool-result]") || !strings.Contains(full, "[truncated for summary]") || strings.Contains(full, strings.Repeat("x", 5000)) {
+		t.Fatalf("full level should include a wide middle-clipped tool result, got %d chars", len(full))
 	}
 	dropped := historyTextLevel([]*messages.Message{m}, transcriptDropTools, 0)
 	if !strings.Contains(dropped, "[omitted for summary]") {
@@ -252,6 +252,23 @@ func TestHistoryTextLevelDropsToolOutputs(t *testing.T) {
 	userOnly := historyTextLevel([]*messages.Message{m}, transcriptUserOnly, 0)
 	if strings.Contains(userOnly, "tool") {
 		t.Fatalf("user-only level should not include tool details: %q", userOnly)
+	}
+}
+
+func TestSummaryInstructionObjectiveAndEvidenceRules(t *testing.T) {
+	instr := summaryInstruction(true)
+	for _, want := range []string{
+		"PINNED USER GOAL (verbatim, do not narrow):",
+		"explicit user goal set with /goal",
+		"derive ## Objective from the conversation",
+		"supersedes the old task",
+		"Never leave two competing objectives",
+		"already truncated",
+		"never invent the unseen remainder",
+	} {
+		if !strings.Contains(instr, want) {
+			t.Fatalf("summary instruction missing %q:\n%s", want, instr)
+		}
 	}
 }
 

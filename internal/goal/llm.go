@@ -9,60 +9,6 @@ import (
 	"github.com/tmc/langchaingo/llms"
 )
 
-func Classify(ctx context.Context, model llms.Model, currentGoal, currentStatus, userMessage, conversation string) (ClassifyResult, error) {
-	if model == nil {
-		return ClassifyResult{}, fmt.Errorf("goal classifier model not configured")
-	}
-	msg := strings.TrimSpace(userMessage)
-	if msg == "" {
-		return ClassifyResult{}, fmt.Errorf("empty user message")
-	}
-	current := strings.TrimSpace(currentGoal)
-	status := strings.TrimSpace(currentStatus)
-	if current == "" {
-		current = "(none)"
-		status = "none"
-	}
-	if status == "" {
-		status = "none"
-	}
-	conversation = strings.TrimSpace(conversation)
-	if conversation == "" {
-		conversation = "(empty)"
-	}
-	prompt := fmt.Sprintf(classifierPrompt, status, escapeObjective(current), escapeObjective(msg), escapeObjective(conversation))
-	resp, err := model.GenerateContent(ctx, []llms.MessageContent{
-		llms.TextParts(llms.ChatMessageTypeHuman, prompt),
-	}, llms.WithTemperature(0))
-	if err != nil {
-		return ClassifyResult{}, err
-	}
-	text := responseText(resp)
-	r, ok := ParseClassify(text)
-	if !ok {
-		return ClassifyResult{}, fmt.Errorf("invalid classifier response: %q", truncate(text, 200))
-	}
-	if r.Action == "keep" && current == "(none)" {
-		r.Action = "none"
-		r.Objective = ""
-	}
-	if r.Action == "none" {
-		r.Objective = ""
-	}
-	if r.Action != "clear" && r.Action != "none" && strings.TrimSpace(r.Objective) == "" {
-		if current != "(none)" && (status == StatusActive || status == "paused" || status == StatusBlocked) {
-			r.Objective = currentGoal
-			r.Action = "keep"
-		} else {
-			// No usable objective and no current goal to keep: the message
-			// is one-shot. Do not invent a persistent goal from the raw text.
-			r.Objective = ""
-			r.Action = "none"
-		}
-	}
-	return r, nil
-}
-
 // Judge is the lenient wrapper kept for compatibility: it trusts the
 // assistant final answer (requireEvidence=false).
 func Judge(ctx context.Context, model llms.Model, objective, runtimeFacts, conversation, finalAnswer string) (JudgeResult, error) {

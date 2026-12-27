@@ -57,7 +57,7 @@ type reasoningClient interface {
 }
 
 const stepLimitHint = "Step limit reached (max_iterations). Type `continue` to carry on."
-const midRunCompactionHint = "Lanjutkan tugas sebelumnya. Konteks sudah diringkas otomatis karena batas token terlampaui; gunakan ringkasan di system prompt dan PINNED USER GOAL di bawah. Jangan ulangi langkah yang sudah selesai."
+const midRunCompactionHint = "Lanjutkan tugas sebelumnya. Konteks sudah diringkas otomatis karena batas token terlampaui; gunakan ringkasan checkpoint di awal riwayat — bagian ## Objective di ringkasan adalah objective saat ini (berasal dari percakapan terakhir, atau dari PINNED USER GOAL bila /goal aktif). Jangan ulangi langkah yang sudah selesai."
 
 // Usage is the token usage of a single model round-trip.
 type Usage struct {
@@ -107,9 +107,11 @@ type ProcessOptions struct {
 	Channel string
 	// User is the Telegram requester (nil in CLI).
 	User *TelegramUser
-	// TaskGoal is the pinned original user request for this chat. It is preserved
-	// across mid-run compactions and injected into summaries/continuations so the
-	// agent does not drift to the last sub-step.
+	// TaskGoal is the explicit /goal objective for this chat (empty when no
+	// /goal goal is active). It is pinned across mid-run compactions so the
+	// agent does not drift to the last sub-step. Compaction never creates or
+	// changes it: without a /goal goal the compacted summary's ## Objective,
+	// derived by the summarizer from the conversation, carries the objective.
 	TaskGoal string
 	// Model selects a configured model alias for this request. Empty uses the
 	// default model.
@@ -126,12 +128,6 @@ type ProcessOptions struct {
 	CompactWithBudget func(ctx context.Context, msgs []*messages.Message, budget int) ([]*messages.Message, error)
 	// OnCompacting is called when mid-run compaction starts/ends.
 	OnCompacting func(start bool)
-	// OnMidRunCompact is called before mid-run compaction (overflow or token-limit).
-	// transcript carries recent conversation (history, current user message,
-	// injected prompts, and assistant responses from the running segment) so the
-	// callback can resolve context-dependent messages into a concrete goal.
-	// It may create/update a goal and returns the objective to pin in the compacted context.
-	OnMidRunCompact func(ctx context.Context, transcript []*messages.Message) string
 	// InitProfile enables the explicit /init profile-setup preamble for this turn.
 	// It is prepended to the model input only and never stored in history.
 	InitProfile bool
@@ -902,26 +898,6 @@ func ensureGoalInHistory(history []*messages.Message, goal string) []*messages.M
 	return memory.EnsureGoalInHistory(history, goal)
 }
 
-func (a *Agent) midRunTranscript(history []*messages.Message, userMessage string, injected []string, resp []*messages.Message, prevSummary string) []*messages.Message {
-	return memory.BuildTranscript(memory.TranscriptInput{
-		OmitGoal:    true,
-		PrevSummary: prevSummary,
-		History:     history,
-		UserMessage: userMessage,
-		Injected:    injected,
-		Response:    resp,
-	})
-}
-
-func (a *Agent) midRunGoal(ctx context.Context, opts *ProcessOptions, taskGoal string, transcript []*messages.Message) string {
-	if opts != nil && opts.OnMidRunCompact != nil {
-		if g := strings.TrimSpace(opts.OnMidRunCompact(ctx, transcript)); g != "" {
-			return g
-		}
-	}
-	return strings.TrimSpace(taskGoal)
-}
-
 func compactMessagesForSummary(history []*messages.Message, userMessage, goal, prevSummary string, injected []string, resp []*messages.Message) []*messages.Message {
 	return memory.BuildTranscript(memory.TranscriptInput{
 		Goal:        goal,
@@ -1067,8 +1043,11 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 				memoryContent = string(b)
 			}
 		}
-		taskGoal := strings.TrimSpace(originalInput)
-		if opts != nil && strings.TrimSpace(opts.TaskGoal) != "" {
+		// Only an explicit /goal objective is pinned; the latest prompt is
+		// never promoted to a goal by compaction (it reaches the summarizer
+		// as the transcript's user message either way).
+		taskGoal := ""
+		if opts != nil {
 			taskGoal = strings.TrimSpace(opts.TaskGoal)
 		}
 
@@ -1122,8 +1101,6 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 				if prevSummary == "" && a.Config != nil {
 					prevSummary = memory.LatestSummaryForUser(a.Config.Workspace, chatKey)
 				}
-				goalTranscript := a.midRunTranscript(currentHistory, originalInput, accumulatedInjected, accumulatedResp, prevSummary)
-				taskGoal = a.midRunGoal(ctx, opts, taskGoal, goalTranscript)
 				if compactedOnce {
 					// The previous compaction's checkpoint is still current:
 					// this run was rejected before producing new responses, so
@@ -1204,8 +1181,6 @@ func (a *Agent) ProcessMessage(ctx context.Context, userMessage string, history 
 			if prevSummary == "" && a.Config != nil {
 				prevSummary = memory.LatestSummaryForUser(a.Config.Workspace, chatKey)
 			}
-			goalTranscript := a.midRunTranscript(currentHistory, originalInput, accumulatedInjected, accumulatedResp, prevSummary)
-			taskGoal = a.midRunGoal(ctx, opts, taskGoal, goalTranscript)
 			// Note: unlike the overflow path above, this segment may have
 			// aborted before producing responses precisely because the
 			// previous compaction did not shrink enough — so always run a

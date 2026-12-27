@@ -15,9 +15,10 @@ const (
 
 // TranscriptInput holds the pieces needed to build a compaction transcript.
 type TranscriptInput struct {
-	// OmitGoal skips the pinned goal message. Used when building a transcript
-	// for the goal classifier, which must not see a goal it has not created yet.
-	OmitGoal    bool
+	// Goal is an explicit user goal created via /goal (or the goal menu).
+	// Compaction never invents one: when Goal is empty no pinned-goal
+	// message is emitted and the summarizer derives ## Objective from the
+	// previous summary plus the conversation itself.
 	Goal        string
 	PrevSummary string
 	History     []*messages.Message
@@ -27,18 +28,15 @@ type TranscriptInput struct {
 }
 
 // BuildTranscript builds a deterministic compaction transcript. It pins the
-// goal, includes the previous summary for merge, then appends history, the
-// current user message, injected prompts, and assistant response text.
+// explicit /goal goal when present, includes the previous summary for merge,
+// then appends history, the current user message, injected prompts, and the
+// in-flight response messages verbatim (assistant text plus tool-call and
+// tool-result parts, so the summarizer sees the same tool evidence —
+// including already-truncated results — that the agent saw).
 // Checkpoint messages in history are stripped; their summary is used as
 // PreviousSummary fallback so compaction can merge incrementally.
 func BuildTranscript(in TranscriptInput) []*messages.Message {
-	goal := ""
-	if !in.OmitGoal {
-		goal = strings.TrimSpace(in.Goal)
-		if goal == "" {
-			goal = strings.TrimSpace(in.UserMessage)
-		}
-	}
+	goal := strings.TrimSpace(in.Goal)
 	history := WithoutCheckpoint(in.History)
 	prevSummary := strings.TrimSpace(in.PrevSummary)
 	if prevSummary == "" {
@@ -68,16 +66,16 @@ func BuildTranscript(in TranscriptInput) []*messages.Message {
 		out = append(out, m)
 	}
 	for _, m := range in.Response {
-		if m == nil || m.Role != "assistant" {
+		if m == nil {
 			continue
 		}
-		text := strings.TrimSpace(m.Text())
-		if text == "" {
-			continue
+		switch m.Role {
+		case "assistant", "tool", "user":
+			// Preserve the message as-is (tool-call/tool-result parts
+			// included); stripping to plain text would hide the tool
+			// evidence the summarizer needs to judge what is done.
+			out = append(out, m)
 		}
-		am := &messages.Message{Role: "assistant"}
-		messages.SetContentString(am, text)
-		out = append(out, am)
 	}
 	return out
 }

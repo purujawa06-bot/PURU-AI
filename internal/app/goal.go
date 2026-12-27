@@ -84,80 +84,10 @@ func activeGoalObjective(chatID int64) string {
 	return strings.TrimSpace(st.Objective)
 }
 
-// ensureGoalAtMidRunCompact creates or replaces a goal only when mid-run compaction is needed.
-// Active goals are kept (no LLM call). Paused/blocked goals may be replaced by the classifier.
-func (a *App) ensureGoalAtMidRunCompact(ctx context.Context, chatID int64, turnMessage, transcript string, opts *ai.ProcessOptions) string {
-	gc := a.goalCfg()
-	if !gc.GoalEnabled() {
-		return ""
-	}
-	current := loadGoalState(chatID)
-	if current != nil && current.Status == goalpkg.StatusActive {
-		return strings.TrimSpace(current.Objective)
-	}
-	msg := strings.TrimSpace(turnMessage)
-	if msg == "" {
-		if current != nil && (current.Status == goalpkg.StatusPaused || current.Status == goalpkg.StatusBlocked) {
-			return ""
-		}
-		return ""
-	}
-	model := a.goalModel(opts)
-	if model == nil {
-		return ""
-	}
-	currentObj := ""
-	currentStatus := "none"
-	if current != nil && (current.Status == goalpkg.StatusPaused || current.Status == goalpkg.StatusBlocked) {
-		currentObj = current.Objective
-		currentStatus = current.Status
-	}
-	res, err := goalpkg.Classify(ctx, model, currentObj, currentStatus, msg, transcript)
-	if err != nil {
-		log.Printf("[goal] mid-run classify chat=%d: %v", chatID, err)
-		return ""
-	}
-	now := time.Now().UnixMilli()
-	switch res.Action {
-	case "clear":
-		if current != nil && (current.Status == goalpkg.StatusPaused || current.Status == goalpkg.StatusBlocked) {
-			_ = goalpkg.Clear(chatID)
-		}
-		return ""
-	case "keep":
-		if current != nil && (current.Status == goalpkg.StatusPaused || current.Status == goalpkg.StatusBlocked) {
-			if strings.TrimSpace(res.Objective) != "" {
-				current.Objective = res.Objective
-			}
-			current.Status = goalpkg.StatusActive
-			current.Rounds = 0
-			current.Stalls = 0
-			current.Reason = ""
-			current.MaxRounds = gc.MaxRounds
-			current.UpdatedAt = now
-			_ = goalpkg.Save(chatID, current)
-			return strings.TrimSpace(current.Objective)
-		}
-		// No current goal to keep (Classify normally converts this to
-		// "none"); do not invent a persistent goal.
-		return ""
-	case "new":
-		obj := strings.TrimSpace(res.Objective)
-		if obj == "" {
-			return ""
-		}
-		st := goalpkg.NewState(obj, gc.MaxRounds)
-		st.UpdatedAt = now
-		_ = goalpkg.Save(chatID, st)
-		return st.Objective
-	case "none":
-		// One-shot message: no persistent goal. Save and clear nothing;
-		// the caller still gets its ephemeral objective via fallback.
-		return ""
-	default:
-		return ""
-	}
-}
+// Goals are created only explicitly via /goal (command or goal menu).
+// Compaction never creates, replaces, clears, or reactivates a goal;
+// the summarizer derives ## Objective from the previous summary plus
+// the full conversation (keep-vs-supersede decided in summary text only).
 
 func (a *App) judgeGoal(ctx context.Context, chatID int64, st *goalpkg.State, history []*messages.Message, userMessage string, assistant []*messages.Message, finalAnswer string, opts *ai.ProcessOptions) (goalpkg.JudgeResult, error) {
 	gc := a.goalCfg()

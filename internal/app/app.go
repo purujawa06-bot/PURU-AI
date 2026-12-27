@@ -814,9 +814,10 @@ func (a *App) compactNeededFor(chatID int64, stored []*messages.Message, input s
 
 // runCompact summarizes history into memory/context, keeps a recent token tail,
 // prepends a checkpoint user message, and pins the goal. On failure history is
-// kept as-is for retry. userMessage is the incoming turn's prompt: when no goal
-// is active (e.g. the previous goal completed), it becomes the summary objective
-// so a pre-turn compaction does not carry a stale objective forward.
+// kept as-is for retry. Only an explicit /goal goal is pinned; when none is
+// active the incoming prompt travels as a normal user message and the
+// summarizer derives ## Objective from the previous summary + conversation
+// (keeping or superseding the old objective in summary text only).
 func (a *App) runCompact(ctx context.Context, userID int64, stored []*messages.Message, goal, userMessage string) []*messages.Message {
 	return a.runCompactBudget(ctx, userID, stored, goal, userMessage, 0)
 }
@@ -832,13 +833,11 @@ func (a *App) runCompactBudget(ctx context.Context, userID int64, stored []*mess
 	if prevSummary == "" && a.cfg != nil {
 		prevSummary = memory.LatestSummaryForUser(a.cfg.Workspace, userID)
 	}
-	// The active goal is authoritative for the summary; only when none is
-	// active does the incoming prompt become the objective. The prompt is
-	// truncated so an oversized message cannot balloon the summarizer request.
+	// Only an explicit /goal goal is pinned for the summary. Without one,
+	// no goal is invented from the incoming prompt: the summarizer reads
+	// the prompt as the latest user message and decides keep-vs-supersede
+	// against the previous summary's ## Objective.
 	summaryGoal := strings.TrimSpace(goal)
-	if summaryGoal == "" {
-		summaryGoal = objectiveFromPrompt(userMessage)
-	}
 	transcript := memory.BuildTranscript(memory.TranscriptInput{
 		Goal:        summaryGoal,
 		PrevSummary: prevSummary,
@@ -885,21 +884,6 @@ func (a *App) keepAfterCompact(msgs []*messages.Message, summary, goal string, b
 		kept = history.FitMessagesToBudget(kept, budget)
 	}
 	return kept
-}
-
-// objectiveFromPrompt turns the incoming user prompt into a compaction
-// objective. It mirrors goal's objective cap (rune-safe) so a very long prompt
-// stays bounded; truncation is only used for the pre-turn summary, never for a
-// real goal state or the mid-run goal objective.
-func objectiveFromPrompt(prompt string) string {
-	prompt = strings.TrimSpace(prompt)
-	if prompt == "" {
-		return ""
-	}
-	if r := []rune(prompt); len(r) > goalpkg.MaxObjectiveChars {
-		prompt = string(r[:goalpkg.MaxObjectiveChars])
-	}
-	return prompt
 }
 
 func (a *App) tailBudgetFor(model string) int {
@@ -1074,9 +1058,6 @@ func (a *App) maybeStartBackgroundCompact(userID int64, stored []*messages.Messa
 	snapshot := append([]*messages.Message(nil), memory.WithoutCheckpoint(stored)...)
 	modelName := loadModelName(userID)
 	summaryGoal := strings.TrimSpace(goal)
-	if summaryGoal == "" {
-		summaryGoal = objectiveFromPrompt(userMessage)
-	}
 	prevSummary := memory.CheckpointSummary(stored)
 	if prevSummary == "" {
 		prevSummary = memory.LatestSummaryForUser(a.cfg.Workspace, userID)
@@ -1132,7 +1113,8 @@ func (a *App) maybeStartFileCompaction(userID int64) {
 // the model summarizes full history into memory/context/YYYY-MM-DD_HH-MM-SS.md,
 // keeps a recent token tail, and prepends a checkpoint user message to history.
 // On summarize failure history is kept as-is and the next message retries.
-// userMessage supplies the pre-turn objective when no goal is active.
+// userMessage is the incoming prompt, included in the summarizer transcript
+// as the latest user message (never promoted to a goal).
 func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages.Message, userMessage string) []*messages.Message {
 	a.maybeStartBackgroundCompact(userID, stored, activeGoalObjective(userID), userMessage)
 	a.maybeStartFileCompaction(userID)
@@ -1240,30 +1222,15 @@ func (a *App) processMessageWith(ctx context.Context, msg *telegram.Message, use
 		currentObjective = activeGoalObjective(userID)
 		opts.TaskGoal = currentObjective
 	}
+	// Mid-run compaction only summarizes; it never creates or changes a
+	// goal. opts.TaskGoal stays the explicit /goal objective (or empty),
+	// and the compactor's goalFn re-reads that same explicit goal.
 	a.wireMidRunCompact(opts, userID, func() string {
 		if initProfile {
 			return ""
 		}
 		return activeGoalObjective(userID)
 	})
-	goalEnsured := false
-	if !initProfile {
-		opts.OnMidRunCompact = func(ctx context.Context, transcript []*messages.Message) string {
-			if goalEnsured {
-				return activeGoalObjective(userID)
-			}
-			goalEnsured = true
-			convo := goalpkg.FormatTranscript(transcript)
-			if strings.TrimSpace(convo) == "" {
-				convo = goalpkg.FormatConversation(stored, userMessage, nil)
-			}
-			obj := a.ensureGoalAtMidRunCompact(ctx, userID, userMessage, convo, opts)
-			if strings.TrimSpace(obj) != "" {
-				opts.TaskGoal = obj
-			}
-			return obj
-		}
-	}
 
 	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, currentObjective, userMessage)
 
@@ -1903,8 +1870,9 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 	if st == nil {
 		return nil
 	}
-	// Treat kickoff as a user message through the normal path, but without re-classifying
-	// the goal (classifier would see kickoff text). So run agent directly with existing goal.
+	// Treat kickoff as a user message through the normal path, running the
+	// agent directly with the explicit /goal objective; compaction never
+	// creates or replaces goals.
 	userID := msg.From.ID
 	stored := a.hist.Get(userID)
 	thID, err := a.sendThinking(ctx, msg)
@@ -1928,9 +1896,6 @@ func (a *App) processGoalKickoff(ctx context.Context, msg *telegram.Message, st 
 	a.wireMidRunCompact(opts, userID, func() string {
 		return activeGoalObjective(userID)
 	})
-	opts.OnMidRunCompact = func(ctx context.Context, _ []*messages.Message) string {
-		return activeGoalObjective(userID)
-	}
 	kickoff := goalpkg.RenderKickoff(st.Objective)
 	stored = a.maybeCompactWithFeedback(ctx, userID, stored, msg.Chat.ID, thID, activeGoalObjective(userID), kickoff)
 

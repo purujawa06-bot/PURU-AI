@@ -7,13 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/tmc/langchaingo/llms"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/ai"
 	"github.com/purujawa06-bot/PURU-AI/internal/config"
-	goalpkg "github.com/purujawa06-bot/PURU-AI/internal/goal"
 	"github.com/purujawa06-bot/PURU-AI/internal/history"
 	"github.com/purujawa06-bot/PURU-AI/internal/i18n"
 	"github.com/purujawa06-bot/PURU-AI/internal/memory"
@@ -181,9 +179,14 @@ func TestMaybeCompactBelowLimit(t *testing.T) {
 
 const testSummary = "## Objective\n- hapus semua lagu\n\n## Requirements\n- (none)\n\n## Decisions\n- (none)\n\n## Work State\n### Completed\n- (none)\n### Active\n- (none)\n### Blocked\n- (none)\n\n## Next Move\n1. (none)\n\n## Relevant Files\n- (none)\n\n## Important Context\n- (none)"
 
-// Pre-turn compaction must summarize against the incoming prompt when the
-// previous goal already completed, instead of carrying its stale objective.
-func TestPreTurnCompactUsesIncomingPromptObjective(t *testing.T) {
+// Pre-turn compaction without an active /goal goal must not pin the
+// incoming prompt as a goal: the prompt reaches the summarizer as the
+// latest user message, alongside the previous summary, so the summarizer
+// itself decides whether the objective is kept or superseded.
+func TestPreTurnCompactWithoutGoalDoesNotPinIncomingPrompt(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	ws := t.TempDir()
 	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 1} // paksa trigger
 	hist := history.New(t.TempDir())
@@ -199,11 +202,25 @@ func TestPreTurnCompactUsesIncomingPromptObjective(t *testing.T) {
 
 	a.maybeCompact(context.Background(), 987654321, stored, "hapus semua lagu")
 
-	if !strings.Contains(rec.input, memory.PinnedGoalPrefix+"hapus semua lagu") {
-		t.Fatalf("pre-turn compact harus mem-pin prompt baru sebagai objective:\n%s", rec.input)
+	// Neither the incoming prompt nor the old objective may be pinned as a
+	// /goal goal: there is no active goal, so nothing gets the pinned marker.
+	if strings.Contains(rec.input, memory.PinnedGoalPrefix+"hapus semua lagu") {
+		t.Fatalf("prompt baru tidak boleh dipin sebagai goal:\n%s", rec.input)
 	}
 	if strings.Contains(rec.input, memory.PinnedGoalPrefix+"download lagu") {
 		t.Fatalf("objective lama tidak boleh dipin sebagai goal aktif:\n%s", rec.input)
+	}
+	// Both must reach the summarizer as readable context: the previous
+	// summary (for merge/keep-vs-supersede) and the latest user message.
+	if !strings.Contains(rec.input, memory.PreviousSummaryPrefix) || !strings.Contains(rec.input, "download lagu") {
+		t.Fatalf("ringkasan sebelumnya harus ikut ke transcript summarizer:\n%s", rec.input)
+	}
+	if !strings.Contains(rec.input, "hapus semua lagu") {
+		t.Fatalf("prompt baru harus ikut sebagai pesan user terakhir:\n%s", rec.input)
+	}
+	// And no persistent goal may appear from compaction.
+	if st := loadGoalState(987654321); st != nil {
+		t.Fatalf("compaction must not create a goal, state=%+v", st)
 	}
 }
 
@@ -226,20 +243,6 @@ func TestPreTurnCompactPrefersActiveGoalOverPrompt(t *testing.T) {
 	}
 	if strings.Contains(rec.input, memory.PinnedGoalPrefix+"prompt baru") {
 		t.Fatalf("prompt tidak boleh menggantikan goal aktif:\n%s", rec.input)
-	}
-}
-
-func TestObjectiveFromPromptTruncatesRuneSafe(t *testing.T) {
-	long := strings.Repeat("é", goalpkg.MaxObjectiveChars+25)
-	got := objectiveFromPrompt(long)
-	if !utf8.ValidString(got) {
-		t.Fatalf("truncated objective must stay valid UTF-8")
-	}
-	if n := len([]rune(got)); n != goalpkg.MaxObjectiveChars {
-		t.Fatalf("rune len = %d, want %d", n, goalpkg.MaxObjectiveChars)
-	}
-	if objectiveFromPrompt("   ") != "" {
-		t.Fatalf("blank prompt must yield empty objective")
 	}
 }
 

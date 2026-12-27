@@ -310,7 +310,7 @@ func TestJSONBodyWithSSEContentType(t *testing.T) {
 }
 
 // TestNonStreamingRequestParsesSSEBody verifies non-streaming callers (goal
-// judge/classifier) also accept an SSE body, even when Content-Type says JSON.
+// judge) also accept an SSE body, even when Content-Type says JSON.
 func TestNonStreamingRequestParsesSSEBody(t *testing.T) {
 	sse := strings.Join([]string{
 		`data: {"choices":[{"delta":{"role":"assistant","content":"judge-ok"},"finish_reason":"stop"}]}`,

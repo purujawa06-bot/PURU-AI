@@ -1171,14 +1171,13 @@ func cliCompactionModel(agent *ai.Agent, cfg *config.Config) llms.Model {
 	return nil
 }
 
-func cliKeepAfterCompact(msgs []*messages.Message, summary string, budget int, cfg *config.Config, goal string) []*messages.Message {
+func cliKeepAfterCompact(msgs []*messages.Message, summary string, budget int, cfg *config.Config) []*messages.Message {
 	tail := cliTailBudget(cfg)
 	if budget > 0 && budget < tail {
 		tail = budget
 	}
 	kept := history.KeepRecentTail(memory.WithoutCheckpoint(msgs), tail)
 	kept = memory.PrependCheckpoint(kept, summary)
-	kept = memory.EnsureGoalInHistory(kept, goal)
 	if budget > 0 {
 		kept = history.FitMessagesToBudget(kept, budget)
 	}
@@ -1187,7 +1186,9 @@ func cliKeepAfterCompact(msgs []*messages.Message, summary string, budget int, c
 
 func processChat(ctx context.Context, agent *ai.Agent, hist *history.Store, mem *memory.Manager, cfg *config.Config, chatID int64, p string) string {
 	stored := hist.Get(chatID)
-	opts := &ai.ProcessOptions{ChatID: chatID, Channel: "cli", TaskGoal: p}
+	// CLI has no /goal: TaskGoal stays empty so compaction summarises only
+	// and never pins the prompt as a goal.
+	opts := &ai.ProcessOptions{ChatID: chatID, Channel: "cli"}
 	toolDefs := ""
 	if agent != nil {
 		toolDefs = agent.ToolDefinitionsJSON(opts)
@@ -1196,7 +1197,7 @@ func processChat(ctx context.Context, agent *ai.Agent, hist *history.Store, mem 
 		cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		prevSummary := memory.LatestSummaryForUser(cfg.Workspace, chatID)
 		transcript := memory.BuildTranscript(memory.TranscriptInput{
-			Goal:        p,
+			UserMessage: p,
 			PrevSummary: prevSummary,
 			History:     stored,
 		})
@@ -1205,7 +1206,7 @@ func processChat(ctx context.Context, agent *ai.Agent, hist *history.Store, mem 
 		if cerr != nil {
 			log.Printf("compact: %v", cerr)
 		} else if strings.TrimSpace(summary) != "" {
-			stored = cliKeepAfterCompact(stored, summary, 0, cfg, p)
+			stored = cliKeepAfterCompact(stored, summary, 0, cfg)
 			_ = hist.Set(chatID, stored)
 			fmt.Printf("(saved: %s)\n", rel)
 		}
@@ -1223,7 +1224,7 @@ func processChat(ctx context.Context, agent *ai.Agent, hist *history.Store, mem 
 		if strings.TrimSpace(summary) == "" {
 			return msgs, nil
 		}
-		kept := cliKeepAfterCompact(msgs, summary, budget, cfg, p)
+		kept := cliKeepAfterCompact(msgs, summary, budget, cfg)
 		_ = hist.Set(chatID, kept)
 		return kept, nil
 	}
