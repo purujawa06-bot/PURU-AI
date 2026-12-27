@@ -165,15 +165,15 @@ func TestWebSearchDisabledByDefault(t *testing.T) {
 	if def["web_fetch"] == nil {
 		t.Fatalf("web_fetch harus tetap ada")
 	}
-	if len(def) != 12 {
-		t.Fatalf("default tools = %d, want 12 (web_search opt-in)", len(def))
+	if len(def) != 13 {
+		t.Fatalf("default tools = %d, want 13 (web_search opt-in)", len(def))
 	}
 	en := BuildTools(testSearchAgent(t.TempDir()), nil)
 	if en["web_search"] == nil {
 		t.Fatalf("web_search harus ada saat aistudio active")
 	}
-	if len(en) != 13 {
-		t.Fatalf("enabled tools = %d, want 13", len(en))
+	if len(en) != 14 {
+		t.Fatalf("enabled tools = %d, want 14", len(en))
 	}
 	off := testAgent(t.TempDir())
 	off.Config.WebSearch.AIStudio = config.AIStudioSearchConfig{Active: true, Model: "gemini-2.5-flash"}

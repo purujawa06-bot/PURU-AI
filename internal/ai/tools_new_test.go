@@ -55,10 +55,10 @@ func TestToolSchemasValid(t *testing.T) {
 
 func TestToolCount(t *testing.T) {
 	tools := BuildTools(testAgent(t.TempDir()), nil)
-	if len(tools) != 12 {
-		t.Fatalf("tools = %d, want exactly 12 (web_search opt-in)", len(tools))
+	if len(tools) != 13 {
+		t.Fatalf("tools = %d, want exactly 13 (web_search opt-in)", len(tools))
 	}
-	for _, n := range []string{"read_file", "write_file", "list_dir", "edit_file", "append_file", "grep", "run_shell_command", "telegram_sendfile", "telegram_getuser", "get_env", "web_fetch", "manage_schedule"} {
+	for _, n := range []string{"read_file", "read_image", "write_file", "list_dir", "edit_file", "append_file", "grep", "run_shell_command", "telegram_sendfile", "telegram_getuser", "get_env", "web_fetch", "manage_schedule"} {
 		if tools[n] == nil {
 			t.Fatalf("tool %s missing", n)
 		}
@@ -76,8 +76,8 @@ func TestToolCount(t *testing.T) {
 	searchAgent.Config.WebSearch.AIStudio.Model = "gemini-2.5-flash"
 	searchAgent.Config.WebSearch.AIStudio.APIKey = "test-key"
 	enabled := BuildTools(searchAgent, nil)
-	if len(enabled) != 13 {
-		t.Fatalf("enabled tools = %d, want 13", len(enabled))
+	if len(enabled) != 14 {
+		t.Fatalf("enabled tools = %d, want 14", len(enabled))
 	}
 	if enabled["web_search"] == nil {
 		t.Fatalf("web_search missing when aistudio active")

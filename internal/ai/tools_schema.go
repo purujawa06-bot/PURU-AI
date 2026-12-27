@@ -32,7 +32,7 @@ var allParamsDesc = map[string]string{
 	"query":          "Search query. Must be meaningful and non-empty.",
 	"count":          "Number of results to return. Default 5, max 10.",
 	"name":           "Name of the job or skill, as listed by the respective list action/catalog.",
-	"prompt":         "Instruction sent to the agent when the job fires.",
+	"prompt":         "Instruction: what to ask about the image (read_image), or what the agent should do when the job fires (manage_schedule).",
 	"type":           "Schedule type: once, every, daily, or cron.",
 	"timezone":       "IANA timezone name (e.g. Asia/Jakarta). Default: host local timezone.",
 	"run_once_at":    "When a \"once\" job runs. Accepts RFC3339, \"YYYY-MM-DD HH:MM\", \"YYYY-MM-DD\", or \"HH:MM\" (today, or tomorrow if already past).",
@@ -57,6 +57,7 @@ var allParamsDesc = map[string]string{
 // allToolsDesc is the single source of truth for every tool description.
 var allToolsDesc = map[string]string{
 	"read_file":         "Read the contents of a text file. Each line is prefixed by its 1-based line number as <line>|<content>; the prefix is for reference and is not part of the file content. Use start_line and length to read large files in sections: prefer one larger read over many small slices, and use grep to find specific content in large files. Read a file before editing it and reuse content already in context instead of re-reading. Default limit is 200 lines, capped at 2000. Directory paths belong to list_dir.",
+	"read_image":        "Look at a local image file (PNG, JPEG, GIF, WEBP; max 10MB) and answer the prompt about it. Use it instead of read_file for images. Returns an error if the current model does not support image input; do not retry in that case, tell the user.",
 	"write_file":        "Writes a file to the local filesystem, overwriting it only when overwrite is true (otherwise fails if the file exists). Missing parent directories are created automatically. Use this tool to create new files or overwrite existing files completely; for partial changes, use edit_file instead. Never use it on mcp.json (managed by mcp_manage).",
 	"list_dir":          "List the entries of a directory (top level only; files and subfolders, one per line with type and size). Use grep to search file contents and read_file to read matches. Prefer this over run_shell_command ls for browsing the workspace.",
 	"edit_file":         "Edit the contents of a file by finding and replacing exact text. When editing text from read_file output, preserve the exact indentation (tabs or spaces) and omit the line-number prefix, such as `1| `. Never include the prefix in old_string or new_string. By default old_string must identify a UNIQUE location: multiple matches fail, so add more surrounding context to disambiguate. If there is no exact match, the edit retries matching line-by-line while ignoring leading/trailing whitespace on each line. The edit fails if old_string is not found or is identical to new_string. Use write_file to create or overwrite a whole file.",
@@ -93,6 +94,15 @@ var allOutputs = map[string]string{
 	"fs.cwd_not_accessible":       "cwd is not accessible: %s: %v",
 	"fs.cwd_not_dir":              "cwd is not a directory: %s. Use list_dir to see workspace contents",
 	"fs.content_required":         "content is required",
+
+	// read_image.
+	"read_image.prompt_required":    "prompt is required",
+	"read_image.open_failed":        "failed to open image: %w",
+	"read_image.not_file":           "path is not a regular file: %s",
+	"read_image.too_large":          "image is larger than %s",
+	"read_image.unsupported_format": "unsupported image format (detected %s); use PNG, JPEG, GIF, or WEBP",
+	"read_image.model_failed":       "model could not read the image (it may not support image input): %w",
+	"read_image.empty":              "model returned no answer for the image",
 
 	// read_file.
 	"read_file.length_min":    "length must be > 0",
@@ -255,6 +265,14 @@ var toolSchemas = map[string]toolSchemaEntry{
 			"path":       strParam("path"),
 			"start_line": map[string]any{"type": "integer", "description": allParamsDesc["start_line"], "default": 1, "minimum": 1, "maximum": 1000000},
 			"length":     map[string]any{"type": "integer", "description": allParamsDesc["length"], "default": 200, "minimum": 1, "maximum": 2000},
+		},
+	},
+	"read_image": {
+		Description: allToolsDesc["read_image"],
+		Required:    []string{"path", "prompt"},
+		Properties: map[string]any{
+			"path":   strParam("path"),
+			"prompt": strParam("prompt"),
 		},
 	},
 	"write_file": {

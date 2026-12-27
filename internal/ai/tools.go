@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/langchaingo/llms"
 )
 
 // TelegramUser is the chat user asking (Telegram only; nil in CLI).
@@ -38,11 +40,11 @@ type TelegramClient interface {
 // maxSendFileBytes caps telegram_sendfile uploads (Telegram bots allow 50MB).
 const maxSendFileBytes = 20 << 20
 
-// BuildTools returns 12 tools by default: file tools (read_file, write_file,
+// BuildTools returns 13 tools by default: file tools (read_file, read_image, write_file,
 // list_dir, edit_file, append_file, grep) + run_shell_command +
 // Telegram tools (telegram_sendfile, telegram_getuser) + get_env + web_fetch +
 // manage_schedule. web_search (third-party, opt-in: Google AI Studio with
-// googleSearch grounding and/or Exa) is added as the 13th tool only when at
+// googleSearch grounding and/or Exa) is added as the 14th tool only when at
 // least one web_search provider is ready (active + credentials) in
 // config.json. No PuruBoy API anywhere.
 // opts carries workspace config, current chat/user, and the OnTool preview hook.
@@ -83,6 +85,18 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
 					return errVal("read_file", err)
 				}
 				return okResult("read_file", res), nil
+			}),
+		"read_image": mk("read_image",
+			func(ctx context.Context, args map[string]any) (any, error) {
+				var model llms.Model
+				if a != nil {
+					model = a.modelFor(opts)
+				}
+				res, err := readImage(ctx, model, ws, restrict, argStr(args, "path"), argStr(args, "prompt"))
+				if err != nil {
+					return errVal("read_image", err)
+				}
+				return okResult("read_image", res), nil
 			}),
 		"write_file": mk("write_file",
 			func(ctx context.Context, args map[string]any) (any, error) {

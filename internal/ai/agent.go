@@ -1,9 +1,9 @@
 // Package ai implements the lightweight local tool-calling agent.
 //
-// Single model from config.json, 12 tools by default (read_file, write_file,
+// Single model from config.json, 13 tools by default (read_file, read_image, write_file,
 // list_dir, edit_file, append_file, grep, run_shell_command,
 // telegram_sendfile, telegram_getuser, get_env, web_fetch, manage_schedule)
-// plus opt-in web_search (13th, only when at least one web_search provider
+// plus opt-in web_search (14th, only when at least one web_search provider
 // is ready in config.json), no
 // fallback: one executor run per request, max iterations from config (default
 // 500), pause between iterations from config (loop_delay_seconds, default 3s).
