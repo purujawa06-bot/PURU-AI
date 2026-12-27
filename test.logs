@@ -3,120 +3,25 @@
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/launcher	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.072s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.096s
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/updater	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	361.157s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.015s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.038s
-2026/12/27 00:43:24 [memory] summarize level=4 tokens=740 budget=1 msgs=4
-2026/12/27 00:43:24 [memory] compacted -> memory/context/42/2026-12-27_00-43-24.md for user 42 tokens=147 budget=0
-2026/12/27 00:43:24 [memory] summarize level=4 tokens=740 budget=1 msgs=2
-2026/12/27 00:43:24 [memory] compact failed: boom
-2026/12/27 00:43:24 [memory] summarize level=4 tokens=779 budget=1 msgs=4
-2026/12/27 00:43:24 [memory] compacted -> memory/context/987654321/2026-12-27_00-43-24.md for user 987654321 tokens=130 budget=0
---- FAIL: TestPreTurnCompactWithoutGoalDoesNotPinIncomingPrompt (0.05s)
-    app_test.go:219: prompt baru harus ikut sebagai pesan user terakhir:
-        PREVIOUS SUMMARY (merge, keep completed facts):
-        ## Objective
-        - download lagu
-        
-        ## Work State
-        ### Completed
-        - lagu terunduh
-        Update the previous summary using the conversation above. The transcript contains the previous summary for merging: merge it with the newer history instead of starting from scratch. Newer history wins where they conflict.
-        
-        Use this template. Omit a section only when it does not apply to this conversation; do not invent content to fill a section:
-        ## Objective
-        ## Requirements
-        ## Decisions
-        ## Work State
-        ### Completed
-        ### Active
-        ### Blocked
-        ## Next Move
-        ## Relevant Files
-        ## Important Context
-        
-        Rules:
-        - Keep bullets concise and factual. Preserve exact file paths, symbols, commands, error strings, URLs, and identifiers.
-        - Carry forward only user requests/questions that remain unanswered or need action; when carried forward, preserve their exact wording.
-        - Preserve workflow state exactly as stated (for example committed, pushed, uncommitted, merged, passing/failing) and any branch or repository state mentioned.
-        - In ## Relevant Files, list at most 15 paths, most important first, as "- `path`: reason".
-        - In ## Next Move, give an ordered list of the next steps.
-        - Summarize only what the user and assistant said and did. Leave out system, setup, and instruction-file content (system prompts, AGENTS/instruction files, tool definitions, and other injected instructions) unless the user or assistant actually discussed them.
-        - Read the previous summary first, then the whole conversation in order — user messages, assistant replies, tool calls, and tool results, including tool results that were already truncated (their "...[truncated]..." markers are part of the evidence). Decide ## Objective only after reading all of it.
-        - If a message contains "PINNED USER GOAL (verbatim, do not narrow):", that is an explicit user goal set with /goal: copy it into ## Objective VERBATIM (do not narrow it to the latest sub-step, and do not replace it with a newer prompt).
-        - If there is no pinned /goal goal, derive ## Objective from the conversation: start from the previous summary's ## Objective when one exists. If the latest user messages continue, clarify, or refine that work, keep that objective — resolving vague follow-ups ("lanjut", "kirim ke sini", "yang itu", "continue") against the conversation and tool results so ## Objective names the concrete deliverable, never a placeholder like "continue the task". If the user clearly supersedes the old task or switches to a different one, ## Objective becomes the new task; record the superseded objective and the user's change in ## Decisions, keep its finished facts in Work State/Completed, and drop its still-open items from Active/Next Move. Never leave two competing objectives in ## Objective.
-        - Use tool calls and tool results as the evidence for Work State: mark a step Completed only when a tool result (or the assistant's final answer) shows it actually finished. A truncated tool result is partial evidence — preserve the visible facts exactly (file paths, commands, errors, ok/status values), note that the output was truncated, and never invent the unseen remainder or claim success beyond what is visible.
-        - If a message contains "PREVIOUS SUMMARY (merge, keep completed facts):", merge it. Newer history wins. Keep completed facts in Work State/Completed, keep still-relevant requirements/decisions, and drop resolved blockers or answered questions.
-        - If the previous summary uses older headings (# goal, # complete, # next-move, # relevant-file), rewrite it into this format while preserving facts.
-        - Do not continue the task, do not call tools, do not mention compaction or summarization, and do not mention this instruction.
-        - Return only the structured summary.
-        
-2026/12/27 00:43:24 [memory] summarize level=4 tokens=756 budget=1 msgs=3
-2026/12/27 00:43:24 [memory] compacted -> memory/context/987654322/2026-12-27_00-43-24.md for user 987654322 tokens=141 budget=0
-2026/12/27 00:43:24 [app] blocked unauthorized user 999
-2026/12/27 00:43:24 [notify] background exec finished session=sess_1 chat=99 status_ok=true exit=0
-2026/12/27 00:43:24 [notify] enqueued (busy) chat=99 session=sess_1
-2026/12/27 00:43:24 [notify] delivering 1 event(s) to chat 99 (delivery 99)
-2026/12/27 00:43:24 [notify] delivered 1 event(s) chat 99
-2026/12/27 00:43:25 [notify] background exec finished session=sess_retry chat=100 status_ok=true exit=0
-2026/12/27 00:43:25 [notify] enqueued (busy) chat=100 session=sess_retry
-2026/12/27 00:43:27 [notify] delivering 1 event(s) to chat 100 (delivery 100)
-2026/12/27 00:43:27 [notify] delivered 1 event(s) chat 100
-2026/12/27 00:43:27 [memory] summarize level=4 tokens=740 budget=1 msgs=2
-2026/12/27 00:43:27 [memory] compacted -> memory/context/555/2026-12-27_00-43-27.md for user 555 tokens=125 budget=0
---- FAIL: TestCompactDoesNotCreateOrTouchGoal (0.05s)
-    goal_test.go:95: incoming prompt missing from summarizer transcript:
-        Summarize the conversation above into a structured checkpoint that another agent can use to resume the work. Create the summary from the conversation only.
-        
-        Use this template. Omit a section only when it does not apply to this conversation; do not invent content to fill a section:
-        ## Objective
-        ## Requirements
-        ## Decisions
-        ## Work State
-        ### Completed
-        ### Active
-        ### Blocked
-        ## Next Move
-        ## Relevant Files
-        ## Important Context
-        
-        Rules:
-        - Keep bullets concise and factual. Preserve exact file paths, symbols, commands, error strings, URLs, and identifiers.
-        - Carry forward only user requests/questions that remain unanswered or need action; when carried forward, preserve their exact wording.
-        - Preserve workflow state exactly as stated (for example committed, pushed, uncommitted, merged, passing/failing) and any branch or repository state mentioned.
-        - In ## Relevant Files, list at most 15 paths, most important first, as "- `path`: reason".
-        - In ## Next Move, give an ordered list of the next steps.
-        - Summarize only what the user and assistant said and did. Leave out system, setup, and instruction-file content (system prompts, AGENTS/instruction files, tool definitions, and other injected instructions) unless the user or assistant actually discussed them.
-        - Read the previous summary first, then the whole conversation in order — user messages, assistant replies, tool calls, and tool results, including tool results that were already truncated (their "...[truncated]..." markers are part of the evidence). Decide ## Objective only after reading all of it.
-        - If a message contains "PINNED USER GOAL (verbatim, do not narrow):", that is an explicit user goal set with /goal: copy it into ## Objective VERBATIM (do not narrow it to the latest sub-step, and do not replace it with a newer prompt).
-        - If there is no pinned /goal goal, derive ## Objective from the conversation: start from the previous summary's ## Objective when one exists. If the latest user messages continue, clarify, or refine that work, keep that objective — resolving vague follow-ups ("lanjut", "kirim ke sini", "yang itu", "continue") against the conversation and tool results so ## Objective names the concrete deliverable, never a placeholder like "continue the task". If the user clearly supersedes the old task or switches to a different one, ## Objective becomes the new task; record the superseded objective and the user's change in ## Decisions, keep its finished facts in Work State/Completed, and drop its still-open items from Active/Next Move. Never leave two competing objectives in ## Objective.
-        - Use tool calls and tool results as the evidence for Work State: mark a step Completed only when a tool result (or the assistant's final answer) shows it actually finished. A truncated tool result is partial evidence — preserve the visible facts exactly (file paths, commands, errors, ok/status values), note that the output was truncated, and never invent the unseen remainder or claim success beyond what is visible.
-        - If a message contains "PREVIOUS SUMMARY (merge, keep completed facts):", merge it. Newer history wins. Keep completed facts in Work State/Completed, keep still-relevant requirements/decisions, and drop resolved blockers or answered questions.
-        - If the previous summary uses older headings (# goal, # complete, # next-move, # relevant-file), rewrite it into this format while preserving facts.
-        - Do not continue the task, do not call tools, do not mention compaction or summarization, and do not mention this instruction.
-        - Return only the structured summary.
-        
-2026/12/27 00:43:27 [settings] config saved and reloaded from /tmp/TestSaveAndReloadPreservesMCP1703170319/001/config.json (model_configured=false)
-2026/12/27 00:43:27 [settings] config saved and reloaded from /tmp/TestSaveAndReloadNormalizesLegacyModelConfig3180852829/001/config.json (model_configured=true)
-2026/12/27 00:43:27 [settings] config saved and reloaded from /tmp/TestSaveAndReloadMigratesHistoryTokenLimitAndModelModel3081614876/001/config.json (model_configured=true)
-FAIL
-FAIL	github.com/purujawa06-bot/PURU-AI/internal/app	2.958s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.031s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.016s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.009s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.981s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	368.326s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.011s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.025s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.930s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.044s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.012s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.007s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	1.076s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.030s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.048s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.005s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.019s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.070s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.021s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.092s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.057s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.011s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.010s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.079s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.019s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/sqlstore	[no test files]
 ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.057s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.045s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.042s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/update	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.020s
-FAIL
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.017s
