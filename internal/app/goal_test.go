@@ -77,13 +77,18 @@ func TestCompactDoesNotCreateOrTouchGoal(t *testing.T) {
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
 	ws := t.TempDir()
-	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 1, Lang: "en"}
+	// Legacy limit 5000 + the long assistant message below: trigger fires on
+	// size while the summarizer budget stays wide enough to keep the whole
+	// transcript (a limit of 1 would shrink the budget to the pinned prefix).
+	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 5000, Lang: "en"}
 	mem := memory.New(ws)
 	rec := &recordingSummarizer{summary: testSummary}
 	mem.Model = rec
 	a := New(cfg, nil, history.New(t.TempDir()), &ai.Agent{Client: mem.Model, Config: cfg}, mem)
 
-	stored := []*messages.Message{userTextMsg("kerjakan tugas sebelumnya yang panjang")}
+	longAssistant := &messages.Message{Role: "assistant"}
+	messages.SetContentString(longAssistant, "hasil sebelumnya "+strings.Repeat("panjang sekali ", 2500))
+	stored := []*messages.Message{userTextMsg("kerjakan tugas sebelumnya yang panjang"), longAssistant}
 	_ = a.maybeCompact(context.Background(), 555, stored, "tolong kerjakan tugas baru yang panjang")
 	if st := loadGoalState(555); st != nil {
 		t.Fatalf("compaction must not create a goal, state=%+v", st)

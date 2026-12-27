@@ -188,7 +188,11 @@ func TestPreTurnCompactWithoutGoalDoesNotPinIncomingPrompt(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	ws := t.TempDir()
-	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 1} // paksa trigger
+	// Legacy limit 5000: the long assistant message below forces the trigger,
+	// while the summarizer input budget (min(75% window, trigger)) stays wide
+	// enough that the transcript keeps every entry instead of collapsing to
+	// the pinned prefix at the omit-oldest level.
+	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 5000}
 	hist := history.New(t.TempDir())
 	mem := memory.New(ws)
 	rec := &recordingSummarizer{summary: testSummary}
@@ -197,7 +201,7 @@ func TestPreTurnCompactWithoutGoalDoesNotPinIncomingPrompt(t *testing.T) {
 
 	stale := memory.CheckpointMessage("## Objective\n- download lagu\n\n## Work State\n### Completed\n- lagu terunduh")
 	assistant := &messages.Message{Role: "assistant"}
-	messages.SetContentString(assistant, "lagu sudah diunduh")
+	messages.SetContentString(assistant, "lagu sudah diunduh "+strings.Repeat("panjang sekali ", 2500))
 	stored := []*messages.Message{stale, userTextMsg("download lagu"), assistant}
 
 	a.maybeCompact(context.Background(), 987654321, stored, "hapus semua lagu")
