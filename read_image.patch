@@ -1,0 +1,346 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index 7d73d12..575bf4e 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -32,7 +32,7 @@ PURU-AI is a Go 1.26 Telegram AI assistant (OpenAI-compatible + Gemini) with loc
+ 
+ - Goal mode (`internal/goal` + app): goals are created ONLY explicitly via `/goal` (command or goal menu) — compaction (pre-turn, background, mid-run, schedule, CLI) never creates, replaces, clears, or reactivates a goal (OpenCode parity; there is no goal classifier anymore). An active `/goal` goal is pinned verbatim into compaction summaries/transcripts and history. Without one, the summarizer derives `## Objective` in summary text only: it reads the previous summary plus the full conversation (user/assistant text, tool calls/results — including already-truncated results, preserved verbatim by `memory.BuildTranscript` and rendered by `textForSummary`) and keeps the objective for continuations/clarifications or supersedes it when the user clearly switches tasks. Judge is hybrid: evidence-required for action/tool goals (assistant's claim is not evidence, doubt → continue), lenient trust-the-final-answer otherwise; verdicts continue/pause/block/complete, and `complete` persists until explicit `/goal clear` or a new goal. Restart pause only pauses active goals (`/goal resume`).
+ - OpenAI-compatible client (`internal/ai/openai`) sends `stream:true` + `Accept: text/event-stream` when streaming and sniffs response bodies (SSE `data:`/`event:`/comment vs JSON `{`/`[`) instead of trusting `Content-Type`, so gateways that label SSE as JSON or return SSE to non-stream judge calls still parse.
+-- Tools: `internal/ai/tools.go` registers; `tools_schema.go` is the single source for descriptions/params/output messages. New tool needs impl + schema + tests. `normalizeToolOutput` (`tool_result.go`, called from `agent.go`) produces the JSON envelope `{ok,tool,...}`. Default 12 tools; `web_search` is opt-in (13th) when a web_search provider is active; `mcp_manage` + dynamic `mcp__<server>__<tool>` proxies appear only when `Agent.MCP` is wired (proxies are built directly, not via `toolDescription()`/`toolSchemas`). `TestToolSchemaJSONSingleSource` exempts `web_search` and `mcp_manage` as opt-in. Skills load on demand by reading `skills/<name>/SKILL.md` via `read_file` (no active-skill tool system). `tools_method`: `native`/`puru`/`morph` (parsed by `PuruToolsParser`); providers `internal/ai/openai`, `internal/ai/genai`; aliases come from `model.models[]`.
++- Tools: `internal/ai/tools.go` registers; `tools_schema.go` is the single source for descriptions/params/output messages. New tool needs impl + schema + tests. `normalizeToolOutput` (`tool_result.go`, called from `agent.go`) produces the JSON envelope `{ok,tool,...}`. Default 13 tools; `web_search` is opt-in (14th) when a web_search provider is active; `mcp_manage` + dynamic `mcp__<server>__<tool>` proxies appear only when `Agent.MCP` is wired (proxies are built directly, not via `toolDescription()`/`toolSchemas`). `TestToolSchemaJSONSingleSource` exempts `web_search` and `mcp_manage` as opt-in. Skills load on demand by reading `skills/<name>/SKILL.md` via `read_file` (no active-skill tool system). `tools_method`: `native`/`puru`/`morph` (parsed by `PuruToolsParser`); providers `internal/ai/openai`, `internal/ai/genai`; aliases come from `model.models[]`.
+ - File/shell tools refuse `mcp.json` and its sidecars (`internal/ai/mcp_guard.go`): `write_file`/`edit_file`/`append_file` are blocked for the MCP store path (`.bak`, `.tmp`, `.corrupt-*` included) and `run_shell_command action=run` is blocked when the command mentions `mcp.json`. Keep this guard; hand-edits bypass `Store.Save` and break the manager.
+ - Config/runtime: path precedence `--config` > `PURU_CONFIG` > `~/.puru/config.json`; only env overrides are `TELEGRAM_BOT_TOKEN`, `PURU_HOST`, `PURU_PORT` (applied at startup in `config.Load`; `.env.example` documents them). No `CONFIG` inline JSON and no read-only mode: `/settings` always saves to the config file, and `saveAndReload` uses `config.LoadFile` so bot edits take effect even for env-seeded fields (env re-applies on next restart). Missing config file + `TELEGRAM_BOT_TOKEN` boots token-only and the first save creates the file. `config.Load` creates workspace/seeds bootstrap+skills and ensures `~/.puru/history` (history stays under `~/.puru` even if `--config` elsewhere). Only `telegram_bot_token` is required; model may be empty (token-only) and gateway can run, then `/settings` live-reloads. Empty `telegram_allowed_users` = open access (warn only). `restrict_workspace` jails file tools + shell start `cwd` only (shell can still hit any host path the process can). Canonical `example.config.json` is enforced by `TestExampleConfigIsCanonical`; unknown keys warn/fail `puru config check`/`doctor` (fix via `puru config normalize --write`, creates `.bak`). `compaction` uses buffer semantics (`buffer_percent` default 15, `buffer_min_tokens` 16000, `keep_tokens` 15000, `auto`/`background`/`model`); an unknown `context_window` assumes the 100k default window (`DefaultAssumedContextWindow`; summary budget derived from it; manual `/compact` and overflow recovery still work). Injected workspace `.md` files (`AGENTS.md`/`AGENT.md`, `SOUL.md`, `USER.md`, `memory/MEMORY.md`) over `DefaultWorkspaceFileTriggerTokens` (4000) are condensed by a background AI rewrite toward `DefaultWorkspaceFileTargetTokens` (2000; files still byte-equal to the embedded defaults are exempt — defaults measure ≤472 tokens each) via `memory.Manager.MaybeStartFileCompactionAsync` (triggered from app `maybeCompact*` and CLI `processChat`/`process`; original kept as `<file>.bak`, rewrite only written when ≥25% smaller with headings/PLACEHOLDERs preserved and no concurrent disk edit; stat-signature cached, one attempt per unchanged size). Legacy percent fields and `history_token_limit` are still accepted at load and migrated to the new fields by `puru config normalize`. `model.models[]` inherit top-level fields when omitted; `context_window:0` => assumed default. `memory/context/` is managed by the system; long-term memory is `memory/MEMORY.md`. Default temp 0.7 if omitted; explicit 0 means provider default (no temp sent). `EffectiveGoalConfig()`/`EffectiveUpdateConfig()` return values, but `GoalEnabled()`/`UpdateEnabled()`/`AutoCheckEnabled()` are pointer-receiver methods — call them on addressable vars.
+ 
+diff --git a/internal/ai/agent.go b/internal/ai/agent.go
+index 4851ff3..bc7923e 100644
+--- a/internal/ai/agent.go
++++ b/internal/ai/agent.go
+@@ -1,9 +1,9 @@
+ // Package ai implements the lightweight local tool-calling agent.
+ //
+-// Single model from config.json, 12 tools by default (read_file, write_file,
++// Single model from config.json, 13 tools by default (read_file, read_image, write_file,
+ // list_dir, edit_file, append_file, grep, run_shell_command,
+ // telegram_sendfile, telegram_getuser, get_env, web_fetch, manage_schedule)
+-// plus opt-in web_search (13th, only when at least one web_search provider
++// plus opt-in web_search (14th, only when at least one web_search provider
+ // is ready in config.json), no
+ // fallback: one executor run per request, max iterations from config (default
+ // 500), pause between iterations from config (loop_delay_seconds, default 3s).
+diff --git a/internal/ai/image.go b/internal/ai/image.go
+new file mode 100644
+index 0000000..8665ae9
+--- /dev/null
++++ b/internal/ai/image.go
+@@ -0,0 +1,74 @@
++package ai
++
++import (
++	"context"
++	"io"
++	"net/http"
++	"os"
++	"strings"
++
++	"github.com/tmc/langchaingo/llms"
++)
++
++// maxReadImageBytes caps one read_image input (base64 adds about 33% on the wire).
++const maxReadImageBytes = 10 << 20
++
++// readImage sends a local image plus prompt to the request's model and returns
++// its text answer. A provider rejection (e.g. a model without image support)
++// is returned as the tool error.
++func readImage(ctx context.Context, model llms.Model, workspace string, restrict bool, path, prompt string) (map[string]any, error) {
++	if prompt == "" {
++		return nil, outputErr("read_image.prompt_required")
++	}
++	abs, err := resolvePath(workspace, restrict, path)
++	if err != nil {
++		return nil, err
++	}
++	st, err := os.Stat(abs)
++	if err != nil {
++		return nil, outputErr("read_image.open_failed", err)
++	}
++	if !st.Mode().IsRegular() {
++		return nil, outputErr("read_image.not_file", path)
++	}
++	f, err := os.Open(abs)
++	if err != nil {
++		return nil, outputErr("read_image.open_failed", err)
++	}
++	defer f.Close()
++	data, err := io.ReadAll(io.LimitReader(f, maxReadImageBytes+1))
++	if err != nil {
++		return nil, outputErr("read_image.open_failed", err)
++	}
++	if len(data) > maxReadImageBytes {
++		return nil, outputErr("read_image.too_large", formatSize(maxReadImageBytes))
++	}
++	mime := http.DetectContentType(data)
++	switch mime {
++	case "image/png", "image/jpeg", "image/gif", "image/webp":
++	default:
++		return nil, outputErr("read_image.unsupported_format", mime)
++	}
++	if model == nil {
++		return nil, errNoModel
++	}
++	// Skip retryModel: an "images not supported" rejection is permanent, so
++	// retrying it 10 times would only stall the agent.
++	if r, ok := model.(*retryModel); ok {
++		model = r.inner
++	}
++	resp, err := model.GenerateContent(ctx, []llms.MessageContent{{
++		Role: llms.ChatMessageTypeHuman,
++		Parts: []llms.ContentPart{
++			llms.TextContent{Text: prompt},
++			llms.BinaryContent{MIMEType: mime, Data: data},
++		},
++	}}, llms.WithStreamingFunc(noopStream))
++	if err != nil {
++		return nil, outputErr("read_image.model_failed", err)
++	}
++	if resp == nil || len(resp.Choices) == 0 || resp.Choices[0] == nil || strings.TrimSpace(resp.Choices[0].Content) == "" {
++		return nil, outputErr("read_image.empty")
++	}
++	return map[string]any{"path": path, "mime_type": mime, "output": strings.TrimSpace(resp.Choices[0].Content)}, nil
++}
+diff --git a/internal/ai/image_test.go b/internal/ai/image_test.go
+new file mode 100644
+index 0000000..12426ad
+--- /dev/null
++++ b/internal/ai/image_test.go
+@@ -0,0 +1,67 @@
++package ai
++
++import (
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/tmc/langchaingo/llms"
++)
++
++type visionStub struct {
++	err   error
++	calls int
++	parts []llms.ContentPart
++}
++
++func (s *visionStub) Call(context.Context, string, ...llms.CallOption) (string, error) {
++	return "", s.err
++}
++
++func (s *visionStub) GenerateContent(_ context.Context, m []llms.MessageContent, _ ...llms.CallOption) (*llms.ContentResponse, error) {
++	s.calls++
++	s.parts = m[0].Parts
++	if s.err != nil {
++		return nil, s.err
++	}
++	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: "a cat"}}}, nil
++}
++
++func TestReadImageTool(t *testing.T) {
++	ws := t.TempDir()
++	img := filepath.Join(ws, "a.png")
++	txt := filepath.Join(ws, "a.txt")
++	if err := os.WriteFile(img, []byte("\x89PNG\r\n\x1a\n0000"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(txt, []byte("halo"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	run := func(stub *visionStub, path, prompt string) map[string]any {
++		a := testAgent(ws)
++		a.Client = &retryModel{inner: stub}
++		a.Models = nil
++		res := mustRunTool(t, BuildTools(a, nil), context.Background(), "read_image", map[string]any{"path": path, "prompt": prompt})
++		return resultMap(t, res)
++	}
++
++	ok := &visionStub{}
++	if m := run(ok, img, "apa ini?"); m["ok"] != true || m["output"] != "a cat" || len(ok.parts) != 2 {
++		t.Fatalf("read_image = %v", m)
++	}
++	bad := &visionStub{err: errors.New("model does not support image input")}
++	if m := run(bad, img, "apa ini?"); m["ok"] != false || bad.calls != 1 {
++		t.Fatalf("unsupported model: %v calls=%d", m, bad.calls)
++	}
++	none := &visionStub{}
++	for _, c := range [][2]string{{txt, "x"}, {img, ""}, {"/etc/hosts", "x"}} {
++		if m := run(none, c[0], c[1]); m["ok"] != false {
++			t.Fatalf("%v must fail: %v", c, m)
++		}
++	}
++	if none.calls != 0 {
++		t.Fatalf("model called for invalid input")
++	}
++}
+diff --git a/internal/ai/tools.go b/internal/ai/tools.go
+index 8064ba8..c80bbbc 100644
+--- a/internal/ai/tools.go
++++ b/internal/ai/tools.go
+@@ -8,6 +8,8 @@ import (
+ 	"runtime"
+ 	"strconv"
+ 	"strings"
++
++	"github.com/tmc/langchaingo/llms"
+ )
+ 
+ // TelegramUser is the chat user asking (Telegram only; nil in CLI).
+@@ -38,11 +40,11 @@ type TelegramClient interface {
+ // maxSendFileBytes caps telegram_sendfile uploads (Telegram bots allow 50MB).
+ const maxSendFileBytes = 20 << 20
+ 
+-// BuildTools returns 12 tools by default: file tools (read_file, write_file,
++// BuildTools returns 13 tools by default: file tools (read_file, read_image, write_file,
+ // list_dir, edit_file, append_file, grep) + run_shell_command +
+ // Telegram tools (telegram_sendfile, telegram_getuser) + get_env + web_fetch +
+ // manage_schedule. web_search (third-party, opt-in: Google AI Studio with
+-// googleSearch grounding and/or Exa) is added as the 13th tool only when at
++// googleSearch grounding and/or Exa) is added as the 14th tool only when at
+ // least one web_search provider is ready (active + credentials) in
+ // config.json. No PuruBoy API anywhere.
+ // opts carries workspace config, current chat/user, and the OnTool preview hook.
+@@ -84,6 +86,18 @@ func BuildTools(a *Agent, opts *ProcessOptions) map[string]*Tool {
+ 				}
+ 				return okResult("read_file", res), nil
+ 			}),
++		"read_image": mk("read_image",
++			func(ctx context.Context, args map[string]any) (any, error) {
++				var model llms.Model
++				if a != nil {
++					model = a.modelFor(opts)
++				}
++				res, err := readImage(ctx, model, ws, restrict, argStr(args, "path"), argStr(args, "prompt"))
++				if err != nil {
++					return errVal("read_image", err)
++				}
++				return okResult("read_image", res), nil
++			}),
+ 		"write_file": mk("write_file",
+ 			func(ctx context.Context, args map[string]any) (any, error) {
+ 				content, ok := args["content"].(string)
+diff --git a/internal/ai/tools_new_test.go b/internal/ai/tools_new_test.go
+index 7116f5e..35e512e 100644
+--- a/internal/ai/tools_new_test.go
++++ b/internal/ai/tools_new_test.go
+@@ -55,10 +55,10 @@ func TestToolSchemasValid(t *testing.T) {
+ 
+ func TestToolCount(t *testing.T) {
+ 	tools := BuildTools(testAgent(t.TempDir()), nil)
+-	if len(tools) != 12 {
+-		t.Fatalf("tools = %d, want exactly 12 (web_search opt-in)", len(tools))
++	if len(tools) != 13 {
++		t.Fatalf("tools = %d, want exactly 13 (web_search opt-in)", len(tools))
+ 	}
+-	for _, n := range []string{"read_file", "write_file", "list_dir", "edit_file", "append_file", "grep", "run_shell_command", "telegram_sendfile", "telegram_getuser", "get_env", "web_fetch", "manage_schedule"} {
++	for _, n := range []string{"read_file", "read_image", "write_file", "list_dir", "edit_file", "append_file", "grep", "run_shell_command", "telegram_sendfile", "telegram_getuser", "get_env", "web_fetch", "manage_schedule"} {
+ 		if tools[n] == nil {
+ 			t.Fatalf("tool %s missing", n)
+ 		}
+@@ -76,8 +76,8 @@ func TestToolCount(t *testing.T) {
+ 	searchAgent.Config.WebSearch.AIStudio.Model = "gemini-2.5-flash"
+ 	searchAgent.Config.WebSearch.AIStudio.APIKey = "test-key"
+ 	enabled := BuildTools(searchAgent, nil)
+-	if len(enabled) != 13 {
+-		t.Fatalf("enabled tools = %d, want 13", len(enabled))
++	if len(enabled) != 14 {
++		t.Fatalf("enabled tools = %d, want 14", len(enabled))
+ 	}
+ 	if enabled["web_search"] == nil {
+ 		t.Fatalf("web_search missing when aistudio active")
+diff --git a/internal/ai/tools_schema.go b/internal/ai/tools_schema.go
+index afb40bc..99a46c2 100644
+--- a/internal/ai/tools_schema.go
++++ b/internal/ai/tools_schema.go
+@@ -32,7 +32,7 @@ var allParamsDesc = map[string]string{
+ 	"query":          "Search query. Must be meaningful and non-empty.",
+ 	"count":          "Number of results to return. Default 5, max 10.",
+ 	"name":           "Name of the job or skill, as listed by the respective list action/catalog.",
+-	"prompt":         "Instruction sent to the agent when the job fires.",
++	"prompt":         "Instruction: what to ask about the image (read_image), or what the agent should do when the job fires (manage_schedule).",
+ 	"type":           "Schedule type: once, every, daily, or cron.",
+ 	"timezone":       "IANA timezone name (e.g. Asia/Jakarta). Default: host local timezone.",
+ 	"run_once_at":    "When a \"once\" job runs. Accepts RFC3339, \"YYYY-MM-DD HH:MM\", \"YYYY-MM-DD\", or \"HH:MM\" (today, or tomorrow if already past).",
+@@ -57,6 +57,7 @@ var allParamsDesc = map[string]string{
+ // allToolsDesc is the single source of truth for every tool description.
+ var allToolsDesc = map[string]string{
+ 	"read_file":         "Read the contents of a text file. Each line is prefixed by its 1-based line number as <line>|<content>; the prefix is for reference and is not part of the file content. Use start_line and length to read large files in sections: prefer one larger read over many small slices, and use grep to find specific content in large files. Read a file before editing it and reuse content already in context instead of re-reading. Default limit is 200 lines, capped at 2000. Directory paths belong to list_dir.",
++	"read_image":        "Look at a local image file (PNG, JPEG, GIF, WEBP; max 10MB) and answer the prompt about it. Use it instead of read_file for images. Returns an error if the current model does not support image input; do not retry in that case, tell the user.",
+ 	"write_file":        "Writes a file to the local filesystem, overwriting it only when overwrite is true (otherwise fails if the file exists). Missing parent directories are created automatically. Use this tool to create new files or overwrite existing files completely; for partial changes, use edit_file instead. Never use it on mcp.json (managed by mcp_manage).",
+ 	"list_dir":          "List the entries of a directory (top level only; files and subfolders, one per line with type and size). Use grep to search file contents and read_file to read matches. Prefer this over run_shell_command ls for browsing the workspace.",
+ 	"edit_file":         "Edit the contents of a file by finding and replacing exact text. When editing text from read_file output, preserve the exact indentation (tabs or spaces) and omit the line-number prefix, such as `1| `. Never include the prefix in old_string or new_string. By default old_string must identify a UNIQUE location: multiple matches fail, so add more surrounding context to disambiguate. If there is no exact match, the edit retries matching line-by-line while ignoring leading/trailing whitespace on each line. The edit fails if old_string is not found or is identical to new_string. Use write_file to create or overwrite a whole file.",
+@@ -94,6 +95,15 @@ var allOutputs = map[string]string{
+ 	"fs.cwd_not_dir":              "cwd is not a directory: %s. Use list_dir to see workspace contents",
+ 	"fs.content_required":         "content is required",
+ 
++	// read_image.
++	"read_image.prompt_required":    "prompt is required",
++	"read_image.open_failed":        "failed to open image: %w",
++	"read_image.not_file":           "path is not a regular file: %s",
++	"read_image.too_large":          "image is larger than %s",
++	"read_image.unsupported_format": "unsupported image format (detected %s); use PNG, JPEG, GIF, or WEBP",
++	"read_image.model_failed":       "model could not read the image (it may not support image input): %w",
++	"read_image.empty":              "model returned no answer for the image",
++
+ 	// read_file.
+ 	"read_file.length_min":    "length must be > 0",
+ 	"read_file.not_found":     "file not found: %s",
+@@ -257,6 +267,14 @@ var toolSchemas = map[string]toolSchemaEntry{
+ 			"length":     map[string]any{"type": "integer", "description": allParamsDesc["length"], "default": 200, "minimum": 1, "maximum": 2000},
+ 		},
+ 	},
++	"read_image": {
++		Description: allToolsDesc["read_image"],
++		Required:    []string{"path", "prompt"},
++		Properties: map[string]any{
++			"path":   strParam("path"),
++			"prompt": strParam("prompt"),
++		},
++	},
+ 	"write_file": {
+ 		Description: allToolsDesc["write_file"],
+ 		Required:    []string{"path", "content"},
+diff --git a/internal/ai/web_test.go b/internal/ai/web_test.go
+index 798ec0b..dabda61 100644
+--- a/internal/ai/web_test.go
++++ b/internal/ai/web_test.go
+@@ -165,15 +165,15 @@ func TestWebSearchDisabledByDefault(t *testing.T) {
+ 	if def["web_fetch"] == nil {
+ 		t.Fatalf("web_fetch harus tetap ada")
+ 	}
+-	if len(def) != 12 {
+-		t.Fatalf("default tools = %d, want 12 (web_search opt-in)", len(def))
++	if len(def) != 13 {
++		t.Fatalf("default tools = %d, want 13 (web_search opt-in)", len(def))
+ 	}
+ 	en := BuildTools(testSearchAgent(t.TempDir()), nil)
+ 	if en["web_search"] == nil {
+ 		t.Fatalf("web_search harus ada saat aistudio active")
+ 	}
+-	if len(en) != 13 {
+-		t.Fatalf("enabled tools = %d, want 13", len(en))
++	if len(en) != 14 {
++		t.Fatalf("enabled tools = %d, want 14", len(en))
+ 	}
+ 	off := testAgent(t.TempDir())
+ 	off.Config.WebSearch.AIStudio = config.AIStudioSearchConfig{Active: true, Model: "gemini-2.5-flash"}
+diff --git a/internal/app/app.go b/internal/app/app.go
+index bcae157..ee70148 100644
+--- a/internal/app/app.go
++++ b/internal/app/app.go
+@@ -1463,7 +1463,7 @@ func (a *App) previewHook(ctx context.Context, chatID, msgID int64) func(string,
+ // toolArgPreview shows the most relevant arg for a tool call.
+ func toolArgPreview(name string, args map[string]any) string {
+ 	switch name {
+-	case "read_file", "write_file", "list_dir", "edit_file", "append_file", "telegram_sendfile":
++	case "read_file", "read_image", "write_file", "list_dir", "edit_file", "append_file", "telegram_sendfile":
+ 		return previewStr(args["path"])
+ 	case "grep":
+ 		return previewStr(args["pattern"])
