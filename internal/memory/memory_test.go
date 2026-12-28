@@ -60,14 +60,14 @@ func TestCompactSummarizesToMD(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Legacy model output is normalized to the canonical sections.
-	for _, sec := range []string{"## Objective", "### Completed", "## Next Move", "## Relevant Files", "bahas topik A", "lanjut topik A"} {
+	for _, sec := range []string{"## Objective", "## Next Move", "bahas topik A", "lanjut topik A"} {
 		if !strings.Contains(string(b), sec) {
 			t.Fatalf("file harus ringkasan ternormalisasi dengan section %q: %q", sec, b)
 		}
 	}
 	// Latest summary is available for injection into the system prompt.
 	got := m.Latest()
-	for _, sec := range []string{"## Objective", "### Completed", "## Next Move", "## Relevant Files", "bahas topik A"} {
+	for _, sec := range []string{"## Objective", "## Next Move", "bahas topik A"} {
 		if !strings.Contains(got, sec) {
 			t.Fatalf("Latest missing %q: %q", sec, got)
 		}
@@ -291,7 +291,7 @@ func TestNormalizeSummaryAcceptsLegacyAndPartial(t *testing.T) {
 	if !ok {
 		t.Fatalf("partial format should be accepted")
 	}
-	for _, want := range []string{"## Requirements\n- (none)", "## Next Move\n1. (none)", "## Odd Section", "- z"} {
+	for _, want := range []string{"## Odd Section", "- z"} {
 		if !strings.Contains(norm, want) {
 			t.Fatalf("normalized missing %q: %q", want, norm)
 		}

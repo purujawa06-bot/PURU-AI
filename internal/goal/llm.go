@@ -44,7 +44,7 @@ func JudgeEvidence(ctx context.Context, model llms.Model, objective, runtimeFact
 	prompt := fmt.Sprintf(judgePrompt, evidenceRules, escapeObjective(objective), runtimeFacts, conversation, finalAnswer)
 	resp, err := model.GenerateContent(ctx, []llms.MessageContent{
 		llms.TextParts(llms.ChatMessageTypeHuman, prompt),
-	}, llms.WithTemperature(0))
+	}, llms.WithTemperature(0), llms.WithStreamingFunc(func(context.Context, []byte) error { return nil }))
 	if err != nil {
 		return JudgeResult{}, err
 	}

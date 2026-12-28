@@ -99,15 +99,10 @@ func (m *Model) GenerateContent(ctx context.Context, messages []llms.MessageCont
 	}
 	cfg := m.buildConfig(opts, system)
 
-	if opts.StreamingFunc != nil {
-		return m.generateStream(ctx, contents, cfg, opts.StreamingFunc)
-	}
-
-	resp, err := m.client.Models.GenerateContent(ctx, m.model, contents, cfg)
-	if err != nil {
-		return nil, err
-	}
-	return m.convertResponse(resp)
+	// Always stream (GenerateContentStream): the single request method for
+	// chat, compaction, and goal/judge calls, mirroring the OpenAI-compatible
+	// client. A nil StreamingFunc is fine: chunks are assembled internally.
+	return m.generateStream(ctx, contents, cfg, opts.StreamingFunc)
 }
 
 func (m *Model) generateStream(ctx context.Context, contents []*genai.Content, cfg *genai.GenerateContentConfig, fn func(ctx context.Context, chunk []byte) error) (*llms.ContentResponse, error) {

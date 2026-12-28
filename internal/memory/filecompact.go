@@ -209,7 +209,7 @@ func (m *Manager) compactWorkspaceFile(label, path, original string, origTokens,
 		{Role: llms.ChatMessageTypeSystem, Parts: []llms.ContentPart{llms.TextContent{Text: fileCompactInstruction(label, targetTokens)}}},
 		{Role: llms.ChatMessageTypeHuman, Parts: []llms.ContentPart{llms.TextContent{Text: body}}},
 	}
-	resp, err := model.GenerateContent(ctx, req)
+	resp, err := model.GenerateContent(ctx, req, summaryCallOptions()...)
 	if err != nil {
 		log.Printf("[memory] file compact %s failed: %v", label, err)
 		return

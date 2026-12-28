@@ -3,10 +3,12 @@
 // (OpenAI, HF Spaces gateways, Gemini-family proxies, ...) through the shared
 // http.Client with the browser-like User-Agent.
 //
-// The client always streams when a StreamingFunc is provided: streaming keeps
+// The client always streams (stream:true + Accept: text/event-stream) to keep
 // long generations alive past gateway buffering timeouts (a non-streaming
 // request that produces a long answer/tool loop gets cut by the proxy with
-// HTTP 503). The critical part is the tool-call assembly below.
+// HTTP 503). The response format is detected from the body (SSE or JSON),
+// never trusted from Content-Type. The critical part is the tool-call assembly
+// below.
 //
 // langchaingo v0.1.14's own OpenAI client (llms/openai) is NOT used here: its
 // SSE merge logic (updateToolCalls) only appends tool-call argument fragments
@@ -275,10 +277,9 @@ func roleName(r llms.ChatMessageType) string {
 	}
 }
 
-// GenerateContent implements llms.Model. When a StreamingFunc is set the
-// request streams (stream:true) and the response is assembled from SSE chunks;
-// otherwise it falls back to a plain JSON response (some proxies answer with
-// non-SSE JSON even for stream:true).
+// GenerateContent implements llms.Model. Requests are always sent as stream:true
+// and the response format is sniffed from the body (SSE or JSON) so gateways
+// that return either format are handled uniformly.
 func (c *Client) GenerateContent(ctx context.Context, messages []llms.MessageContent, options ...llms.CallOption) (*llms.ContentResponse, error) {
 	return c.GenerateContentWithReasoning(ctx, messages, nil, options...)
 }
@@ -301,7 +302,10 @@ func (c *Client) GenerateContentWithReasoning(ctx context.Context, messages []ll
 		model = c.model
 	}
 
-	streaming := opts.StreamingFunc != nil
+	// Always stream: this is the single request method for all AI calls
+	// (chat, compaction, goal/judge). Body sniffing in roundTrip handles both
+	// SSE and plain-JSON responses regardless of headers.
+	streaming := true
 	req := wireRequest{
 		Model:     model,
 		Messages:  buildMessages(messages, reasonings),
@@ -541,6 +545,25 @@ func detectResponseFormat(br *bufio.Reader, contentType string) responseFormat {
 	return formatJSON
 }
 
+// TruncatedError reports an SSE stream that was cut before the model finished.
+// It carries the text received so far so callers may salvage it.
+type TruncatedError struct {
+	Partial string
+	Err     error
+}
+
+func (e *TruncatedError) Error() string {
+	if e.Err != nil {
+		return "openai: SSE stream cut before completion: " + e.Err.Error()
+	}
+	return "openai: SSE stream cut before completion"
+}
+
+func (e *TruncatedError) Unwrap() error { return e.Err }
+
+// PartialText is the content received before the cut.
+func (e *TruncatedError) PartialText() string { return e.Partial }
+
 // parseSSE reads a text/event-stream body and assembles the wireResponse.
 // Tool calls are assembled correctly (see package doc).
 func parseSSE(ctx context.Context, r io.Reader, opts llms.CallOptions) (*wireResponse, error) {
@@ -552,6 +575,9 @@ func parseSSE(ctx context.Context, r io.Reader, opts llms.CallOptions) (*wireRes
 	}
 
 	var toolCalls []assembledToolCall
+	// finished is set by [DONE] or a finish_reason; without either the
+	// connection was dropped and the response is incomplete.
+	finished := false
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -564,6 +590,7 @@ func parseSSE(ctx context.Context, r io.Reader, opts llms.CallOptions) (*wireRes
 		}
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
+			finished = true
 			break
 		}
 
@@ -581,7 +608,10 @@ func parseSSE(ctx context.Context, r io.Reader, opts llms.CallOptions) (*wireRes
 			continue
 		}
 		ch := chunk.Choices[0]
-		out.Choices[0].FinishReason = ch.FinishReason
+		if ch.FinishReason != "" {
+			out.Choices[0].FinishReason = ch.FinishReason
+			finished = true
+		}
 
 		d := ch.Delta
 		out.Choices[0].Message.Content += d.Content
@@ -596,8 +626,8 @@ func parseSSE(ctx context.Context, r io.Reader, opts llms.CallOptions) (*wireRes
 			}
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
+	if err := scanner.Err(); err != nil || !finished {
+		return nil, &TruncatedError{Partial: out.Choices[0].Message.Content, Err: err}
 	}
 
 	for _, tc := range toolCalls {

@@ -21,6 +21,8 @@ const (
 	// maxAPIAttempts: tiap pemanggilan API yang error atau mengembalikan
 	// respons kosong diulang sampai total 10x.
 	maxAPIAttempts = 10
+	// maxCutStreamAttempts caps attempts when the SSE stream is cut.
+	maxCutStreamAttempts = 2
 )
 
 // apiRetryDelay is the pause between retries. It is a variable so tests can
@@ -146,6 +148,12 @@ func (r *retryModel) do(ctx context.Context, what string, fn func() error) error
 		if IsContextOverflowError(err) {
 			return err
 		}
+		// A cut stream usually means the answer is too long for the gateway:
+		// the same request will be cut again, so retry only once.
+		var cut interface{ PartialText() string }
+		if errors.As(err, &cut) && attempt >= maxCutStreamAttempts {
+			return err
+		}
 		if attempt == maxAPIAttempts {
 			break
 		}
@@ -157,8 +165,25 @@ func (r *retryModel) do(ctx context.Context, what string, fn func() error) error
 	return err
 }
 
+// withStreamingOption returns options with a streaming func guaranteed:
+// every AI request (chat, compaction, goal/judge) goes out streaming through
+// the provider clients, which also sniff SSE vs JSON responses.
+func withStreamingOption(options []llms.CallOption) []llms.CallOption {
+	probe := llms.CallOptions{}
+	for _, opt := range options {
+		if opt != nil {
+			opt(&probe)
+		}
+	}
+	if probe.StreamingFunc != nil {
+		return options
+	}
+	return append(options, llms.WithStreamingFunc(noopStream))
+}
+
 // Call is the llms.Model convenience wrapper, with retries.
 func (r *retryModel) Call(ctx context.Context, prompt string, options ...llms.CallOption) (string, error) {
+	options = withStreamingOption(options)
 	var out string
 	err := r.do(ctx, "Call", func() error {
 		var e error
@@ -176,6 +201,7 @@ func (r *retryModel) Call(ctx context.Context, prompt string, options ...llms.Ca
 
 // GenerateContent implements llms.Model, with retries.
 func (r *retryModel) GenerateContent(ctx context.Context, messages []llms.MessageContent, options ...llms.CallOption) (*llms.ContentResponse, error) {
+	options = withStreamingOption(options)
 	var out *llms.ContentResponse
 	err := r.do(ctx, "GenerateContent", func() error {
 		var e error
@@ -195,6 +221,7 @@ func (r *retryModel) GenerateContent(ctx context.Context, messages []llms.Messag
 // the agent's type assertion still selects the reasoning path (thinking-mode
 // providers need reasoning_content echoed back).
 func (r *retryModel) GenerateContentWithReasoning(ctx context.Context, messages []llms.MessageContent, reasonings []string, options ...llms.CallOption) (*llms.ContentResponse, error) {
+	options = withStreamingOption(options)
 	rc, ok := r.inner.(reasoningClient)
 	if !ok {
 		return r.GenerateContent(ctx, messages, options...)

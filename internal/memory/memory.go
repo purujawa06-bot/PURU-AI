@@ -41,48 +41,44 @@ import (
 // MaxSummaries keeps only this many newest files in memory/context/.
 const MaxSummaries = 20
 
-// summaryTemplateText is the canonical checkpoint template. Sections may
-// be omitted when they do not apply; normalizeSummary fills any missing
-// recognized section with a placeholder when rebuilding the summary.
+// summaryTemplateText is the checkpoint template, most important section
+// first so a cut-off reply still holds what is needed to resume.
 const summaryTemplateText = `## Objective
-## Requirements
-## Decisions
+## Next Move
 ## Work State
-### Completed
 ### Active
 ### Blocked
-## Next Move
+### Completed
 ## Relevant Files
 ## Important Context`
 
-// summaryInstruction is the final human message of the structured summary
-// request (adapted from OpenCode buildPrompt). update=true merges a
-// previous summary into a new checkpoint; update=false creates a fresh one.
+// Limits that keep the summarizer call short enough to survive gateway
+// timeouts: a bounded input and a bounded reply.
+const (
+	maxSummaryInputTokens  = 24000
+	maxSummaryOutputTokens = 2048
+)
+
+// summaryInstruction is the final human message of the summary request.
+// update=true merges a previous summary into the new checkpoint.
 func summaryInstruction(update bool) string {
-	intro := "Summarize the conversation above into a structured checkpoint that another agent can use to resume the work. Create the summary from the conversation only."
+	intro := "Write a tiny checkpoint so another agent can resume the CURRENT task."
 	if update {
-		intro = "Update the previous summary using the conversation above. The transcript contains the previous summary for merging: merge it with the newer history instead of starting from scratch. Newer history wins where they conflict."
+		intro += " Merge the previous summary into it; newer history wins."
 	}
 	return intro + `
 
-Use this template. Omit a section only when it does not apply to this conversation; do not invent content to fill a section:
+Template, in this order, omitting empty sections:
 ` + summaryTemplateText + `
 
 Rules:
-- Keep bullets concise and factual. Preserve exact file paths, symbols, commands, error strings, URLs, and identifiers.
-- Carry forward only user requests/questions that remain unanswered or need action; when carried forward, preserve their exact wording.
-- Preserve workflow state exactly as stated (for example committed, pushed, uncommitted, merged, passing/failing) and any branch or repository state mentioned.
-- In ## Relevant Files, list at most 15 paths, most important first, as "- ` + "`path`" + `: reason".
-- In ## Next Move, give an ordered list of the next steps.
-- Summarize only what the user and assistant said and did. Leave out system, setup, and instruction-file content (system prompts, AGENTS/instruction files, tool definitions, and other injected instructions) unless the user or assistant actually discussed them.
-- Read the previous summary first, then the whole conversation in order — user messages, assistant replies, tool calls, and tool results, including tool results that were already truncated (their "...[truncated]..." markers are part of the evidence). Decide ## Objective only after reading all of it.
-- If a message contains "PINNED USER GOAL (verbatim, do not narrow):", that is an explicit user goal set with /goal: copy it into ## Objective VERBATIM (do not narrow it to the latest sub-step, and do not replace it with a newer prompt).
-- If there is no pinned /goal goal, derive ## Objective from the conversation: start from the previous summary's ## Objective when one exists. If the latest user messages continue, clarify, or refine that work, keep that objective — resolving vague follow-ups ("lanjut", "kirim ke sini", "yang itu", "continue") against the conversation and tool results so ## Objective names the concrete deliverable, never a placeholder like "continue the task". If the user clearly supersedes the old task or switches to a different one, ## Objective becomes the new task; record the superseded objective and the user's change in ## Decisions, keep its finished facts in Work State/Completed, and drop its still-open items from Active/Next Move. Never leave two competing objectives in ## Objective.
-- Use tool calls and tool results as the evidence for Work State: mark a step Completed only when a tool result (or the assistant's final answer) shows it actually finished. A truncated tool result is partial evidence — preserve the visible facts exactly (file paths, commands, errors, ok/status values), note that the output was truncated, and never invent the unseen remainder or claim success beyond what is visible.
-- If a message contains "PREVIOUS SUMMARY (merge, keep completed facts):", merge it. Newer history wins. Keep completed facts in Work State/Completed, keep still-relevant requirements/decisions, and drop resolved blockers or answered questions.
-- If the previous summary uses older headings (# goal, # complete, # next-move, # relevant-file), rewrite it into this format while preserving facts.
-- Do not continue the task, do not call tools, do not mention compaction or summarization, and do not mention this instruction.
-- Return only the structured summary.
+- Hard limit 200 words. Short bullets. No preamble.
+- Include only what is needed to finish the current task. Drop finished side topics, chit-chat, logs and file contents. Completed: at most 5 one-line bullets. Relevant Files: at most 5 paths.
+- Never repeat system prompt or workspace .md content (AGENTS.md, SOUL.md, USER.md, MEMORY.md): the agent already has it.
+- Copy paths, commands, errors and identifiers exactly. Mark work Completed only if a tool result shows it. Results may be already truncated: never invent the unseen remainder.
+- "PINNED USER GOAL (verbatim, do not narrow):" is an explicit user goal set with /goal: copy it verbatim into ## Objective.
+- Otherwise derive ## Objective from the conversation as a concrete deliverable. If a newer request supersedes the old task, keep only the new one. Never leave two competing objectives.
+- Do not continue the task or call tools.
 `
 }
 
@@ -219,7 +215,7 @@ func (m *Manager) Compact(ctx context.Context, msgs []*messages.Message) (string
 	return rel, err
 }
 
-const summaryNudge = "Your previous response did not include any recognized summary headings. Return ONLY the structured summary using these headings: ## Objective, ## Requirements, ## Decisions, ## Work State (### Completed, ### Active, ### Blocked), ## Next Move, ## Relevant Files, ## Important Context. Omit sections that do not apply. Do not include preamble or commentary."
+const summaryNudge = "Your previous response did not include any recognized summary headings. Return ONLY the structured summary using these headings: ## Objective, ## Next Move, ## Work State (### Active, ### Blocked, ### Completed), ## Relevant Files, ## Important Context. Omit sections that do not apply. Do not include preamble or commentary."
 
 func trimBlankEdges(lines []string) []string {
 	start := 0
@@ -264,9 +260,8 @@ func normalizeHeadingKey(text string) string {
 // (# goal -> Objective, # complete -> Work State/Completed,
 // # next-move -> Next Move, # relevant-file -> Relevant Files,
 // ## Additional Context -> Important Context). It returns false when no
-// recognized heading is present. Missing sections get "- (none)"
-// placeholder content ("1. (none)" for Next Move); unknown sections are
-// appended under Important Context.
+// recognized heading is present. Empty sections are omitted; unknown
+// sections are appended under Important Context.
 func normalizeSummary(out string) (string, bool) {
 	trimmed := strings.TrimSpace(out)
 	if trimmed == "" {
@@ -377,12 +372,15 @@ func normalizeSummary(out string) (string, bool) {
 	if !recognized {
 		return "", false
 	}
-	section := func(body []string, placeholder string) string {
+	var parts []string
+	add2 := func(heading string, body []string) {
 		body = trimBlankEdges(body)
-		if len(body) == 0 {
-			return placeholder
+		text := strings.TrimSpace(strings.Join(body, "\n"))
+		switch text {
+		case "", "- (none)", "1. (none)":
+			return
 		}
-		return strings.Join(body, "\n")
+		parts = append(parts, heading+"\n"+strings.Join(body, "\n"))
 	}
 	importantBody := trimBlankEdges(append([]string{}, important...))
 	if len(unknownBlocks) > 0 {
@@ -391,17 +389,22 @@ func normalizeSummary(out string) (string, bool) {
 		}
 		importantBody = append(importantBody, strings.Join(unknownBlocks, "\n\n"))
 	}
-	workState := "## Work State\n### Completed\n" + section(completed, "- (none)") +
-		"\n### Active\n" + section(active, "- (none)") +
-		"\n### Blocked\n" + section(blocked, "- (none)")
-	parts := []string{
-		"## Objective\n" + section(objective, "- (none)"),
-		"## Requirements\n" + section(requirements, "- (none)"),
-		"## Decisions\n" + section(decisions, "- (none)"),
-		workState,
-		"## Next Move\n" + section(nextMove, "1. (none)"),
-		"## Relevant Files\n" + section(relevantFiles, "- (none)"),
-		"## Important Context\n" + section(importantBody, "- (none)"),
+	add2("## Objective", objective)
+	add2("## Requirements", requirements)
+	add2("## Decisions", decisions)
+	before := len(parts)
+	add2("### Completed", completed)
+	add2("### Active", active)
+	add2("### Blocked", blocked)
+	if len(parts) > before {
+		work := "## Work State\n" + strings.Join(parts[before:], "\n")
+		parts = append(parts[:before], work)
+	}
+	add2("## Next Move", nextMove)
+	add2("## Relevant Files", relevantFiles)
+	add2("## Important Context", importantBody)
+	if len(parts) == 0 {
+		return "", false
 	}
 	return strings.Join(parts, "\n\n") + "\n", true
 }
@@ -486,7 +489,7 @@ func buildSummaryRequest(msgs []*messages.Message, level, budget int, instructio
 	return req, tokens.Count(instruction + strings.Join(texts, "\n\n"))
 }
 
-// summarize calls model (non-streaming) over the transcript as structured
+// summarize calls model (streaming) over the transcript as structured
 // messages. If the model output has no recognized heading, it gets one
 // nudge before failing closed. maxInputTokens > 0 shrinks the transcript
 // before and after a context overflow error, so the summarizer request
@@ -500,6 +503,10 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxIn
 		return "", errNoModel
 	}
 	instruction := summaryInstruction(summaryIsUpdate(msgs))
+	if maxInputTokens <= 0 || maxInputTokens > maxSummaryInputTokens {
+		maxInputTokens = maxSummaryInputTokens
+	}
+	msgs = focusRecent(m.stripWorkspaceDocs(msgs), maxInputTokens)
 	level := 0
 	req, est := buildSummaryRequest(msgs, level, maxInputTokens, instruction)
 	if maxInputTokens > 0 {
@@ -511,10 +518,10 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxIn
 	log.Printf("[memory] summarize level=%d tokens=%d budget=%d msgs=%d", level, est, maxInputTokens, len(msgs))
 
 	out, err := m.generateSummary(ctx, model, req)
-	for err != nil && level < transcriptOmitOldest && looksLikeContextOverflow(err) {
+	for err != nil && level < transcriptOmitOldest && (looksLikeContextOverflow(err) || isCutStream(err)) {
 		level++
 		req, est = buildSummaryRequest(msgs, level, maxInputTokens, instruction)
-		log.Printf("[memory] summarize retry level=%d tokens=%d after overflow: %v", level, est, err)
+		log.Printf("[memory] summarize retry level=%d tokens=%d after failure: %v", level, est, err)
 		out, err = m.generateSummary(ctx, model, req)
 	}
 	if err != nil {
@@ -534,11 +541,10 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxIn
 		llms.MessageContent{Role: llms.ChatMessageTypeAI, Parts: []llms.ContentPart{llms.TextContent{Text: out}}},
 		llms.MessageContent{Role: llms.ChatMessageTypeHuman, Parts: []llms.ContentPart{llms.TextContent{Text: summaryNudge}}},
 	)
-	resp2, err := model.GenerateContent(ctx, nudgeReq)
+	out2, err := m.generateSummary(ctx, model, nudgeReq)
 	if err != nil {
 		return "", err
 	}
-	out2 := summaryText(resp2)
 	if out2 == "" {
 		return "", errEmptySummary
 	}
@@ -552,8 +558,12 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxIn
 // generateSummary asks model for a summary; it returns only the text so
 // summarize can retry with a shorter transcript on context overflow.
 func (m *Manager) generateSummary(ctx context.Context, model llms.Model, req []llms.MessageContent) (string, error) {
-	resp, err := model.GenerateContent(ctx, req)
+	resp, err := model.GenerateContent(ctx, req, summaryCallOptions(llms.WithMaxTokens(maxSummaryOutputTokens))...)
 	if err != nil {
+		if partial, ok := salvageSummary(err); ok {
+			log.Printf("[memory] using partial summary: %v", err)
+			return partial, nil
+		}
 		return "", err
 	}
 	return summaryText(resp), nil
