@@ -6,7 +6,7 @@
 
 ```json
 {
-  "path": "/tmp/puru-tools-dump-1092439983",
+  "path": "/tmp/puru-tools-dump-616413632",
   "pattern": "hello"
 }
 ```
@@ -19,17 +19,17 @@
   "matches": [
     {
       "line": 1,
-      "path": "/tmp/puru-tools-dump-1092439983/hello.txt",
+      "path": "/tmp/puru-tools-dump-616413632/hello.txt",
       "text": "hello world"
     },
     {
       "line": 1,
-      "path": "/tmp/puru-tools-dump-1092439983/sub/nested.txt",
+      "path": "/tmp/puru-tools-dump-616413632/sub/nested.txt",
       "text": "nested hello"
     }
   ],
   "ok": true,
-  "path": "/tmp/puru-tools-dump-1092439983",
+  "path": "/tmp/puru-tools-dump-616413632",
   "pattern": "hello",
   "tool": "grep",
   "total": 2,

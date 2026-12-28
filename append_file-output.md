@@ -7,7 +7,7 @@
 ```json
 {
   "content": "\nappended",
-  "path": "/tmp/puru-tools-dump-1092439983/appendme.txt"
+  "path": "/tmp/puru-tools-dump-616413632/appendme.txt"
 }
 ```
 
@@ -17,7 +17,7 @@
 {
   "bytes": 9,
   "ok": true,
-  "path": "/tmp/puru-tools-dump-1092439983/appendme.txt",
+  "path": "/tmp/puru-tools-dump-616413632/appendme.txt",
   "tool": "append_file"
 }
 ```
