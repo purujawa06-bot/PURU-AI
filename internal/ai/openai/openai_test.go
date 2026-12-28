@@ -334,8 +334,9 @@ func TestNonStreamingRequestParsesSSEBody(t *testing.T) {
 	}
 }
 
-// TestAcceptHeader verifies streaming requests advertise SSE and non-streaming
-// requests advertise JSON.
+// TestAcceptHeader verifies every request advertises SSE: the client always
+// streams (single fetch method), and a plain-JSON response body is still
+// parsed by sniffing.
 func TestAcceptHeader(t *testing.T) {
 	var accepts []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -361,8 +362,8 @@ func TestAcceptHeader(t *testing.T) {
 	if accepts[0] != "text/event-stream" {
 		t.Errorf("streaming Accept = %q, want text/event-stream", accepts[0])
 	}
-	if accepts[1] != "application/json" {
-		t.Errorf("non-streaming Accept = %q, want application/json", accepts[1])
+	if accepts[1] != "text/event-stream" {
+		t.Errorf("no-StreamingFunc Accept = %q, want text/event-stream", accepts[1])
 	}
 }
 
