@@ -21,6 +21,36 @@ func TestSalvageSummary(t *testing.T) {
 	if _, ok := salvageSummary(cutErr("## Objective\n- a\n## Next Move\n1. ha")); ok {
 		t.Fatal("incomplete Next Move must be rejected")
 	}
+	// XML: a following element proves <next_move> was fully received; the
+	// unclosed trailing element is dropped.
+	got, ok := salvageSummary(cutErr("<summary><objective>Fix compact</objective><next_move>Ship it</next_move><work_state><active>half"))
+	if !ok || !strings.Contains(got, "Fix compact") || !strings.Contains(got, "Ship it") || strings.Contains(got, "half") {
+		t.Fatalf("xml salvage = %q %v", got, ok)
+	}
+	if _, ok := salvageSummary(cutErr("<summary><objective>Fix compact</objective><next_move>Shi")); ok {
+		t.Fatal("incomplete XML next_move must be rejected")
+	}
+}
+
+func TestParseXMLSummaryDiscardsMixedAnswer(t *testing.T) {
+	out := "Sure! Here is the answer you asked for.\n<summary><objective>Fix compact mixing</objective><next_move>Ship it</next_move><work_state><active>editing parser</active><completed>prompt updated</completed></work_state><relevant_files>- internal/memory/memory.go: prompt</relevant_files></summary>\nHope that helps!"
+	norm, ok := parseXMLSummary(out)
+	if !ok {
+		t.Fatalf("xml summary should parse: %q", out)
+	}
+	for _, want := range []string{"## Objective", "Fix compact mixing", "## Next Move", "Ship it", "### Active", "editing parser", "### Completed", "prompt updated", "internal/memory/memory.go"} {
+		if !strings.Contains(norm, want) {
+			t.Fatalf("normalized missing %q: %q", want, norm)
+		}
+	}
+	for _, bad := range []string{"Sure!", "Hope that helps"} {
+		if strings.Contains(norm, bad) {
+			t.Fatalf("normalized must discard mixed answer %q: %q", bad, norm)
+		}
+	}
+	if _, ok := normalizeSummaryAny("just a chat answer, no summary"); ok {
+		t.Fatal("plain answer must not be accepted as summary")
+	}
 }
 
 func TestStripWorkspaceDocsAndFocus(t *testing.T) {

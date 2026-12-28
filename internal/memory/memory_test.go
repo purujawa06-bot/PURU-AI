@@ -260,11 +260,15 @@ func TestSummaryInstructionObjectiveAndEvidenceRules(t *testing.T) {
 	for _, want := range []string{
 		"PINNED USER GOAL (verbatim, do not narrow):",
 		"explicit user goal set with /goal",
-		"derive ## Objective from the conversation",
+		"derive <objective> from the conversation",
 		"supersedes the old task",
 		"Never leave two competing objectives",
 		"already truncated",
 		"never invent the unseen remainder",
+		"ONLY one XML document",
+		"roughly 100-200 words",
+		"<summary>",
+		"<next_move>",
 	} {
 		if !strings.Contains(instr, want) {
 			t.Fatalf("summary instruction missing %q:\n%s", want, instr)

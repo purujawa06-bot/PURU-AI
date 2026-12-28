@@ -41,22 +41,23 @@ import (
 // MaxSummaries keeps only this many newest files in memory/context/.
 const MaxSummaries = 20
 
-// summaryTemplateText is the checkpoint template, most important section
-// first so a cut-off reply still holds what is needed to resume.
-const summaryTemplateText = `## Objective
-## Next Move
-## Work State
-### Active
-### Blocked
-### Completed
-## Relevant Files
-## Important Context`
+// summaryTemplateText is the checkpoint template as one XML document, most
+// important element first so a cut-off reply still holds what is needed to
+// resume. XML (not markdown prose) keeps the summary from being mixed with
+// conversational answer text: everything outside <summary> is discarded.
+const summaryTemplateText = `<summary>
+<objective>...</objective>
+<next_move>...</next_move>
+<work_state><active>...</active><blocked>...</blocked><completed>...</completed></work_state>
+<relevant_files>- path: reason</relevant_files>
+<important_context>...</important_context>
+</summary>`
 
 // Limits that keep the summarizer call short enough to survive gateway
 // timeouts: a bounded input and a bounded reply.
 const (
 	maxSummaryInputTokens  = 24000
-	maxSummaryOutputTokens = 2048
+	maxSummaryOutputTokens = 1024
 )
 
 // summaryInstruction is the final human message of the summary request.
@@ -68,23 +69,23 @@ func summaryInstruction(update bool) string {
 	}
 	return intro + `
 
-Template, in this order, omitting empty sections:
+Return ONLY one XML document in exactly this structure, omitting empty elements. No markdown, no code fences, no explanation, and no conversational answer anywhere in the reply — anything outside the XML is discarded:
 ` + summaryTemplateText + `
 
 Rules:
-- Hard limit 200 words. Short bullets. No preamble.
-- Include only what is needed to finish the current task. Drop finished side topics, chit-chat, logs and file contents. Completed: at most 5 one-line bullets. Relevant Files: at most 5 paths.
+- Aim for roughly 100-200 words in total. Write it in one pass: short bullets, no padding, but never drop a fact needed to resume just to stay shorter.
+- Plain text inside elements, no nested tags. Include only what is needed to finish the current task. Drop finished side topics, chit-chat, logs and file contents. Completed: at most 3 one-line bullets. Relevant Files: at most 5 paths.
 - Never repeat system prompt or workspace .md content (AGENTS.md, SOUL.md, USER.md, MEMORY.md): the agent already has it.
 - Copy paths, commands, errors and identifiers exactly. Mark work Completed only if a tool result shows it. Results may be already truncated: never invent the unseen remainder.
-- "PINNED USER GOAL (verbatim, do not narrow):" is an explicit user goal set with /goal: copy it verbatim into ## Objective.
-- Otherwise derive ## Objective from the conversation as a concrete deliverable. If a newer request supersedes the old task, keep only the new one. Never leave two competing objectives.
-- Do not continue the task or call tools.
+- "PINNED USER GOAL (verbatim, do not narrow):" is an explicit user goal set with /goal: copy it verbatim into <objective>.
+- Otherwise derive <objective> from the conversation as a concrete deliverable. If a newer request supersedes the old task, keep only the new one. Never leave two competing objectives.
+- Do not continue the task, do not call tools, and do not answer the user — output only the XML summary.
 `
 }
 
 type Manager struct {
 	Workspace string
-	// Model summarizes history (retryModel: non-streaming call, 10x retry).
+	// Model summarizes history (retryModel: streaming call, 10x retry).
 	// Nil = Compact fails closed (history is kept, next message retries).
 	Model llms.Model
 
@@ -215,7 +216,7 @@ func (m *Manager) Compact(ctx context.Context, msgs []*messages.Message) (string
 	return rel, err
 }
 
-const summaryNudge = "Your previous response did not include any recognized summary headings. Return ONLY the structured summary using these headings: ## Objective, ## Next Move, ## Work State (### Active, ### Blocked, ### Completed), ## Relevant Files, ## Important Context. Omit sections that do not apply. Do not include preamble or commentary."
+const summaryNudge = "Your previous response did not include a valid summary. Return ONLY one XML document of roughly 100-200 words, in exactly this structure (omit empty elements): <summary><objective>...</objective><next_move>...</next_move><work_state><active>...</active><blocked>...</blocked><completed>...</completed></work_state><relevant_files>- path: reason</relevant_files><important_context>...</important_context></summary>. No markdown, no explanation, no conversational answer outside the XML."
 
 func trimBlankEdges(lines []string) []string {
 	start := 0
@@ -530,7 +531,7 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxIn
 	if strings.TrimSpace(out) == "" {
 		return "", errEmptySummary
 	}
-	if norm, ok := normalizeSummary(out); ok {
+	if norm, ok := normalizeSummaryAny(out); ok {
 		return norm, nil
 	}
 
@@ -548,7 +549,7 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxIn
 	if out2 == "" {
 		return "", errEmptySummary
 	}
-	if norm, ok := normalizeSummary(out2); ok {
+	if norm, ok := normalizeSummaryAny(out2); ok {
 		return norm, nil
 	}
 	log.Printf("[memory] summary format invalid after nudge")
