@@ -90,14 +90,16 @@ func TestCompactDoesNotCreateOrTouchGoal(t *testing.T) {
 	messages.SetContentString(longAssistant, "hasil sebelumnya "+strings.Repeat("panjang sekali ", 2500))
 	stored := []*messages.Message{userTextMsg("kerjakan tugas sebelumnya yang panjang"), longAssistant}
 	_ = a.maybeCompact(context.Background(), 555, stored, "tolong kerjakan tugas baru yang panjang")
+	// Compact berjalan async: tunggu transcript summarizer terekam dulu.
+	input := waitForSummarizerInputContaining(t, rec, "tolong kerjakan tugas baru yang panjang")
 	if st := loadGoalState(555); st != nil {
 		t.Fatalf("compaction must not create a goal, state=%+v", st)
 	}
-	if strings.Contains(rec.input, memory.PinnedGoalPrefix+"tolong kerjakan tugas baru") {
-		t.Fatalf("incoming prompt must not be pinned as a goal:\n%s", rec.input)
+	if strings.Contains(input, memory.PinnedGoalPrefix+"tolong kerjakan tugas baru") {
+		t.Fatalf("incoming prompt must not be pinned as a goal:\n%s", input)
 	}
-	if !strings.Contains(rec.input, "tolong kerjakan tugas baru yang panjang") {
-		t.Fatalf("incoming prompt missing from summarizer transcript:\n%s", rec.input)
+	if !strings.Contains(input, "tolong kerjakan tugas baru yang panjang") {
+		t.Fatalf("incoming prompt missing from summarizer transcript:\n%s", input)
 	}
 
 	paused := goal.NewState("Old goal", config.DefaultGoalMaxRounds)
@@ -106,6 +108,7 @@ func TestCompactDoesNotCreateOrTouchGoal(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = a.maybeCompact(context.Background(), 556, stored, "pesan lain yang panjang sekali")
+	waitForHeldSummary(t, a, 556)
 	ns := loadGoalState(556)
 	if ns == nil || ns.Status != goal.StatusPaused || ns.Objective != "Old goal" {
 		t.Fatalf("compaction must leave a paused goal untouched, state=%+v", ns)

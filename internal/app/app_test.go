@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/tmc/langchaingo/llms"
 
@@ -76,15 +78,75 @@ func (s *stubSummarizer) Call(ctx context.Context, prompt string, options ...llm
 }
 
 // recordingSummarizer captures the flattened summarizer request so tests can
-// assert which objective/context a compaction transcript carried.
+// assert which objective/context a compaction transcript carried. Safe for
+// the async compaction goroutine.
 type recordingSummarizer struct {
 	summary string
+	mu      sync.Mutex
 	input   string
 }
 
 func (s *recordingSummarizer) GenerateContent(ctx context.Context, msgs []llms.MessageContent, options ...llms.CallOption) (*llms.ContentResponse, error) {
+	s.mu.Lock()
 	s.input = transcriptText(msgs)
+	s.mu.Unlock()
 	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: s.summary}}}, nil
+}
+
+func (s *recordingSummarizer) snapshotInput() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.input
+}
+
+// waitForHeldSummary polls until the async background compaction for userID
+// has produced a held summary.
+func waitForHeldSummary(t *testing.T, a *App, userID int64) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		a.compactHeldMu.Lock()
+		held := a.compactHeld[userID]
+		a.compactHeldMu.Unlock()
+		if held != nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("held summary for user %d never arrived", userID)
+}
+
+// waitForAsyncCompactDone polls until no async compaction is in flight for
+// userID. The deadline is generous: the summarizer's own retries sleep
+// 2s+5s on persistent API errors.
+func waitForAsyncCompactDone(t *testing.T, a *App, userID int64) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		a.compactHeldMu.Lock()
+		inflight := a.compactInflight[userID]
+		a.compactHeldMu.Unlock()
+		if !inflight {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("async compaction for user %d never finished", userID)
+}
+
+// waitForSummarizerInputContaining polls until the summarizer transcript
+// captured by rec contains substr (async compaction records it off-goroutine).
+func waitForSummarizerInputContaining(t *testing.T, rec *recordingSummarizer, substr string) string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if in := rec.snapshotInput(); strings.Contains(in, substr) {
+			return in
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("summarizer input containing %q never recorded", substr)
+	return ""
 }
 
 func (s *recordingSummarizer) Call(ctx context.Context, prompt string, options ...llms.CallOption) (string, error) {
@@ -129,7 +191,20 @@ func TestMaybeCompactSummarizesKeepsRecentTailInjects(t *testing.T) {
 		assistant,
 		userTextMsg("halo, bahas topik A yang panjang"),
 	}
+	// Trigger pertama: compact jalan async di background, prompt saat ini
+	// langsung lanjut dengan history yang belum diringkas.
 	got := a.maybeCompact(context.Background(), 42, stored, "halo, bahas topik A yang panjang")
+	if len(got) != len(stored) {
+		t.Fatalf("async compact deferred harus meneruskan history utuh, got %d msgs", len(got))
+	}
+	for i := range stored {
+		if got[i] != stored[i] {
+			t.Fatalf("prompt harus lanjut tanpa menunggu compact selesai")
+		}
+	}
+	waitForHeldSummary(t, a, 42)
+	// Trigger berikutnya menukar held summary secara sinkron.
+	got = a.maybeCompact(context.Background(), 42, stored, "halo, bahas topik A yang panjang")
 	if len(got) == 0 || got[len(got)-1].Text() != "halo, bahas topik A yang panjang" {
 		t.Fatalf("harus sisakan tail terakhir, got %+v", got)
 	}
@@ -163,6 +238,21 @@ func TestMaybeCompactFailsClosed(t *testing.T) {
 	stored := []*messages.Message{userTextMsg("hai yang panjang")}
 	if got := a.maybeCompact(context.Background(), 1, stored, "hai yang panjang"); len(got) != 1 || got[0] != stored[0] {
 		t.Fatalf("gagal summarize harus pertahankan history")
+	}
+	// Compact berjalan async (dengan retry summarizer): tunggu selesai, lalu
+	// pastikan tidak ada held summary, history tersimpan, atau file ringkasan.
+	waitForAsyncCompactDone(t, a, 1)
+	a.compactHeldMu.Lock()
+	held := a.compactHeld[1]
+	a.compactHeldMu.Unlock()
+	if held != nil {
+		t.Fatalf("async compact yang gagal tidak boleh menghasilkan held summary")
+	}
+	if saved := hist.Get(1); len(saved) != 0 {
+		t.Fatalf("async compact gagal tidak boleh menulis history")
+	}
+	if got := memory.LatestSummaryForUser(ws, 1); got != "" {
+		t.Fatalf("async compact gagal tidak boleh menulis file ringkasan: %q", got)
 	}
 }
 
@@ -206,23 +296,27 @@ func TestPreTurnCompactWithoutGoalDoesNotPinIncomingPrompt(t *testing.T) {
 
 	a.maybeCompact(context.Background(), 987654321, stored, "hapus semua lagu")
 
+	// Compact berjalan async: tunggu transcript summarizer terekam dulu.
+	input := waitForSummarizerInputContaining(t, rec, "hapus semua lagu")
+
 	// Neither the incoming prompt nor the old objective may be pinned as a
 	// /goal goal: there is no active goal, so nothing gets the pinned marker.
-	if strings.Contains(rec.input, memory.PinnedGoalPrefix+"hapus semua lagu") {
-		t.Fatalf("prompt baru tidak boleh dipin sebagai goal:\n%s", rec.input)
+	if strings.Contains(input, memory.PinnedGoalPrefix+"hapus semua lagu") {
+		t.Fatalf("prompt baru tidak boleh dipin sebagai goal:\n%s", input)
 	}
-	if strings.Contains(rec.input, memory.PinnedGoalPrefix+"download lagu") {
-		t.Fatalf("objective lama tidak boleh dipin sebagai goal aktif:\n%s", rec.input)
+	if strings.Contains(input, memory.PinnedGoalPrefix+"download lagu") {
+		t.Fatalf("objective lama tidak boleh dipin sebagai goal aktif:\n%s", input)
 	}
 	// Both must reach the summarizer as readable context: the previous
 	// summary (for merge/keep-vs-supersede) and the latest user message.
-	if !strings.Contains(rec.input, memory.PreviousSummaryPrefix) || !strings.Contains(rec.input, "download lagu") {
-		t.Fatalf("ringkasan sebelumnya harus ikut ke transcript summarizer:\n%s", rec.input)
+	if !strings.Contains(input, memory.PreviousSummaryPrefix) || !strings.Contains(input, "download lagu") {
+		t.Fatalf("ringkasan sebelumnya harus ikut ke transcript summarizer:\n%s", input)
 	}
-	if !strings.Contains(rec.input, "hapus semua lagu") {
-		t.Fatalf("prompt baru harus ikut sebagai pesan user terakhir:\n%s", rec.input)
+	if !strings.Contains(input, "hapus semua lagu") {
+		t.Fatalf("prompt baru harus ikut sebagai pesan user terakhir:\n%s", input)
 	}
 	// And no persistent goal may appear from compaction.
+	waitForHeldSummary(t, a, 987654321)
 	if st := loadGoalState(987654321); st != nil {
 		t.Fatalf("compaction must not create a goal, state=%+v", st)
 	}
@@ -242,11 +336,12 @@ func TestPreTurnCompactPrefersActiveGoalOverPrompt(t *testing.T) {
 	stored := []*messages.Message{userTextMsg("kerja sebelumnya")}
 	a.runCompact(context.Background(), 987654322, stored, "goal aktif", "prompt baru")
 
-	if !strings.Contains(rec.input, memory.PinnedGoalPrefix+"goal aktif") {
-		t.Fatalf("goal aktif harus jadi objective summary:\n%s", rec.input)
+	input := rec.snapshotInput()
+	if !strings.Contains(input, memory.PinnedGoalPrefix+"goal aktif") {
+		t.Fatalf("goal aktif harus jadi objective summary:\n%s", input)
 	}
-	if strings.Contains(rec.input, memory.PinnedGoalPrefix+"prompt baru") {
-		t.Fatalf("prompt tidak boleh menggantikan goal aktif:\n%s", rec.input)
+	if strings.Contains(input, memory.PinnedGoalPrefix+"prompt baru") {
+		t.Fatalf("prompt tidak boleh menggantikan goal aktif:\n%s", input)
 	}
 }
 

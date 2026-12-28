@@ -23,6 +23,7 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -58,7 +59,38 @@ const summaryTemplateText = `<summary>
 const (
 	maxSummaryInputTokens  = 24000
 	maxSummaryOutputTokens = 1024
+	// maxSummaryAttempts bounds whole-operation summarizer retries on top of
+	// retryModel's per-API-call retries: a transient API outage, an empty or
+	// invalid reply, or an unsalvageable cut stream gets up to this many
+	// fresh attempts before failing closed.
+	maxSummaryAttempts = 3
 )
+
+// summaryRetryDelays is the pause before attempts 2, 3, ... It is a variable
+// so tests can shorten it (mirrors ai.apiRetryDelay).
+var summaryRetryDelays = []time.Duration{2 * time.Second, 5 * time.Second}
+
+func summaryRetryDelay(attempt int) time.Duration {
+	if attempt < 1 || attempt-1 >= len(summaryRetryDelays) {
+		return 0
+	}
+	return summaryRetryDelays[attempt-1]
+}
+
+// waitSummaryRetry waits d or returns false when ctx is cancelled first.
+func waitSummaryRetry(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
 
 // summaryInstruction is the final human message of the summary request.
 // update=true merges a previous summary into the new checkpoint.
@@ -85,7 +117,8 @@ Rules:
 
 type Manager struct {
 	Workspace string
-	// Model summarizes history (retryModel: streaming call, 10x retry).
+	// Model summarizes history (retryModel: streaming call, 10x per API call;
+	// summarize additionally retries the whole operation, see maxSummaryAttempts).
 	// Nil = Compact fails closed (history is kept, next message retries).
 	Model llms.Model
 
@@ -490,12 +523,34 @@ func buildSummaryRequest(msgs []*messages.Message, level, budget int, instructio
 	return req, tokens.Count(instruction + strings.Join(texts, "\n\n"))
 }
 
+// summarizeRetryable reports whether a failed summarizer attempt is worth
+// repeating: transient API errors, empty/invalid replies and unsalvageable
+// cut streams are; cancellation and a missing model are not, and a context
+// overflow that already exhausted every transcript level would fail
+// identically again.
+func summarizeRetryable(err error, level int) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, errNoModel) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if looksLikeContextOverflow(err) && level >= transcriptOmitOldest {
+		return false
+	}
+	return true
+}
+
 // summarize calls model (streaming) over the transcript as structured
 // messages. If the model output has no recognized heading, it gets one
-// nudge before failing closed. maxInputTokens > 0 shrinks the transcript
+// nudge before the attempt fails. maxInputTokens > 0 shrinks the transcript
 // before and after a context overflow error, so the summarizer request
-// itself never has to be the largest one in the session. model is the
-// already-resolved effective model for this call.
+// itself never has to be the largest one in the session. The whole operation
+// is retried up to maxSummaryAttempts: the transcript level only ever rises
+// (overflow/cut), so a retry never re-sends a fuller request that already
+// overflowed, while a plain API error retries the identical request after a
+// backoff. After the last attempt it fails closed (caller keeps history
+// as-is). model is the already-resolved effective model for this call.
 func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxInputTokens int, model llms.Model) (string, error) {
 	if model == nil {
 		model = m.Model
@@ -518,41 +573,58 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxIn
 	}
 	log.Printf("[memory] summarize level=%d tokens=%d budget=%d msgs=%d", level, est, maxInputTokens, len(msgs))
 
-	out, err := m.generateSummary(ctx, model, req)
-	for err != nil && level < transcriptOmitOldest && (looksLikeContextOverflow(err) || isCutStream(err)) {
-		level++
-		req, est = buildSummaryRequest(msgs, level, maxInputTokens, instruction)
-		log.Printf("[memory] summarize retry level=%d tokens=%d after failure: %v", level, est, err)
-		out, err = m.generateSummary(ctx, model, req)
+	for attempt := 1; attempt <= maxSummaryAttempts; attempt++ {
+		out, err := m.generateSummary(ctx, model, req)
+		for err != nil && level < transcriptOmitOldest && (looksLikeContextOverflow(err) || isCutStream(err)) {
+			level++
+			req, est = buildSummaryRequest(msgs, level, maxInputTokens, instruction)
+			log.Printf("[memory] summarize retry level=%d tokens=%d after failure: %v", level, est, err)
+			out, err = m.generateSummary(ctx, model, req)
+		}
+		if err == nil {
+			switch {
+			case strings.TrimSpace(out) == "":
+				err = errEmptySummary
+			default:
+				if norm, ok := normalizeSummaryAny(out); ok {
+					return norm, nil
+				}
+				// One nudge within this attempt; the outer loop retries
+				// the whole operation when it still does not parse.
+				nudgeReq := make([]llms.MessageContent, 0, len(req)+2)
+				nudgeReq = append(nudgeReq, req...)
+				nudgeReq = append(nudgeReq,
+					llms.MessageContent{Role: llms.ChatMessageTypeAI, Parts: []llms.ContentPart{llms.TextContent{Text: out}}},
+					llms.MessageContent{Role: llms.ChatMessageTypeHuman, Parts: []llms.ContentPart{llms.TextContent{Text: summaryNudge}}},
+				)
+				out2, nerr := m.generateSummary(ctx, model, nudgeReq)
+				switch {
+				case nerr != nil:
+					err = nerr
+				case strings.TrimSpace(out2) == "":
+					err = errEmptySummary
+				default:
+					if norm, ok := normalizeSummaryAny(out2); ok {
+						return norm, nil
+					}
+					log.Printf("[memory] summary format invalid after nudge")
+					err = errInvalidSummary
+				}
+			}
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return "", cerr
+		}
+		if attempt == maxSummaryAttempts || !summarizeRetryable(err, level) {
+			return "", err
+		}
+		delay := summaryRetryDelay(attempt)
+		log.Printf("[memory] summarize attempt %d/%d failed: %v — retrying in %v", attempt, maxSummaryAttempts, err, delay)
+		if !waitSummaryRetry(ctx, delay) {
+			return "", ctx.Err()
+		}
+		req, _ = buildSummaryRequest(msgs, level, maxInputTokens, instruction)
 	}
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(out) == "" {
-		return "", errEmptySummary
-	}
-	if norm, ok := normalizeSummaryAny(out); ok {
-		return norm, nil
-	}
-
-	// One nudge, then fail closed (caller keeps history as-is).
-	nudgeReq := make([]llms.MessageContent, 0, len(req)+2)
-	nudgeReq = append(nudgeReq, req...)
-	nudgeReq = append(nudgeReq,
-		llms.MessageContent{Role: llms.ChatMessageTypeAI, Parts: []llms.ContentPart{llms.TextContent{Text: out}}},
-		llms.MessageContent{Role: llms.ChatMessageTypeHuman, Parts: []llms.ContentPart{llms.TextContent{Text: summaryNudge}}},
-	)
-	out2, err := m.generateSummary(ctx, model, nudgeReq)
-	if err != nil {
-		return "", err
-	}
-	if out2 == "" {
-		return "", errEmptySummary
-	}
-	if norm, ok := normalizeSummaryAny(out2); ok {
-		return norm, nil
-	}
-	log.Printf("[memory] summary format invalid after nudge")
 	return "", errInvalidSummary
 }
 

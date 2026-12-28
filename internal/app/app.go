@@ -55,8 +55,9 @@ type App struct {
 	mcpConfirmMu sync.Mutex
 	mcpConfirms  map[string]chan bool
 
-	// Background compaction precompute (in-memory only, lost on restart):
-	// held summaries written ahead of the trigger, swapped in when due.
+	// Background compaction (in-memory only, lost on restart): held summaries
+	// written ahead of the trigger or deferred async at the trigger,
+	// swapped in when due.
 	compactHeldMu   sync.Mutex
 	compactHeld     map[int64]*heldSummary
 	compactInflight map[int64]bool
@@ -956,36 +957,58 @@ func (a *App) compactSummarize(ctx context.Context, userID int64, transcript, st
 	return a.mem.CompactWithSummaryBudgetForUserModel(ctx, transcript, a.compactInputBudget(modelName), userID, a.compactionModelFor(userID))
 }
 
-// takeHeldSummary consumes the held background summary for userID when stored
-// still extends the snapshot it was written from and the tail grown since is
-// within 40% of the trigger ceiling (OpenCode's PRECOMPUTED_TAIL_SHARE).
-func (a *App) takeHeldSummary(userID int64, stored []*messages.Message, modelName string) string {
-	a.compactHeldMu.Lock()
-	if a.compactHeld == nil {
-		a.compactHeldMu.Unlock()
-		return ""
-	}
-	held := a.compactHeld[userID]
-	delete(a.compactHeld, userID)
-	a.compactHeldMu.Unlock()
+// heldSummaryValid reports whether stored still extends the snapshot held
+// was written from and the tail grown since is within 40% of the trigger
+// ceiling (OpenCode's PRECOMPUTED_TAIL_SHARE).
+func (a *App) heldSummaryValid(held *heldSummary, stored []*messages.Message, modelName string) bool {
 	if held == nil {
-		return ""
+		return false
 	}
 	base := memory.WithoutCheckpoint(stored)
 	if len(base) < len(held.snapshot) {
-		return ""
+		return false
 	}
 	for i, snap := range held.snapshot {
 		if !sameCompactMessage(base[i], snap) {
-			return ""
+			return false
 		}
 	}
 	if a.cfg != nil {
 		if ceiling := a.cfg.EffectiveHistoryTokenBudgetFor(modelName); ceiling > 0 {
 			if tail := history.TokenCount(base[len(held.snapshot):]); tail > ceiling*2/5 {
-				return ""
+				return false
 			}
 		}
+	}
+	return true
+}
+
+// validHeldSummary reports whether a held background summary for userID can
+// still be swapped in for stored, without consuming it.
+func (a *App) validHeldSummary(userID int64, stored []*messages.Message, modelName string) bool {
+	a.compactHeldMu.Lock()
+	held := a.compactHeld[userID]
+	a.compactHeldMu.Unlock()
+	return a.heldSummaryValid(held, stored, modelName)
+}
+
+// discardHeldSummary drops any held background summary for userID so a fresh
+// async compaction can start (used when the held one no longer validates).
+func (a *App) discardHeldSummary(userID int64) {
+	a.compactHeldMu.Lock()
+	delete(a.compactHeld, userID)
+	a.compactHeldMu.Unlock()
+}
+
+// takeHeldSummary consumes the held background summary for userID when it is
+// still valid for stored (see heldSummaryValid).
+func (a *App) takeHeldSummary(userID int64, stored []*messages.Message, modelName string) string {
+	a.compactHeldMu.Lock()
+	held := a.compactHeld[userID]
+	delete(a.compactHeld, userID)
+	a.compactHeldMu.Unlock()
+	if !a.heldSummaryValid(held, stored, modelName) {
+		return ""
 	}
 	return held.summary
 }
@@ -1016,8 +1039,8 @@ const backgroundCompactLead = 60000
 
 // maybeStartBackgroundCompact kicks off a held summary when usage is within
 // the lead distance below the trigger. It is a no-op at/above the trigger
-// (the synchronous path compacts immediately) and when one is already held
-// or in flight for the user.
+// (pre-turn compaction defers async there, see preTurnCompact) and when one
+// is already held or in flight for the user.
 func (a *App) maybeStartBackgroundCompact(userID int64, stored []*messages.Message, goal, userMessage string) {
 	if a == nil || a.mem == nil || a.cfg == nil || len(stored) == 0 {
 		return
@@ -1041,6 +1064,23 @@ func (a *App) maybeStartBackgroundCompact(userID int64, stored []*messages.Messa
 	if used < limit-lead {
 		return
 	}
+	a.startAsyncCompact(userID, stored, goal, userMessage)
+}
+
+// startAsyncCompact launches the background held-summary goroutine for
+// userID unless one is already held or in flight, and reports whether async
+// compaction is handling this trigger. It returns false only when async is
+// unavailable (no manager/config, or compaction.background disabled) so
+// callers fall back to a synchronous compact. The goroutine summarizes a
+// snapshot of the checkpoint-free history (with the summarizer's own
+// retries); the held summary is swapped in at the next compact trigger.
+func (a *App) startAsyncCompact(userID int64, stored []*messages.Message, goal, userMessage string) bool {
+	if a == nil || a.mem == nil || a.cfg == nil || len(stored) == 0 {
+		return false
+	}
+	if !a.cfg.CompactionSettings().Background {
+		return false
+	}
 	a.compactHeldMu.Lock()
 	if a.compactHeld == nil {
 		a.compactHeld = map[int64]*heldSummary{}
@@ -1050,7 +1090,7 @@ func (a *App) maybeStartBackgroundCompact(userID int64, stored []*messages.Messa
 	}
 	if a.compactHeld[userID] != nil || a.compactInflight[userID] {
 		a.compactHeldMu.Unlock()
-		return
+		return true
 	}
 	a.compactInflight[userID] = true
 	a.compactHeldMu.Unlock()
@@ -1086,6 +1126,7 @@ func (a *App) maybeStartBackgroundCompact(userID int64, stored []*messages.Messa
 		a.compactHeldMu.Unlock()
 		log.Printf("[memory] background summary ready for user %d (%d snapshot msgs)", userID, len(snapshot))
 	}()
+	return true
 }
 
 // editThinking updates the shared status message, ignoring nil Telegram.
@@ -1109,37 +1150,67 @@ func (a *App) maybeStartFileCompaction(userID int64) {
 	a.mem.MaybeStartFileCompactionAsync(config.DefaultWorkspaceFileTriggerTokens, config.DefaultWorkspaceFileTargetTokens, a.compactionModelFor(userID))
 }
 
-// maybeCompact checks the token trigger BEFORE the new prompt: when hit,
-// the model summarizes full history into memory/context/YYYY-MM-DD_HH-MM-SS.md,
-// keeps a recent token tail, and prepends a checkpoint user message to history.
-// On summarize failure history is kept as-is and the next message retries.
-// userMessage is the incoming prompt, included in the summarizer transcript
-// as the latest user message (never promoted to a goal).
-func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages.Message, userMessage string) []*messages.Message {
-	a.maybeStartBackgroundCompact(userID, stored, activeGoalObjective(userID), userMessage)
-	a.maybeStartFileCompaction(userID)
-	if !a.compactNeededFor(userID, stored, userMessage) {
-		return stored
-	}
-	return a.runCompact(ctx, userID, stored, activeGoalObjective(userID), userMessage)
-}
-
-// maybeCompactWithFeedback wraps runCompact with Telegram status updates on
-// the shared thinking message: it shows a compacting status while the summarize
-// model call runs, then restores the thinking status when
-// compaction finishes (success or failure) so the agent run continues from
-// the loading state. When no compaction triggers, stored is returned
-// untouched without any Telegram edit.
-func (a *App) maybeCompactWithFeedback(ctx context.Context, userID int64, stored []*messages.Message, chatID, thinkingID int64, goal, userMessage string) []*messages.Message {
+// preTurnCompact is the shared pre-turn compaction step. A ready held
+// summary swaps in synchronously (file save only, no API call); otherwise
+// compaction defers to the async held-summary goroutine and the current
+// prompt proceeds with the uncompacted history — the trigger budget leaves
+// buffer room in the window, and a real overflow mid-run still compacts
+// synchronously (see wireMidRunCompact). A synchronous compact runs only as
+// the fallback when async is unavailable (compaction.background disabled or
+// no manager). onSync, when set, brackets a synchronous compact so callers
+// can show status feedback. On summarize failure the synchronous path keeps
+// history as-is; the async path simply yields no held summary and the next
+// trigger starts it again. userMessage reaches the summarizer transcript as
+// the latest user message (never promoted to a goal).
+func (a *App) preTurnCompact(ctx context.Context, userID int64, stored []*messages.Message, goal, userMessage string, onSync func(bool)) []*messages.Message {
 	a.maybeStartBackgroundCompact(userID, stored, goal, userMessage)
 	a.maybeStartFileCompaction(userID)
 	if !a.compactNeededFor(userID, stored, userMessage) {
 		return stored
 	}
-	a.editThinking(ctx, chatID, thinkingID, a.msg().Compacting)
-	kept := a.runCompact(ctx, userID, stored, goal, userMessage)
-	a.editThinking(ctx, chatID, thinkingID, a.msg().Thinking)
-	return kept
+	syncCompact := func() []*messages.Message {
+		if onSync != nil {
+			onSync(true)
+		}
+		kept := a.runCompact(ctx, userID, stored, goal, userMessage)
+		if onSync != nil {
+			onSync(false)
+		}
+		return kept
+	}
+	if a.validHeldSummary(userID, stored, loadModelName(userID)) {
+		return syncCompact()
+	}
+	a.discardHeldSummary(userID)
+	if a.startAsyncCompact(userID, stored, goal, userMessage) {
+		log.Printf("[memory] compaction deferred async for user %d (summary in flight)", userID)
+		return stored
+	}
+	return syncCompact()
+}
+
+// maybeCompact checks the token trigger BEFORE the new prompt (see
+// preTurnCompact for the async deferral): a hit swaps in a held summary
+// synchronously or defers compaction to the background, keeping a recent
+// token tail for the swapped-in checkpoint.
+func (a *App) maybeCompact(ctx context.Context, userID int64, stored []*messages.Message, userMessage string) []*messages.Message {
+	return a.preTurnCompact(ctx, userID, stored, activeGoalObjective(userID), userMessage, nil)
+}
+
+// maybeCompactWithFeedback is preTurnCompact with Telegram status updates on
+// the shared thinking message around any synchronous compact: it shows a
+// compacting status while the summarize model call runs, then restores the
+// thinking status when compaction finishes (success or failure) so the agent
+// run continues from the loading state. An async-deferred compaction leaves
+// the thinking status untouched, as does no compaction trigger.
+func (a *App) maybeCompactWithFeedback(ctx context.Context, userID int64, stored []*messages.Message, chatID, thinkingID int64, goal, userMessage string) []*messages.Message {
+	return a.preTurnCompact(ctx, userID, stored, goal, userMessage, func(start bool) {
+		if start {
+			a.editThinking(ctx, chatID, thinkingID, a.msg().Compacting)
+		} else {
+			a.editThinking(ctx, chatID, thinkingID, a.msg().Thinking)
+		}
+	})
 }
 
 // uniqueUploadName sanitizes a user filename (strips path components) and

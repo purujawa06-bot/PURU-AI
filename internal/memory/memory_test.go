@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,6 +43,65 @@ func (s *stubModel) GenerateContent(ctx context.Context, msgs []llms.MessageCont
 func (s *stubModel) Call(ctx context.Context, prompt string, options ...llms.CallOption) (string, error) {
 	return s.summary, s.err
 }
+
+// flakyStubModel fails failLeft times (err when set, else a generic 503),
+// invoking onFail on each failure, then returns summary.
+type flakyStubModel struct {
+	summary  string
+	failLeft int
+	calls    int
+	err      error
+	onFail   func()
+}
+
+func (s *flakyStubModel) GenerateContent(ctx context.Context, msgs []llms.MessageContent, options ...llms.CallOption) (*llms.ContentResponse, error) {
+	s.calls++
+	if s.failLeft > 0 {
+		s.failLeft--
+		if s.onFail != nil {
+			s.onFail()
+		}
+		if s.err != nil {
+			return nil, s.err
+		}
+		return nil, errors.New("API returned unexpected status code: 503")
+	}
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: s.summary}}}, nil
+}
+
+func (s *flakyStubModel) Call(ctx context.Context, prompt string, options ...llms.CallOption) (string, error) {
+	return s.summary, nil
+}
+
+// scriptedStubModel returns responses[i] on call i+1 (the last response
+// repeats once the script is exhausted).
+type scriptedStubModel struct {
+	responses []string
+	calls     int
+}
+
+func (s *scriptedStubModel) GenerateContent(ctx context.Context, msgs []llms.MessageContent, options ...llms.CallOption) (*llms.ContentResponse, error) {
+	s.calls++
+	i := s.calls - 1
+	if i >= len(s.responses) {
+		i = len(s.responses) - 1
+	}
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: s.responses[i]}}}, nil
+}
+
+func (s *scriptedStubModel) Call(ctx context.Context, prompt string, options ...llms.CallOption) (string, error) {
+	return "", nil
+}
+
+// fastSummaryRetry removes the inter-attempt summarizer delay for a test.
+func fastSummaryRetry(t *testing.T) {
+	t.Helper()
+	old := summaryRetryDelays
+	summaryRetryDelays = []time.Duration{0, 0}
+	t.Cleanup(func() { summaryRetryDelays = old })
+}
+
+const retryTestSummary = "# goal\n- x\n# complete\n- (none)\n# next-move\n- lanjut\n# relevant-file\n- (none)"
 
 func TestCompactSummarizesToMD(t *testing.T) {
 	ws := t.TempDir()
@@ -207,6 +267,98 @@ func TestCompactFallsBackToReasoningContent(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "## Objective") || !strings.Contains(string(b), "- g") {
 		t.Fatalf("expected normalized summary content, got %q", string(b))
+	}
+}
+
+func TestSummarizeRetriesTransientAPIError(t *testing.T) {
+	fastSummaryRetry(t)
+	ws := t.TempDir()
+	m := New(ws)
+	stub := &flakyStubModel{summary: retryTestSummary, failLeft: 2}
+	m.Model = stub
+	rel, err := m.Compact(context.Background(), []*messages.Message{textMsg("user", "halo")})
+	if err != nil {
+		t.Fatalf("Compact setelah retry harus berhasil: %v", err)
+	}
+	if stub.calls != 3 {
+		t.Fatalf("calls = %d, want 3 (2 gagal + 1 sukses)", stub.calls)
+	}
+	if rel == "" {
+		t.Fatalf("rel kosong setelah retry sukses")
+	}
+}
+
+func TestSummarizeRetryExhaustedFailsClosed(t *testing.T) {
+	fastSummaryRetry(t)
+	ws := t.TempDir()
+	m := New(ws)
+	stub := &flakyStubModel{summary: retryTestSummary, failLeft: 99}
+	m.Model = stub
+	if _, err := m.Compact(context.Background(), []*messages.Message{textMsg("user", "halo")}); err == nil {
+		t.Fatalf("selalu gagal harus error setelah retry habis")
+	}
+	if stub.calls != maxSummaryAttempts {
+		t.Fatalf("calls = %d, want %d", stub.calls, maxSummaryAttempts)
+	}
+	if entries, _ := os.ReadDir(m.ContextDir()); len(entries) != 0 {
+		t.Fatalf("retry habis tidak boleh menulis file summary")
+	}
+}
+
+func TestSummarizeRetryCancelledContext(t *testing.T) {
+	old := summaryRetryDelays
+	summaryRetryDelays = []time.Duration{time.Minute, time.Minute}
+	t.Cleanup(func() { summaryRetryDelays = old })
+
+	ws := t.TempDir()
+	m := New(ws)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stub := &flakyStubModel{summary: retryTestSummary, failLeft: 99, onFail: cancel}
+	m.Model = stub
+	start := time.Now()
+	_, err := m.SummarizeOnlyForUser(ctx, []*messages.Message{textMsg("user", "halo")}, 0, 0)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if stub.calls != 1 {
+		t.Fatalf("calls = %d, want 1 (tidak retry setelah cancel)", stub.calls)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatalf("cancel harus kembali cepat, took %v", time.Since(start))
+	}
+}
+
+func TestSummarizeRetriesOverflowWithShorterTranscript(t *testing.T) {
+	fastSummaryRetry(t)
+	ws := t.TempDir()
+	m := New(ws)
+	stub := &flakyStubModel{summary: retryTestSummary, failLeft: 1, err: errors.New("context length exceeded: too many tokens")}
+	m.Model = stub
+	if _, err := m.Compact(context.Background(), []*messages.Message{textMsg("user", "halo")}); err != nil {
+		t.Fatalf("overflow harus pulih lewat transcript lebih pendek: %v", err)
+	}
+	if stub.calls != 2 {
+		t.Fatalf("calls = %d, want 2", stub.calls)
+	}
+}
+
+func TestSummarizeRetriesInvalidFormat(t *testing.T) {
+	fastSummaryRetry(t)
+	ws := t.TempDir()
+	m := New(ws)
+	// Attempt 1: junk + nudge junk (invalid). Attempt 2: valid summary.
+	stub := &scriptedStubModel{responses: []string{"plain junk", "plain junk", retryTestSummary}}
+	m.Model = stub
+	only, err := m.SummarizeOnlyForUser(context.Background(), []*messages.Message{textMsg("user", "halo")}, 0, 0)
+	if err != nil {
+		t.Fatalf("format invalid harus di-retry sampai valid: %v", err)
+	}
+	if !strings.Contains(only, "## Objective") {
+		t.Fatalf("summary retry missing objective: %q", only)
+	}
+	if stub.calls != 3 {
+		t.Fatalf("calls = %d, want 3 (junk, nudge junk, valid)", stub.calls)
 	}
 }
 
