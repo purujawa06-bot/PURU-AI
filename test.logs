@@ -3,25 +3,29 @@
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/launcher	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.065s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.064s
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/updater	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	363.588s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.013s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.032s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/app	3.103s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.022s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	232.712s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.007s
+--- FAIL: TestAcceptHeader (0.00s)
+    openai_test.go:365: non-streaming Accept = "text/event-stream", want application/json
+FAIL
+FAIL	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.023s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/app	2.978s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.034s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	1.172s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.008s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.693s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.037s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.046s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.011s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.031s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.035s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.009s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.021s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.078s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.021s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/sqlstore	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.058s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.044s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.056s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.038s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/update	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.020s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.015s
+FAIL
