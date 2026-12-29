@@ -3,26 +3,65 @@
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-prompt	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/dump-tools	[no test files]
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/launcher	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.060s
+ok  	github.com/purujawa06-bot/PURU-AI/cmd/puru	0.040s
 ?   	github.com/purujawa06-bot/PURU-AI/cmd/updater	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	468.392s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.004s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.009s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/app	9.793s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.018s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.014s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.007s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.900s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai	448.964s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/genai	0.006s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/ai/openai	0.021s
+2026/12/29 10:21:40 [memory] compaction deferred async for user 42 (summary in flight)
+2026/12/29 10:21:40 [memory] summarize level=4 tokens=396 budget=1 msgs=1
+2026/12/29 10:21:40 [memory] background summary ready for user 42 (3 snapshot msgs)
+2026/12/29 10:21:40 [memory] using background-precomputed summary for user 42
+2026/12/29 10:21:40 [memory] compacted -> memory/context/42/2026-12-29_10-21-40.md for user 42 tokens=91 budget=0
+2026/12/29 10:21:40 [memory] summarize level=0 tokens=397 budget=24000 msgs=2
+2026/12/29 10:21:40 [memory] compacted -> memory/context/42/2026-12-29_10-21-40.md for user 42 tokens=54 budget=0
+2026/12/29 10:21:40 [memory] compaction deferred async for user 1 (summary in flight)
+2026/12/29 10:21:40 [memory] summarize level=4 tokens=396 budget=1 msgs=1
+2026/12/29 10:21:40 [memory] summarize attempt 1/3 failed: boom — retrying in 2s
+2026/12/29 10:21:42 [memory] summarize attempt 2/3 failed: boom — retrying in 5s
+2026/12/29 10:21:47 [memory] background summary failed for user 1: boom
+2026/12/29 10:21:48 [memory] compaction deferred async for user 987654321 (summary in flight)
+2026/12/29 10:21:48 [memory] summarize level=1 tokens=724 budget=5000 msgs=4
+2026/12/29 10:21:48 [memory] background summary ready for user 987654321 (2 snapshot msgs)
+2026/12/29 10:21:48 [memory] summarize level=4 tokens=412 budget=1 msgs=2
+2026/12/29 10:21:48 [memory] compacted -> memory/context/987654322/2026-12-29_10-21-48.md for user 987654322 tokens=76 budget=0
+2026/12/29 10:21:48 [app] blocked unauthorized user 999
+2026/12/29 10:21:48 [notify] background exec finished session=sess_1 chat=99 status_ok=true exit=0
+2026/12/29 10:21:48 [notify] enqueued (busy) chat=99 session=sess_1
+2026/12/29 10:21:48 [notify] delivering 1 event(s) to chat 99 (delivery 99)
+2026/12/29 10:21:48 [notify] delivered 1 event(s) chat 99
+2026/12/29 10:21:48 [notify] background exec finished session=sess_retry chat=100 status_ok=true exit=0
+2026/12/29 10:21:48 [notify] enqueued (busy) chat=100 session=sess_retry
+2026/12/29 10:21:50 [notify] delivering 1 event(s) to chat 100 (delivery 100)
+2026/12/29 10:21:50 [notify] delivered 1 event(s) chat 100
+2026/12/29 10:21:50 [memory] compaction deferred async for user 555 (summary in flight)
+2026/12/29 10:21:50 [memory] summarize level=1 tokens=688 budget=5000 msgs=3
+2026/12/29 10:21:50 [memory] background summary ready for user 555 (2 snapshot msgs)
+2026/12/29 10:21:50 [memory] compaction deferred async for user 556 (summary in flight)
+2026/12/29 10:21:50 [memory] summarize level=1 tokens=686 budget=5000 msgs=3
+2026/12/29 10:21:50 [memory] background summary ready for user 556 (2 snapshot msgs)
+2026/12/29 10:21:50 [settings] config saved and reloaded from /tmp/TestSaveAndReloadPreservesMCP1502612413/001/config.json (model_configured=false)
+2026/12/29 10:21:50 [settings] config saved and reloaded from /tmp/TestSaveAndReloadNormalizesLegacyModelConfig2259880230/001/config.json (model_configured=true)
+2026/12/29 10:21:50 [settings] config saved and reloaded from /tmp/TestSaveAndReloadMigratesHistoryTokenLimitAndModelModel3557774501/001/config.json (model_configured=true)
+--- FAIL: TestSaveAndReloadMigratesHistoryTokenLimitAndModelModel (0.00s)
+    testing.go:1464: TempDir RemoveAll cleanup: unlinkat /tmp/TestSaveAndReloadMigratesHistoryTokenLimitAndModelModel3557774501/001: directory not empty
+FAIL
+FAIL	github.com/purujawa06-bot/PURU-AI/internal/app	9.840s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/config	0.016s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/goal	0.017s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/health	0.009s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/history	0.674s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/i18n	[no test files]
 ok  	github.com/purujawa06-bot/PURU-AI/internal/markers	0.002s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.014s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.029s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/mcp	0.025s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/memory	0.038s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/messages	0.003s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/profile	0.006s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.011s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/prompt	0.013s
 ok  	github.com/purujawa06-bot/PURU-AI/internal/schedule	0.010s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/sqlstore	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.030s
-ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.024s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/telegram	0.036s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/tokens	0.023s
 ?   	github.com/purujawa06-bot/PURU-AI/internal/update	[no test files]
-ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.006s
+ok  	github.com/purujawa06-bot/PURU-AI/internal/workspace	0.004s
+FAIL
