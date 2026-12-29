@@ -319,17 +319,13 @@ func (a *App) renderCompactionMenu() (string, *telegram.InlineKeyboard) {
 	if trigger <= 0 {
 		triggerLabel = "— (auto off: window unknown or auto=false)"
 	}
-	modelLabel := strings.TrimSpace(cs.Model)
-	if modelLabel == "" {
-		modelLabel = "session model"
-	}
 	var b strings.Builder
 	b.WriteString(m.SettingsTitle + " — Context & compaction\n")
 	b.WriteString("────────────────\n")
 	fmt.Fprintf(&b, "Context window: <code>%s</code>\n", htmlEscape(windowLabel))
 	fmt.Fprintf(&b, "Buffer: <code>%s%%</code> kept free (compact at %s)\n", strconv.FormatFloat(cs.BufferPercent, 'f', -1, 64), htmlEscape(triggerLabel))
 	fmt.Fprintf(&b, "Keep recent: <code>%d tokens</code>\n", keepBudget)
-	fmt.Fprintf(&b, "Auto: <code>%v</code> · Background: <code>%v</code> · Summary model: <code>%s</code>\n", cs.Auto, cs.Background, htmlEscape(modelLabel))
+	fmt.Fprintf(&b, "Auto: <code>%v</code> · Background: <code>%v</code> · Summaries use the main chat model\n", cs.Auto, cs.Background)
 	b.WriteString("\nBuffer is the share of the window kept free before automatic compaction (15% = compact at 85% full, at least 16000 tokens free). Keep tokens controls how much recent history stays verbatim beside the summary.")
 	rows := [][]telegram.Button{
 		{{Text: "Buffer %", Data: stModelCtxCompact}, {Text: "Keep tokens", Data: stModelCtxKeep}},

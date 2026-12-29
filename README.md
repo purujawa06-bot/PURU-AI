@@ -104,6 +104,7 @@ Unknown commands return a hint and are not sent to the AI.
 
 PURU-AI goal mode is explicit and judge-driven:
 
+- Compaction (manual `/compact`, automatic, background, mid-run, schedule, CLI) calls the main chat model (the selected model or default) and saves the marked summary (`# START` … `# END`) to `memory/context/`; it is automatically injected as a checkpoint.
 - A goal is created **only** with `/goal <text>` (or the goal menu) — like OpenCode, compaction never creates, replaces, clears, or reactivates a goal on any path (pre-turn, background, or mid-run).
 - An active `/goal` goal is pinned verbatim into every compaction summary (`## Objective`) and kept across compactions.
 - Without a `/goal` goal, compaction still preserves direction: the summarizer reads the previous summary plus the full conversation — user/assistant messages, tool calls, and tool results (including already-truncated ones) — and decides in summary text only whether to keep the current objective (same task, clarifications, vague follow-ups like "continue"/"send it here") or supersede it (the user clearly switches tasks; the old objective is then recorded as superseded in `## Decisions`).
@@ -263,6 +264,7 @@ Command yang tidak dikenal akan dibalas dengan petunjuk dan tidak dikirim ke AI.
 
 Mode goal PURU-AI bersifat eksplisit dan digerakkan judge:
 
+- Compaction (`/compact`, otomatis, background, mid-run, schedule, CLI) memanggil model chat utama (model terpilih atau default) dan menyimpan ringkasan bertanda (`# START` … `# END`) ke `memory/context/`; ringkasan otomatis disuntikkan sebagai checkpoint.
 - Goal dibuat **hanya** lewat `/goal <text>` (atau menu goal) — seperti OpenCode, compaction tidak pernah membuat, mengganti, menghapus, atau mengaktifkan ulang goal di jalur mana pun (pre-turn, background, atau mid-run).
 - Goal `/goal` yang `active` di-pin verbatim ke setiap ringkasan compaction (`## Objective`) dan dipertahankan antar-compaction.
 - Tanpa goal `/goal`, compaction tetap menjaga arah: summarizer membaca ringkasan sebelumnya plus seluruh percakapan — pesan user/assistant, tool call, dan tool result (termasuk yang sudah ter-truncate) — lalu memutuskan hanya di teks ringkasan apakah objective saat ini dipertahankan (tugas sama, klarifikasi, tindak lanjut samar seperti "lanjut"/"kirim ke sini") atau digantikan (user jelas berganti tugas; objective lama dicatat sebagai superseded di `## Decisions`).

@@ -1155,18 +1155,20 @@ func cliTailBudget(cfg *config.Config) int {
 	return cfg.EffectiveRecentTailBudgetFor("")
 }
 
-// cliCompactionModel resolves the summarizer model for CLI compaction:
-// compaction.model from config when resolvable, else the agent client.
+// cliCompactionModel resolves the summarizer model for CLI compaction: the
+// main agent model (same as chat), ignoring legacy compaction.model.
 func cliCompactionModel(agent *ai.Agent, cfg *config.Config) llms.Model {
+	if agent != nil {
+		if m := agent.ModelFor(&ai.ProcessOptions{}); m != nil {
+			return m
+		}
+	}
 	if cfg != nil && agent != nil && agent.Models != nil {
 		if name := strings.TrimSpace(cfg.CompactionSettings().Model); name != "" {
 			if m, _, _ := agent.Models.Resolve(name); m != nil {
 				return m
 			}
 		}
-	}
-	if agent != nil {
-		return agent.Client
 	}
 	return nil
 }

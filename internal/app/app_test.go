@@ -237,6 +237,35 @@ func TestMaybeCompactSummarizesKeepsRecentTailInjects(t *testing.T) {
 	}
 }
 
+func TestCompactionUsesMainChatModel(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	ws := t.TempDir()
+	// Legacy compaction.model must not override the main chat model.
+	cfg := &config.Config{Workspace: ws, Compaction: &config.CompactionConfig{Model: "other"}}
+	hist := history.New(t.TempDir())
+	mem := memory.New(ws)
+	mainStub := &stubSummarizer{summary: "## Objective\n- from main model"}
+	memStub := &stubSummarizer{summary: "## Objective\n- from memory model"}
+	mem.Model = memStub
+	a := New(cfg, nil, hist, &ai.Agent{Client: mainStub, Config: cfg}, mem)
+
+	if got := a.compactionModelFor(42); got != mainStub {
+		t.Fatalf("compactionModelFor should use main chat model, got %T", got)
+	}
+	kept := a.runCompact(context.Background(), 42, []*messages.Message{userTextMsg("halo")}, "", "")
+	if cp := memory.CheckpointSummary(kept); !strings.Contains(cp, "from main model") {
+		t.Fatalf("checkpoint should come from main model, got %q", cp)
+	}
+	if got := memory.LatestSummaryForUser(ws, 42); !strings.Contains(got, "from main model") {
+		t.Fatalf("saved summary should come from main model, got %q", got)
+	}
+	if got := memory.LatestSummaryForUser(ws, 42); strings.Contains(got, "from memory model") {
+		t.Fatalf("memory-model summary must not be used, got %q", got)
+	}
+}
+
 func TestMaybeCompactFailsClosed(t *testing.T) {
 	ws := t.TempDir()
 	cfg := &config.Config{Workspace: ws, HistoryTokenLimit: 1}

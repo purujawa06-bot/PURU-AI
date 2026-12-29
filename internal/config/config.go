@@ -485,10 +485,13 @@ type CompactionConfig struct {
 	BufferPercent   *float64 `json:"buffer_percent,omitempty"`
 	// Legacy percent fields (relative to the model context window, or
 	// DefaultAssumedContextWindow when unknown). Prefer the new fields.
-	CompactAtPercent int    `json:"compact_at_percent,omitempty"`
-	KeepPercent      int    `json:"keep_percent,omitempty"`
-	KeepTokens       *int   `json:"keep_tokens,omitempty"`
-	Model            string `json:"model,omitempty"`
+	CompactAtPercent int  `json:"compact_at_percent,omitempty"`
+	KeepPercent      int  `json:"keep_percent,omitempty"`
+	KeepTokens       *int `json:"keep_tokens,omitempty"`
+	// Model is legacy/ignored for compaction: summaries use the main chat
+	// model (selected or default), matching OpenCode. Kept so existing configs
+	// still parse and normalize cleanly.
+	Model string `json:"model,omitempty"`
 }
 
 // CompactionSettings is CompactionConfig with defaults applied. Legacy is

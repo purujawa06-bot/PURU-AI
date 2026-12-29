@@ -1,9 +1,12 @@
 package memory
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/tmc/langchaingo/llms"
 
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/purujawa06-bot/PURU-AI/internal/workspace"
@@ -41,6 +44,82 @@ func TestSummaryFromMarkdown(t *testing.T) {
 	}
 	if _, ok := summaryFromMarkdown("# START\nrandom text\n# END"); ok {
 		t.Fatal("marked content with no recognized sections must be rejected")
+	}
+}
+
+func TestBuildSummaryRequestAlternatesRoles(t *testing.T) {
+	msgs := []*messages.Message{
+		textMsg("user", PinnedGoalPrefix+"fix login"),
+		textMsg("user", PreviousSummaryPrefix+"## Objective\n- old"),
+		textMsg("user", "please inspect"),
+		textMsg("assistant", "checking"),
+		textMsg("assistant", "found it"),
+		textMsg("user", "now fix"),
+		textMsg("tool", "[tool-result] ok"),
+	}
+	req, _ := buildSummaryRequest(msgs, transcriptFull, 0, "WRITE SUMMARY")
+	if len(req) < 2 {
+		t.Fatalf("expected structured turns, got %#v", req)
+	}
+	if req[0].Role != llms.ChatMessageTypeHuman {
+		t.Fatalf("first turn must be human, got %v", req[0].Role)
+	}
+	for i := 1; i < len(req); i++ {
+		if req[i].Role == req[i-1].Role {
+			t.Fatalf("turn %d repeats role %v: %#v", i, req[i].Role, req)
+		}
+	}
+	var all strings.Builder
+	for _, m := range req {
+		for _, p := range m.Parts {
+			if tc, ok := p.(llms.TextContent); ok {
+				all.WriteString(tc.Text)
+				all.WriteByte('\n')
+			}
+		}
+	}
+	for _, want := range []string{"fix login", "## Objective", "please inspect", "checking", "found it", "now fix", "[tool-result] ok", "WRITE SUMMARY"} {
+		if !strings.Contains(all.String(), want) {
+			t.Fatalf("missing %q in summary request: %s", want, all.String())
+		}
+	}
+
+	// An assistant-first transcript still starts with a human turn so roles
+	// alternate cleanly everywhere.
+	req, _ = buildSummaryRequest([]*messages.Message{textMsg("assistant", "only")}, transcriptFull, 0, "WRITE SUMMARY")
+	if len(req) < 2 || req[0].Role != llms.ChatMessageTypeHuman || req[1].Role != llms.ChatMessageTypeAI {
+		t.Fatalf("assistant-first transcript roles = %#v", req)
+	}
+}
+
+type optionRecorderModel struct {
+	maxTokens int
+	summary   string
+}
+
+func (m *optionRecorderModel) GenerateContent(ctx context.Context, _ []llms.MessageContent, options ...llms.CallOption) (*llms.ContentResponse, error) {
+	var opts llms.CallOptions
+	for _, opt := range options {
+		if opt != nil {
+			opt(&opts)
+		}
+	}
+	m.maxTokens = opts.MaxTokens
+	return markedSummaryResponse(m.summary), nil
+}
+
+func (m *optionRecorderModel) Call(context.Context, string, ...llms.CallOption) (string, error) {
+	return m.summary, nil
+}
+
+func TestSummarizeLeavesTrailingRoomForReasoning(t *testing.T) {
+	m := New(t.TempDir())
+	rec := &optionRecorderModel{summary: retryTestSummary}
+	if _, err := m.SummarizeOnlyForUserModel(context.Background(), []*messages.Message{textMsg("user", "hi")}, 0, 0, rec); err != nil {
+		t.Fatalf("summarize: %v", err)
+	}
+	if rec.maxTokens < 4096 {
+		t.Fatalf("summary max_tokens = %d, want >= 4096 so reasoning models can finish # END", rec.maxTokens)
 	}
 }
 

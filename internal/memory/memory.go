@@ -45,8 +45,12 @@ const MaxSummaries = 20
 // Limits that keep the summarizer call short enough to survive gateway
 // timeouts: a bounded input and a bounded reply.
 const (
-	maxSummaryInputTokens  = 24000
-	maxSummaryOutputTokens = 1024
+	maxSummaryInputTokens = 24000
+	// maxSummaryOutputTokens leaves room for reasoning models that spend part
+	// of max_tokens on hidden reasoning before emitting the 100-200 word
+	// marked summary. Too small a cap cuts the reply before "# END" (or leaves
+	// content empty), which looks like repeated empty/invalid summary replies.
+	maxSummaryOutputTokens = 8192
 	// maxSummaryAttempts bounds whole-operation summarizer retries on top of
 	// retryModel's per-API-call retries: a transient API outage, an empty or
 	// invalid reply, or an unsalvageable cut stream gets up to this many
@@ -473,11 +477,38 @@ func summaryIsUpdate(msgs []*messages.Message) bool {
 	return CheckpointSummary(msgs) != ""
 }
 
+// appendSummaryTurn appends text as a chat turn, merging it into the previous
+// turn when the role is the same so consecutive transcript entries never become
+// back-to-back human (or AI) messages. Many providers/models handle clean
+// user/assistant alternation better than repeated same-role turns.
+func appendSummaryTurn(req []llms.MessageContent, role llms.ChatMessageType, text string) []llms.MessageContent {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return req
+	}
+	if n := len(req); n > 0 && req[n-1].Role == role {
+		parts := req[n-1].Parts
+		if len(parts) > 0 {
+			if p, ok := parts[len(parts)-1].(llms.TextContent); ok {
+				parts[len(parts)-1] = llms.TextContent{Text: p.Text + "\n\n" + text}
+				req[n-1].Parts = parts
+				return req
+			}
+		}
+	}
+	return append(req, llms.MessageContent{
+		Role:  role,
+		Parts: []llms.ContentPart{llms.TextContent{Text: text}},
+	})
+}
+
 // buildSummaryRequest builds one structured message per transcript message
 // (assistant -> AI, everything else -> human; system-role messages are
-// skipped except pinned goal/previous-summary) followed by a final human
-// message with the summary instruction. It also returns the token estimate
-// tokens.Count(instruction + joined part texts) for the level/budget loop.
+// skipped except pinned goal/previous-summary) with consecutive same-role
+// entries merged, followed by the summary instruction in a human turn (merged
+// into the preceding human turn when needed). It also returns the token
+// estimate tokens.Count(instruction + joined part texts) for the level/budget
+// loop.
 func buildSummaryRequest(msgs []*messages.Message, level, budget int, instruction string) ([]llms.MessageContent, int) {
 	entries := selectedTranscriptEntries(msgs, level, budget, instruction)
 	req := make([]llms.MessageContent, 0, len(entries)+1)
@@ -498,16 +529,16 @@ func buildSummaryRequest(msgs []*messages.Message, level, budget int, instructio
 		} else if e.msg.Role == "assistant" {
 			role = llms.ChatMessageTypeAI
 		}
-		req = append(req, llms.MessageContent{
-			Role:  role,
-			Parts: []llms.ContentPart{llms.TextContent{Text: text}},
-		})
+		req = appendSummaryTurn(req, role, text)
 		texts = append(texts, text)
 	}
-	req = append(req, llms.MessageContent{
-		Role:  llms.ChatMessageTypeHuman,
-		Parts: []llms.ContentPart{llms.TextContent{Text: instruction}},
-	})
+	req = appendSummaryTurn(req, llms.ChatMessageTypeHuman, instruction)
+	if len(req) > 0 && req[0].Role != llms.ChatMessageTypeHuman {
+		req = append([]llms.MessageContent{{
+			Role:  llms.ChatMessageTypeHuman,
+			Parts: []llms.ContentPart{llms.TextContent{Text: "Conversation transcript for summarization:"}},
+		}}, req...)
+	}
 	return req, tokens.Count(instruction + strings.Join(texts, "\n\n"))
 }
 
