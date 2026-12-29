@@ -54,6 +54,7 @@ type App struct {
 
 	mcpConfirmMu sync.Mutex
 	mcpConfirms  map[string]chan bool
+	mcpRefreshWG sync.WaitGroup
 
 	// Background compaction (in-memory only, lost on restart): held summaries
 	// written ahead of the trigger or deferred async at the trigger,
@@ -148,7 +149,9 @@ func New(cfg *config.Config, tg *telegram.API, h *history.Store, a *ai.Agent, m 
 		store := mcp.NewStore(cfg.ConfigDir)
 		a.MCP = mcp.NewManager(store, cfg.Workspace, cfg.ConfigDir)
 		// Best-effort background refresh so configured servers connect lazily.
+		app.mcpRefreshWG.Add(1)
 		go func() {
+			defer app.mcpRefreshWG.Done()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			_ = a.MCP.Refresh(ctx)
@@ -159,7 +162,11 @@ func New(cfg *config.Config, tg *telegram.API, h *history.Store, a *ai.Agent, m 
 }
 
 func (a *App) Close() {
-	if a == nil || a.agent == nil || a.agent.MCP == nil {
+	if a == nil {
+		return
+	}
+	a.mcpRefreshWG.Wait()
+	if a.agent == nil || a.agent.MCP == nil {
 		return
 	}
 	_ = a.agent.MCP.Close()

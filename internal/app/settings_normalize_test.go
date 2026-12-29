@@ -30,6 +30,7 @@ func loadTestApp(t *testing.T, cfgPath string) (*App, *config.Config) {
 	}
 	agent := &ai.Agent{Config: cfg}
 	app := New(cfg, nil, nil, agent, nil)
+	t.Cleanup(app.Close)
 	return app, cfg
 }
 
