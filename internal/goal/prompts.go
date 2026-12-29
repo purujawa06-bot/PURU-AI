@@ -230,7 +230,9 @@ func splitJudgeField(line string) (key, val string, ok bool) {
 	if k == "" {
 		return "", "", false
 	}
-	return k, strings.TrimSpace(line[i+1:]), true
+	v := strings.TrimSpace(line[i+1:])
+	v = strings.TrimSpace(strings.Trim(v, "*_`"))
+	return k, v, true
 }
 
 func normalizeJudgeKey(s string) string {

@@ -101,11 +101,7 @@ func TestJudgeEvidencePromptRequiresEvidence(t *testing.T) {
 		t.Fatalf("result=%+v", res)
 	}
 	for _, want := range []string{"claiming the goal is met is not evidence", "When in doubt, answer \"continue\"", "Slow progress is not a blocker", "# START", "# END", "do not call tools"} {
-		needle := want
-		if strings.HasPrefix(want, "#") || want == "do not call tools" {
-			needle = strings.ToLower(want)
-		}
-		if !strings.Contains(strings.ToLower(m.lastText), needle) {
+		if !strings.Contains(strings.ToLower(m.lastText), strings.ToLower(want)) {
 			t.Fatalf("evidence prompt missing %q:\n%s", want, m.lastText)
 		}
 	}
