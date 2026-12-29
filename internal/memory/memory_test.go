@@ -2,7 +2,6 @@ package memory
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -21,22 +20,24 @@ func textMsg(role, s string) *messages.Message {
 	return m
 }
 
-// summaryToolResponse wraps text as a submit_summary tool call whose
-// objective carries the text (test summaries embed their own markdown
+// markedSummary wraps text in the # START / # END markers required from the
+// summarizer.
+func markedSummary(text string) string {
+	return "# START\n" + text + "\n# END"
+}
+
+// markedSummaryResponse returns a reply whose content carries text between
+// the # START / # END markers (test summaries embed their own markdown
 // headings, which normalizeSummary redistributes into sections).
-func summaryToolResponse(text string) *llms.ContentResponse {
-	args, _ := json.Marshal(map[string]string{"objective": text})
-	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{
-		ToolCalls: []llms.ToolCall{{Type: "function", FunctionCall: &llms.FunctionCall{Name: summaryToolName, Arguments: string(args)}}},
-	}}}
+func markedSummaryResponse(text string) *llms.ContentResponse {
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: markedSummary(text)}}}
 }
 
 type stubModel struct {
-	summary  string
-	err      error
-	prompt   string
-	calls    int
-	textOnly bool // return prose content instead of a tool call
+	summary string
+	err     error
+	prompt  string
+	calls   int
 }
 
 func (s *stubModel) GenerateContent(ctx context.Context, msgs []llms.MessageContent, options ...llms.CallOption) (*llms.ContentResponse, error) {
@@ -51,10 +52,7 @@ func (s *stubModel) GenerateContent(ctx context.Context, msgs []llms.MessageCont
 			}
 		}
 	}
-	if s.textOnly {
-		return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: s.summary}}}, nil
-	}
-	return summaryToolResponse(s.summary), nil
+	return markedSummaryResponse(s.summary), nil
 }
 
 func (s *stubModel) Call(ctx context.Context, prompt string, options ...llms.CallOption) (string, error) {
@@ -83,7 +81,7 @@ func (s *flakyStubModel) GenerateContent(ctx context.Context, msgs []llms.Messag
 		}
 		return nil, errors.New("API returned unexpected status code: 503")
 	}
-	return summaryToolResponse(s.summary), nil
+	return markedSummaryResponse(s.summary), nil
 }
 
 func (s *flakyStubModel) Call(ctx context.Context, prompt string, options ...llms.CallOption) (string, error) {
@@ -91,7 +89,8 @@ func (s *flakyStubModel) Call(ctx context.Context, prompt string, options ...llm
 }
 
 // scriptedStubModel returns responses[i] on call i+1 (the last response
-// repeats once the script is exhausted).
+// repeats once the script is exhausted). Responses are raw content: callers
+// include the # START / # END markers when a valid summary is expected.
 type scriptedStubModel struct {
 	responses []string
 	calls     int
@@ -103,13 +102,7 @@ func (s *scriptedStubModel) GenerateContent(ctx context.Context, msgs []llms.Mes
 	if i >= len(s.responses) {
 		i = len(s.responses) - 1
 	}
-	resp := s.responses[i]
-	// Heading-bearing scripts are valid summaries (tool call); anything else
-	// is prose with no tool call.
-	if strings.Contains(resp, "# goal") || strings.Contains(resp, "## ") {
-		return summaryToolResponse(resp), nil
-	}
-	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: resp}}}, nil
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: s.responses[i]}}}, nil
 }
 
 func (s *scriptedStubModel) Call(ctx context.Context, prompt string, options ...llms.CallOption) (string, error) {
@@ -267,19 +260,19 @@ func TestContextFilenameIsDateTimeOnly(t *testing.T) {
 	}
 }
 
-type toolCallOnlyModel struct{}
+type markedOnlyModel struct{}
 
-func (toolCallOnlyModel) GenerateContent(context.Context, []llms.MessageContent, ...llms.CallOption) (*llms.ContentResponse, error) {
-	return summaryToolResponse("# goal\n- g\n\n# complete\n- c\n\n# next-move\n- n\n\n# relevant-file\n- (none)"), nil
+func (markedOnlyModel) GenerateContent(context.Context, []llms.MessageContent, ...llms.CallOption) (*llms.ContentResponse, error) {
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: "Here is the summary:\n# START\n# goal\n- g\n\n# complete\n- c\n\n# next-move\n- n\n\n# relevant-file\n- (none)\n# END\nHope that helps!"}}}, nil
 }
-func (toolCallOnlyModel) Call(context.Context, string, ...llms.CallOption) (string, error) {
+func (markedOnlyModel) Call(context.Context, string, ...llms.CallOption) (string, error) {
 	return "", nil
 }
 
-func TestCompactAcceptsToolCallWithEmptyContent(t *testing.T) {
+func TestCompactAcceptsMarkedMarkdown(t *testing.T) {
 	ws := t.TempDir()
 	m := New(ws)
-	m.Model = toolCallOnlyModel{}
+	m.Model = markedOnlyModel{}
 	rel, err := m.Compact(context.Background(), []*messages.Message{textMsg("user", "halo")})
 	if err != nil {
 		t.Fatalf("Compact: %v", err)
@@ -290,6 +283,9 @@ func TestCompactAcceptsToolCallWithEmptyContent(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "## Objective") || !strings.Contains(string(b), "- g") {
 		t.Fatalf("expected normalized summary content, got %q", string(b))
+	}
+	if strings.Contains(string(b), "Here is the summary") || strings.Contains(string(b), "Hope that helps") {
+		t.Fatalf("content outside markers must be ignored: %q", string(b))
 	}
 }
 
@@ -370,9 +366,9 @@ func TestSummarizeRetriesInvalidFormat(t *testing.T) {
 	fastSummaryRetry(t)
 	ws := t.TempDir()
 	m := New(ws)
-	// Attempts 1-2: prose without a tool call (invalid). Attempt 3: valid
-	// submit_summary tool call.
-	stub := &scriptedStubModel{responses: []string{"plain junk", "plain junk", retryTestSummary}}
+	// Attempt 1: prose without markers + nudge junk (invalid). Attempt 2:
+	// valid # START/# END marked markdown.
+	stub := &scriptedStubModel{responses: []string{"plain junk", "plain junk", markedSummary(retryTestSummary)}}
 	m.Model = stub
 	only, err := m.SummarizeOnlyForUser(context.Background(), []*messages.Message{textMsg("user", "halo")}, 0, 0)
 	if err != nil {
@@ -382,22 +378,23 @@ func TestSummarizeRetriesInvalidFormat(t *testing.T) {
 		t.Fatalf("summary retry missing objective: %q", only)
 	}
 	if stub.calls != 3 {
-		t.Fatalf("calls = %d, want 3 (junk, junk, valid tool call)", stub.calls)
+		t.Fatalf("calls = %d, want 3 (junk, nudge junk, valid marked markdown)", stub.calls)
 	}
 }
 
-func TestSummarizeRequiresToolCall(t *testing.T) {
+func TestSummarizeRequiresMarkers(t *testing.T) {
 	fastSummaryRetry(t)
 	ws := t.TempDir()
 	m := New(ws)
-	stub := &stubModel{summary: "## Objective\n- prose only, no tool call\n\n## Next Move\n- x", textOnly: true}
+	stub := &scriptedStubModel{responses: []string{"## Objective\n- prose only, no markers\n\n## Next Move\n- x"}}
 	m.Model = stub
 	_, err := m.SummarizeOnlyForUser(context.Background(), []*messages.Message{textMsg("user", "halo")}, 0, 0)
-	if !errors.Is(err, errNoSummaryToolCall) {
-		t.Fatalf("err = %v, want errNoSummaryToolCall", err)
+	if !errors.Is(err, errInvalidSummary) {
+		t.Fatalf("err = %v, want errInvalidSummary", err)
 	}
-	if stub.calls != maxSummaryAttempts {
-		t.Fatalf("calls = %d, want %d attempts", stub.calls, maxSummaryAttempts)
+	// Each attempt makes the initial call plus one nudge call.
+	if want := maxSummaryAttempts * 2; stub.calls != want {
+		t.Fatalf("calls = %d, want %d attempts", stub.calls, want)
 	}
 }
 
@@ -456,7 +453,11 @@ func TestSummaryInstructionObjectiveAndEvidenceRules(t *testing.T) {
 		"Never leave two competing objectives",
 		"already truncated",
 		"never invent the unseen remainder",
-		"submit_summary exactly once",
+		"# START",
+		"# END",
+		"Do not call tools",
+		"## Objective",
+		"## Next Move",
 		"roughly 100-200 words",
 	} {
 		if !strings.Contains(instr, want) {

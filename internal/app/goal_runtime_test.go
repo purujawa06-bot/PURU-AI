@@ -73,7 +73,7 @@ func (m *fakeJudgeModel) GenerateContent(_ context.Context, msgs []llms.MessageC
 		}
 	}
 	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{
-		ToolCalls: []llms.ToolCall{{Type: "function", FunctionCall: &llms.FunctionCall{Name: "submit_verdict", Arguments: m.resp}}},
+		Content: "# START\n" + m.resp + "\n# END",
 	}}}, nil
 }
 
@@ -90,7 +90,7 @@ func TestGoalRuntimeFactsIncludeActiveSkill(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{Workspace: ws, MaxIterations: 5, Lang: "en"}
-	fm := &fakeJudgeModel{resp: `{"verdict":"done","reason":"ok"}`}
+	fm := &fakeJudgeModel{resp: "## Verdict\ndone\n## Reason\nok"}
 	agent := &ai.Agent{Client: fm, Config: cfg}
 	app := New(cfg, nil, nil, agent, nil)
 	opts := &ai.ProcessOptions{ChatID: 1}
@@ -124,7 +124,7 @@ func TestJudgeGoalPassesFinalAnswerAndFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{Workspace: ws, MaxIterations: 5, Lang: "en"}
-	fm := &fakeJudgeModel{resp: `{"verdict":"done","reason":"ok"}`}
+	fm := &fakeJudgeModel{resp: "## Verdict\ndone\n## Reason\nok"}
 	agent := &ai.Agent{Client: fm, Config: cfg}
 	app := New(cfg, nil, nil, agent, nil)
 	st := goal.NewState("Memasang skill girlfriend", config.DefaultGoalMaxRounds)
@@ -151,7 +151,7 @@ func TestJudgeGoalConversationalTrustsFinalAnswer(t *testing.T) {
 	t.Setenv("USERPROFILE", dir)
 	ws := t.TempDir()
 	cfg := &config.Config{Workspace: ws, MaxIterations: 5, Lang: "en"}
-	fm := &fakeJudgeModel{resp: `{"verdict":"done","reason":"answered"}`}
+	fm := &fakeJudgeModel{resp: "## Verdict\ndone\n## Reason\nanswered"}
 	agent := &ai.Agent{Client: fm, Config: cfg}
 	app := New(cfg, nil, nil, agent, nil)
 	st := goal.NewState("Jawab sapaan user", config.DefaultGoalMaxRounds)

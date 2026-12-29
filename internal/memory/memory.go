@@ -42,37 +42,6 @@ import (
 // MaxSummaries keeps only this many newest files in memory/context/.
 const MaxSummaries = 20
 
-// summaryToolName is the forced function the summarizer must call with the
-// checkpoint fields. Function calling (not XML/markdown prose) keeps the
-// summary from being mixed with conversational answer text: a reply without
-// this tool call is invalid and retried.
-const summaryToolName = "submit_summary"
-
-func summaryTool() llms.Tool {
-	str := func(desc string) map[string]any {
-		return map[string]any{"type": "string", "description": desc}
-	}
-	return llms.Tool{Type: "function", Function: &llms.FunctionDefinition{
-		Name:        summaryToolName,
-		Description: "Submit the conversation checkpoint summary fields. Call exactly once; values are plain text with short bullets.",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"objective":         str("The concrete deliverable; a pinned /goal goal verbatim when present"),
-				"requirements":      str("Hard requirements or constraints (omit when none)"),
-				"decisions":         str("Decisions made (omit when none)"),
-				"active":            str("Work state: currently active work"),
-				"blocked":           str("Work state: blocked items"),
-				"completed":         str("Work state: completed work backed by tool evidence, at most 3 one-line bullets"),
-				"next_move":         str("The single next action"),
-				"relevant_files":    str("At most 5 \"path: reason\" bullets"),
-				"important_context": str("Context needed to resume (omit when none)"),
-			},
-			"required": []string{"objective", "next_move"},
-		},
-	}}
-}
-
 // Limits that keep the summarizer call short enough to survive gateway
 // timeouts: a bounded input and a bounded reply.
 const (
@@ -120,22 +89,38 @@ func summaryInstruction(update bool) string {
 	}
 	return intro + `
 
-Call submit_summary exactly once with the checkpoint fields. Omit fields that do not apply. No prose, markdown, code fences or explanation anywhere — the tool call is the whole reply:
+Reply with ONLY markdown between the marker lines "# START" and "# END" (each on its own line). Do not call tools, and put no prose, explanation or code fences outside the markers. Inside the markers use these sections:
 
-- objective: the concrete deliverable (see rules below)
-- next_move: the single next action
-- active / blocked / completed: work state
-- relevant_files: at most 5 "path: reason" bullets
-- requirements / decisions / important_context: only when needed
+# START
+## Objective
+- the concrete deliverable (see rules below)
+## Next Move
+- the single next action
+## Work State
+### Active
+- ...
+### Blocked
+- ...
+### Completed
+- ...
+## Relevant Files
+- path: reason
+## Requirements
+- only when needed
+## Decisions
+- only when needed
+## Important Context
+- only when needed
+# END
 
 Rules:
-- Aim for roughly 100-200 words in total across all fields. Write it in one pass: short bullets, no padding, but never drop a fact needed to resume just to stay shorter.
-- Plain text values (short bullets inside the strings). Include only what is needed to finish the current task. Drop finished side topics, chit-chat, logs and file contents. Completed: at most 3 one-line bullets. Relevant Files: at most 5 paths.
+- Aim for roughly 100-200 words in total across all sections. Write it in one pass: short bullets, no padding, but never drop a fact needed to resume just to stay shorter.
+- Plain text values (short bullets). Include only what is needed to finish the current task. Drop finished side topics, chit-chat, logs and file contents. Completed: at most 3 one-line bullets. Relevant Files: at most 5 paths.
 - Never repeat system prompt or workspace .md content (AGENTS.md, SOUL.md, USER.md, MEMORY.md): the agent already has it.
 - Copy paths, commands, errors and identifiers exactly. Mark work completed only if a tool result shows it. Results may be already truncated: never invent the unseen remainder.
 - "PINNED USER GOAL (verbatim, do not narrow):" is an explicit user goal set with /goal: copy it verbatim into objective.
 - Otherwise derive objective from the conversation as a concrete deliverable. If a newer request supersedes the old task, keep only the new one. Never leave two competing objectives.
-- Do not continue the task or answer the user, and call no tool other than submit_summary.
+- Do not continue the task, do not call tools, and do not answer the user — output only the marked markdown summary.
 `
 }
 
@@ -273,7 +258,7 @@ func (m *Manager) Compact(ctx context.Context, msgs []*messages.Message) (string
 	return rel, err
 }
 
-const summaryNudge = "Your previous response did not call submit_summary with a valid summary. Call submit_summary exactly once now with the checkpoint fields (objective, next_move, active/blocked/completed, relevant_files, important_context), roughly 100-200 words in total, plain text short bullets. No prose outside the tool call."
+const summaryNudge = "Your previous response did not contain a valid summary between the \"# START\" and \"# END\" marker lines. Reply with ONLY markdown between \"# START\" and \"# END\" now, using the checkpoint sections (## Objective, ## Next Move, ## Work State, ## Relevant Files, plus optional ## Requirements/## Decisions/## Important Context), roughly 100-200 words in total, plain text short bullets. No prose outside the markers and do not call tools."
 
 func trimBlankEdges(lines []string) []string {
 	start := 0
@@ -589,7 +574,7 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxIn
 			case strings.TrimSpace(out) == "":
 				err = errEmptySummary
 			default:
-				if norm, ok := summaryFromToolArgs(out); ok {
+				if norm, ok := summaryFromMarkdown(out); ok {
 					return norm, nil
 				}
 				// One nudge within this attempt; the outer loop retries
@@ -607,7 +592,7 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxIn
 				case strings.TrimSpace(out2) == "":
 					err = errEmptySummary
 				default:
-					if norm, ok := summaryFromToolArgs(out2); ok {
+					if norm, ok := summaryFromMarkdown(out2); ok {
 						return norm, nil
 					}
 					log.Printf("[memory] summary format invalid after nudge")
@@ -631,25 +616,19 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxIn
 	return "", errInvalidSummary
 }
 
-// generateSummary asks model for a summary via a submit_summary tool
-// call (streaming, same path as every other AI request) and returns the raw
-// JSON arguments for summarize to parse. The summary instruction requires the
-// tool call; a reply without it is errNoSummaryToolCall and prose summaries are
-// never accepted. A cut stream propagates as an error so summarize can retry
-// with a shorter transcript — partial tool arguments cannot be salvaged reliably.
+// generateSummary asks model for a summary (streaming, same path as every
+// other AI request) and returns the raw reply text. summarize extracts the
+// markdown between the "# START" and "# END" marker lines; a reply without
+// valid marked markdown is retried (nudge + outer attempts). A cut stream
+// propagates as an error so summarize can retry with a shorter transcript.
 func (m *Manager) generateSummary(ctx context.Context, model llms.Model, req []llms.MessageContent) (string, error) {
 	resp, err := model.GenerateContent(ctx, req, summaryCallOptions(
 		llms.WithMaxTokens(maxSummaryOutputTokens),
-		llms.WithTools([]llms.Tool{summaryTool()}),
 	)...)
 	if err != nil {
 		return "", err
 	}
-	args, ok := toolCallArguments(resp, summaryToolName)
-	if !ok {
-		return "", errNoSummaryToolCall
-	}
-	return args, nil
+	return summaryText(resp), nil
 }
 
 // looksLikeContextOverflow mirrors ai.IsContextOverflowError without importing

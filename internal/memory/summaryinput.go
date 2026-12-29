@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmc/langchaingo/llms"
 
+	"github.com/purujawa06-bot/PURU-AI/internal/markers"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/purujawa06-bot/PURU-AI/internal/tokens"
 )
@@ -27,89 +28,39 @@ func isCutStream(err error) bool {
 	return errors.As(err, &cut)
 }
 
-// toolCallArguments returns the JSON arguments of the first tool call named
-// name in resp (any choice), or false when the model did not call it.
-func toolCallArguments(resp *llms.ContentResponse, name string) (string, bool) {
-	if resp == nil {
-		return "", false
+// summaryText returns a reply's text content, falling back to reasoning fields
+// some gateways populate when content is empty.
+func summaryText(resp *llms.ContentResponse) string {
+	if resp == nil || len(resp.Choices) == 0 {
+		return ""
 	}
-	match := func(fc *llms.FunctionCall) (string, bool) {
-		if fc == nil || !strings.EqualFold(strings.TrimSpace(fc.Name), name) {
-			return "", false
-		}
-		args := strings.TrimSpace(fc.Arguments)
-		return args, args != ""
+	out := strings.TrimSpace(resp.Choices[0].Content)
+	if out == "" {
+		out = strings.TrimSpace(resp.Choices[0].ReasoningContent)
 	}
-	for _, ch := range resp.Choices {
-		if ch == nil {
-			continue
-		}
-		for _, tc := range ch.ToolCalls {
-			if args, ok := match(tc.FunctionCall); ok {
-				return args, true
-			}
-		}
-		if args, ok := match(ch.FuncCall); ok {
-			return args, true
+	if out == "" {
+		if v, ok := resp.Choices[0].GenerationInfo["ThinkingContent"].(string); ok {
+			out = strings.TrimSpace(v)
 		}
 	}
-	return "", false
+	if out == "" {
+		if v, ok := resp.Choices[0].GenerationInfo["ReasoningContent"].(string); ok {
+			out = strings.TrimSpace(v)
+		}
+	}
+	return strings.TrimSpace(out)
 }
 
-// summaryToolArgs is the submit_summary tool call argument shape.
-type summaryToolArgs struct {
-	Objective        string `json:"objective"`
-	Requirements     string `json:"requirements"`
-	Decisions        string `json:"decisions"`
-	Active           string `json:"active"`
-	Blocked          string `json:"blocked"`
-	Completed        string `json:"completed"`
-	NextMove         string `json:"next_move"`
-	RelevantFiles    string `json:"relevant_files"`
-	ImportantContext string `json:"important_context"`
-}
-
-// summaryFromToolArgs converts submit_summary JSON arguments into the
-// canonical markdown checkpoint via normalizeSummary. It returns false for
-// invalid JSON or when every field is empty.
-func summaryFromToolArgs(args string) (string, bool) {
-	var a summaryToolArgs
-	if json.Unmarshal([]byte(strings.TrimSpace(args)), &a) != nil {
+// summaryFromMarkdown extracts the markdown checkpoint between the "# START"
+// and "# END" marker lines and converts it to the canonical sections via
+// normalizeSummary. It returns false when the markers are missing or no
+// recognized section is present.
+func summaryFromMarkdown(out string) (string, bool) {
+	body, ok := markers.Extract(out)
+	if !ok {
 		return "", false
 	}
-	var b strings.Builder
-	any := false
-	add := func(heading, value string) {
-		if strings.TrimSpace(value) == "" {
-			return
-		}
-		any = true
-		b.WriteString(heading + "\n" + strings.TrimSpace(value) + "\n\n")
-	}
-	add("## Objective", a.Objective)
-	add("## Requirements", a.Requirements)
-	add("## Decisions", a.Decisions)
-	if strings.TrimSpace(a.Completed) != "" || strings.TrimSpace(a.Active) != "" || strings.TrimSpace(a.Blocked) != "" {
-		any = true
-		b.WriteString("## Work State\n")
-		if strings.TrimSpace(a.Completed) != "" {
-			b.WriteString("### Completed\n" + strings.TrimSpace(a.Completed) + "\n")
-		}
-		if strings.TrimSpace(a.Active) != "" {
-			b.WriteString("### Active\n" + strings.TrimSpace(a.Active) + "\n")
-		}
-		if strings.TrimSpace(a.Blocked) != "" {
-			b.WriteString("### Blocked\n" + strings.TrimSpace(a.Blocked) + "\n")
-		}
-		b.WriteString("\n")
-	}
-	add("## Next Move", a.NextMove)
-	add("## Relevant Files", a.RelevantFiles)
-	add("## Important Context", a.ImportantContext)
-	if !any {
-		return "", false
-	}
-	return normalizeSummary(b.String())
+	return normalizeSummary(body)
 }
 
 // stripWorkspaceDocs removes the contents of the injected workspace .md files

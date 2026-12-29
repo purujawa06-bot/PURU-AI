@@ -51,9 +51,15 @@ func (m *fakeModel) GenerateContent(_ context.Context, msgs []llms.MessageConten
 		}
 	}
 	m.lastText = b.String()
-	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{
-		ToolCalls: []llms.ToolCall{{Type: "function", FunctionCall: &llms.FunctionCall{Name: "submit_verdict", Arguments: m.resp}}},
-	}}}, nil
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: m.resp}}}, nil
+}
+
+func markedVerdict(verdict, reason, nextStep string) string {
+	s := "# START\n## Verdict\n" + verdict + "\n## Reason\n" + reason + "\n"
+	if nextStep != "" {
+		s += "## Next Step\n" + nextStep + "\n"
+	}
+	return s + "# END"
 }
 
 func TestClipMiddleRunesPreservesHeadAndTail(t *testing.T) {
@@ -86,16 +92,20 @@ func TestFormatConversationMiddleClipPreservesTail(t *testing.T) {
 }
 
 func TestJudgeEvidencePromptRequiresEvidence(t *testing.T) {
-	m := &fakeModel{resp: `{"verdict":"continue","reason":"no evidence","next_step":"show output"}`}
+	m := &fakeModel{resp: markedVerdict("continue", "no evidence", "show output")}
 	res, err := JudgeEvidence(context.Background(), m, "Install the thing", "(none)", "assistant: done", "All done", true)
 	if err != nil {
 		t.Fatalf("JudgeEvidence: %v", err)
 	}
-	if res.Verdict != "continue" {
-		t.Fatalf("verdict=%q", res.Verdict)
+	if res.Verdict != "continue" || res.NextStep != "show output" {
+		t.Fatalf("result=%+v", res)
 	}
-	for _, want := range []string{"claiming the goal is met is not evidence", "When in doubt, answer \"continue\"", "Slow progress is not a blocker"} {
-		if !strings.Contains(m.lastText, want) {
+	for _, want := range []string{"claiming the goal is met is not evidence", "When in doubt, answer \"continue\"", "Slow progress is not a blocker", "# START", "# END", "do not call tools"} {
+		needle := want
+		if strings.HasPrefix(want, "#") || want == "do not call tools" {
+			needle = strings.ToLower(want)
+		}
+		if !strings.Contains(strings.ToLower(m.lastText), needle) {
 			t.Fatalf("evidence prompt missing %q:\n%s", want, m.lastText)
 		}
 	}
@@ -104,15 +114,44 @@ func TestJudgeEvidencePromptRequiresEvidence(t *testing.T) {
 	}
 }
 
-func TestJudgeRejectsInvalidToolArgs(t *testing.T) {
-	m := &fakeModel{resp: `not json`}
-	if _, err := Judge(context.Background(), m, "Answer the user", "(none)", "user: hi", "Hello!"); err == nil {
-		t.Fatalf("invalid submit_verdict arguments must error")
+func TestJudgeRejectsInvalidResponses(t *testing.T) {
+	for _, resp := range []string{
+		`not json`,
+		"## Verdict\ncontinue\n## Reason\nno markers",
+		"# START\n## Verdict\nmaybe\n## Reason\nbad\n# END",
+	} {
+		m := &fakeModel{resp: resp}
+		if _, err := Judge(context.Background(), m, "Answer the user", "(none)", "user: hi", "Hello!"); err == nil {
+			t.Fatalf("invalid judge response must error: %q", resp)
+		}
+	}
+	// A reply with chatter outside the markers still parses.
+	m := &fakeModel{resp: "Here is my verdict:\n# START\n## Verdict\ndone\n## Reason\nanswered\n# END\nThanks!"}
+	res, err := Judge(context.Background(), m, "Answer the user", "(none)", "user: hi", "Hello!")
+	if err != nil || res.Verdict != "done" {
+		t.Fatalf("marked verdict with chatter: %+v err=%v", res, err)
+	}
+}
+
+func TestParseJudgeMarkdownVariants(t *testing.T) {
+	for _, body := range []string{
+		"## Verdict\ncontinue\n## Reason\nmissing step\n## Next Step\nrun tests",
+		"Verdict: continue\nReason: missing step\nNext Step: run tests",
+		"**Verdict:** continue\n**Reason:** missing step\n**Next-Step:** run tests",
+	} {
+		r, ok := ParseJudge(body)
+		if !ok || r.Verdict != "continue" || r.Reason != "missing step" || r.NextStep != "run tests" {
+			t.Fatalf("ParseJudge(%q) = %+v, %v", body, r, ok)
+		}
+	}
+	// Legacy JSON still parses (for callers that pass JSON directly).
+	if r, ok := ParseJudge(`{"verdict":"done","reason":"ok"}`); !ok || r.Verdict != "done" {
+		t.Fatalf("legacy JSON parse = %+v, %v", r, ok)
 	}
 }
 
 func TestJudgeWrapperTrustsFinalAnswer(t *testing.T) {
-	m := &fakeModel{resp: `{"verdict":"done","reason":"answered"}`}
+	m := &fakeModel{resp: markedVerdict("done", "answered", "")}
 	if _, err := Judge(context.Background(), m, "Answer the user", "(none)", "user: hi", "Hello!"); err != nil {
 		t.Fatalf("Judge: %v", err)
 	}

@@ -27,7 +27,18 @@ const judgeTrustFinalRules = `- The assistant's final answer is the primary sour
 // runtime facts, conversation, and the assistant final answer.
 const judgePrompt = `You are a goal reviewer. Decide whether the active goal is met.
 
-You MUST respond by calling the submit_verdict function tool exactly once with verdict ("done", "continue", "blocked", or "paused"), a short reason, and next_step only when continuing. Do not write any prose or JSON outside the tool call — the tool call is the only valid response.
+Reply with ONLY markdown between the marker lines "# START" and "# END" (each on its own line), in exactly this shape and nothing outside the markers (do not call tools):
+
+# START
+## Verdict
+done
+## Reason
+short justification
+## Next Step
+what the agent should do next (only for continue)
+# END
+
+Verdict must be one of: done, continue, blocked, paused.
 
 Rules:
 %s
@@ -122,10 +133,17 @@ type JudgeResult struct {
 }
 
 func ParseJudge(s string) (JudgeResult, bool) {
+	if r, ok := parseJudgeMarkdown(s); ok {
+		return r, true
+	}
 	var r JudgeResult
 	if err := json.Unmarshal([]byte(extractJSON(s)), &r); err != nil {
 		return JudgeResult{}, false
 	}
+	return normalizeJudgeResult(r)
+}
+
+func normalizeJudgeResult(r JudgeResult) (JudgeResult, bool) {
 	r.Verdict = strings.ToLower(strings.TrimSpace(r.Verdict))
 	r.Reason = strings.TrimSpace(r.Reason)
 	r.NextStep = strings.TrimSpace(r.NextStep)
@@ -134,5 +152,100 @@ func ParseJudge(s string) (JudgeResult, bool) {
 		return r, true
 	default:
 		return JudgeResult{}, false
+	}
+}
+
+// parseJudgeMarkdown parses the marked body with "## Verdict", "## Reason" and
+// "## Next Step" sections (also accepting "Verdict: ..." style lines).
+func parseJudgeMarkdown(body string) (JudgeResult, bool) {
+	var verdictLines, reasonLines, nextLines []string
+	section := ""
+	add := func(line string) {
+		switch section {
+		case "verdict":
+			verdictLines = append(verdictLines, line)
+		case "reason":
+			reasonLines = append(reasonLines, line)
+		case "next":
+			nextLines = append(nextLines, line)
+		}
+	}
+	for _, raw := range strings.Split(body, "\n") {
+		line := strings.TrimRight(raw, " \t\r")
+		if key, val, ok := judgeSectionLine(line); ok {
+			section = key
+			if val != "" {
+				add(val)
+			}
+			continue
+		}
+		add(line)
+	}
+	verdict := strings.TrimSpace(strings.Join(verdictLines, " "))
+	verdict = strings.Trim(verdict, "`*_\"' ")
+	verdict = strings.TrimPrefix(verdict, "- ")
+	verdict = strings.TrimSpace(verdict)
+	if fields := strings.Fields(verdict); len(fields) > 0 {
+		verdict = strings.Trim(fields[0], ".,:;`*_")
+	}
+	if verdict == "" {
+		return JudgeResult{}, false
+	}
+	return normalizeJudgeResult(JudgeResult{
+		Verdict:  verdict,
+		Reason:   strings.TrimSpace(strings.Join(reasonLines, "\n")),
+		NextStep: strings.TrimSpace(strings.Join(nextLines, "\n")),
+	})
+}
+
+// judgeSectionLine recognizes a verdict-section heading or "key: value" line.
+func judgeSectionLine(line string) (key, val string, ok bool) {
+	t := strings.TrimSpace(line)
+	if t == "" {
+		return "", "", false
+	}
+	if strings.HasPrefix(t, "#") {
+		heading := strings.TrimSpace(strings.TrimLeft(t, "#"))
+		heading = strings.TrimSpace(strings.TrimRight(heading, "#"))
+		if k, v, has := splitJudgeField(heading); has {
+			return k, v, true
+		}
+		if k := normalizeJudgeKey(heading); k != "" {
+			return k, "", true
+		}
+		return "", "", false
+	}
+	if k, v, has := splitJudgeField(t); has {
+		return k, v, true
+	}
+	return "", "", false
+}
+
+func splitJudgeField(line string) (key, val string, ok bool) {
+	i := strings.IndexByte(line, ':')
+	if i < 0 {
+		return "", "", false
+	}
+	k := normalizeJudgeKey(line[:i])
+	if k == "" {
+		return "", "", false
+	}
+	return k, strings.TrimSpace(line[i+1:]), true
+}
+
+func normalizeJudgeKey(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.Trim(s, "*_`# ")
+	s = strings.NewReplacer("_", " ", "-", " ").Replace(s)
+	s = strings.Join(strings.Fields(s), " ")
+	switch s {
+	case "verdict":
+		return "verdict"
+	case "reason":
+		return "reason"
+	case "next step", "nextstep", "next move", "nextmove":
+		return "next"
+	default:
+		return ""
 	}
 }

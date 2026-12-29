@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -68,20 +67,19 @@ func userTextMsg(s string) *messages.Message {
 	return m
 }
 
-// summaryToolResponse wraps text as a submit_summary tool call whose
-// objective carries the text (test summaries embed their own markdown
-// headings, which normalizeSummary redistributes into sections).
-func summaryToolResponse(text string) *llms.ContentResponse {
-	args, _ := json.Marshal(map[string]string{"objective": text})
+// summaryMarkerResponse wraps text in the # START / # END markers required
+// from the summarizer (test summaries embed their own markdown headings,
+// which normalizeSummary redistributes into sections).
+func summaryMarkerResponse(text string) *llms.ContentResponse {
 	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{
-		ToolCalls: []llms.ToolCall{{Type: "function", FunctionCall: &llms.FunctionCall{Name: "submit_summary", Arguments: string(args)}}},
+		Content: "# START\n" + text + "\n# END",
 	}}}
 }
 
 type stubSummarizer struct{ summary string }
 
 func (s *stubSummarizer) GenerateContent(ctx context.Context, msgs []llms.MessageContent, options ...llms.CallOption) (*llms.ContentResponse, error) {
-	return summaryToolResponse(s.summary), nil
+	return summaryMarkerResponse(s.summary), nil
 }
 
 func (s *stubSummarizer) Call(ctx context.Context, prompt string, options ...llms.CallOption) (string, error) {
@@ -101,7 +99,7 @@ func (s *recordingSummarizer) GenerateContent(ctx context.Context, msgs []llms.M
 	s.mu.Lock()
 	s.input = transcriptText(msgs)
 	s.mu.Unlock()
-	return summaryToolResponse(s.summary), nil
+	return summaryMarkerResponse(s.summary), nil
 }
 
 func (s *recordingSummarizer) snapshotInput() string {

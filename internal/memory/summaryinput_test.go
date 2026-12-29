@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tmc/langchaingo/llms"
-
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/purujawa06-bot/PURU-AI/internal/workspace"
 )
@@ -22,42 +20,27 @@ func TestIsCutStream(t *testing.T) {
 	}
 }
 
-func TestSummaryFromToolArgs(t *testing.T) {
-	args := `{"objective":"Fix compact mixing","next_move":"Ship it","active":"editing parser","completed":"prompt updated","relevant_files":"- internal/memory/memory.go: prompt"}`
-	norm, ok := summaryFromToolArgs(args)
+func TestSummaryFromMarkdown(t *testing.T) {
+	out := "Sure! Here is the checkpoint:\n# START\n## Objective\n- Fix compact mixing\n## Next Move\n- Ship it\n## Work State\n### Active\n- editing parser\n### Completed\n- prompt updated\n## Relevant Files\n- internal/memory/memory.go: prompt\n# END\nHope that helps!"
+	norm, ok := summaryFromMarkdown(out)
 	if !ok {
-		t.Fatalf("tool args should parse: %q", args)
+		t.Fatalf("marked markdown should parse: %q", out)
 	}
 	for _, want := range []string{"## Objective", "Fix compact mixing", "## Next Move", "Ship it", "### Active", "editing parser", "### Completed", "prompt updated", "internal/memory/memory.go"} {
 		if !strings.Contains(norm, want) {
 			t.Fatalf("normalized missing %q: %q", want, norm)
 		}
 	}
-	if _, ok := summaryFromToolArgs("not json"); ok {
-		t.Fatal("invalid JSON must not be accepted as summary")
+	for _, bad := range []string{"Here is the checkpoint", "Hope that helps"} {
+		if strings.Contains(norm, bad) {
+			t.Fatalf("content outside markers must be ignored %q: %q", bad, norm)
+		}
 	}
-	if _, ok := summaryFromToolArgs(`{"objective":"  "}`); ok {
-		t.Fatal("all-empty tool args must not be accepted as summary")
+	if _, ok := summaryFromMarkdown("## Objective\n- no markers\n\n## Next Move\n- x"); ok {
+		t.Fatal("summary without # START/# END markers must be rejected")
 	}
-}
-
-func TestToolCallArgumentsRequiresSubmitSummary(t *testing.T) {
-	textOnly := &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: "## Objective\n- prose only"}}}
-	if _, ok := toolCallArguments(textOnly, summaryToolName); ok {
-		t.Fatal("prose without a tool call must be rejected")
-	}
-	other := &llms.ContentResponse{Choices: []*llms.ContentChoice{{
-		ToolCalls: []llms.ToolCall{{Type: "function", FunctionCall: &llms.FunctionCall{Name: "other_tool", Arguments: `{"objective":"x"}`}}},
-	}}}
-	if _, ok := toolCallArguments(other, summaryToolName); ok {
-		t.Fatal("a different tool call must be rejected")
-	}
-	right := &llms.ContentResponse{Choices: []*llms.ContentChoice{{
-		ToolCalls: []llms.ToolCall{{Type: "function", FunctionCall: &llms.FunctionCall{Name: "submit_summary", Arguments: `{"objective":"x"}`}}},
-	}}}
-	args, ok := toolCallArguments(right, summaryToolName)
-	if !ok || args != `{"objective":"x"}` {
-		t.Fatalf("args = %q %v, want submit_summary arguments", args, ok)
+	if _, ok := summaryFromMarkdown("# START\nrandom text\n# END"); ok {
+		t.Fatal("marked content with no recognized sections must be rejected")
 	}
 }
 

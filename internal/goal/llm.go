@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/purujawa06-bot/PURU-AI/internal/markers"
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/tmc/langchaingo/llms"
 )
@@ -44,77 +45,23 @@ func JudgeEvidence(ctx context.Context, model llms.Model, objective, runtimeFact
 	prompt := fmt.Sprintf(judgePrompt, evidenceRules, escapeObjective(objective), runtimeFacts, conversation, finalAnswer)
 	resp, err := model.GenerateContent(ctx, []llms.MessageContent{
 		llms.TextParts(llms.ChatMessageTypeHuman, prompt),
-	}, llms.WithTemperature(0), llms.WithStreamingFunc(func(context.Context, []byte) error { return nil }),
-		llms.WithTools([]llms.Tool{judgeTool()}),
-	)
+	}, llms.WithTemperature(0), llms.WithStreamingFunc(func(context.Context, []byte) error { return nil }))
 	if err != nil {
 		return JudgeResult{}, err
 	}
-	args, called := toolCallArguments(resp, judgeToolName)
-	if !called {
-		return JudgeResult{}, fmt.Errorf("invalid judge response: model did not call %s: %q", judgeToolName, truncate(responseText(resp), 200))
-	}
-	r, ok := ParseJudge(args)
+	text := responseText(resp)
+	body, ok := markers.Extract(text)
 	if !ok {
-		return JudgeResult{}, fmt.Errorf("invalid judge response: %q", truncate(args, 200))
+		return JudgeResult{}, fmt.Errorf("invalid judge response: missing # START/# END markers: %q", truncate(text, 200))
+	}
+	r, ok := ParseJudge(body)
+	if !ok {
+		return JudgeResult{}, fmt.Errorf("invalid judge response: %q", truncate(body, 200))
 	}
 	if r.Reason == "" {
 		r.Reason = "No reason provided."
 	}
 	return r, nil
-}
-
-// judgeToolName is the function the reviewer must call with its verdict
-// (required by the judge prompt).
-const judgeToolName = "submit_verdict"
-
-func judgeTool() llms.Tool {
-	return llms.Tool{Type: "function", Function: &llms.FunctionDefinition{
-		Name:        judgeToolName,
-		Description: "Submit the goal review verdict. Call exactly once.",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"verdict": map[string]any{
-					"type":        "string",
-					"description": "One of done, continue, blocked, paused",
-					"enum":        []string{"done", "continue", "blocked", "paused"},
-				},
-				"reason":    map[string]any{"type": "string", "description": "Short justification for the verdict"},
-				"next_step": map[string]any{"type": "string", "description": "What the agent should do next (only for continue)"},
-			},
-			"required": []string{"verdict", "reason"},
-		},
-	}}
-}
-
-// toolCallArguments returns the JSON arguments of the first tool call named
-// name in resp (any choice), or false when the model did not call it.
-func toolCallArguments(resp *llms.ContentResponse, name string) (string, bool) {
-	if resp == nil {
-		return "", false
-	}
-	match := func(fc *llms.FunctionCall) (string, bool) {
-		if fc == nil || !strings.EqualFold(strings.TrimSpace(fc.Name), name) {
-			return "", false
-		}
-		args := strings.TrimSpace(fc.Arguments)
-		return args, args != ""
-	}
-	for _, ch := range resp.Choices {
-		if ch == nil {
-			continue
-		}
-		for _, tc := range ch.ToolCalls {
-			if args, ok := match(tc.FunctionCall); ok {
-				return args, true
-			}
-		}
-		if args, ok := match(ch.FuncCall); ok {
-			return args, true
-		}
-	}
-	return "", false
 }
 
 func responseText(resp *llms.ContentResponse) string {

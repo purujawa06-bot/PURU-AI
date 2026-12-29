@@ -102,6 +102,7 @@ var allOutputs = map[string]string{
 	"read_image.too_large":          "image is larger than %s",
 	"read_image.unsupported_format": "unsupported image format (detected %s); use PNG, JPEG, GIF, or WEBP",
 	"read_image.model_failed":       "model could not read the image (it may not support image input): %w",
+	"read_image.invalid_format":     "model returned an analysis without # START/# END markers",
 	"read_image.empty":              "model returned no answer for the image",
 
 	// read_file.

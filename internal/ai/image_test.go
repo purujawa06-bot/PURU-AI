@@ -11,9 +11,10 @@ import (
 )
 
 type visionStub struct {
-	err   error
-	calls int
-	parts []llms.ContentPart
+	err     error
+	content string
+	calls   int
+	parts   []llms.ContentPart
 }
 
 func (s *visionStub) Call(context.Context, string, ...llms.CallOption) (string, error) {
@@ -26,9 +27,11 @@ func (s *visionStub) GenerateContent(_ context.Context, m []llms.MessageContent,
 	if s.err != nil {
 		return nil, s.err
 	}
-	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{
-		ToolCalls: []llms.ToolCall{{Type: "function", FunctionCall: &llms.FunctionCall{Name: "submit_image_analysis", Arguments: `{"analysis":"a cat"}`}}},
-	}}}, nil
+	content := s.content
+	if content == "" {
+		content = "Here you go:\n# START\na cat\n# END"
+	}
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: content}}}, nil
 }
 
 func TestReadImageTool(t *testing.T) {
@@ -52,6 +55,10 @@ func TestReadImageTool(t *testing.T) {
 	ok := &visionStub{}
 	if m := run(ok, img, "apa ini?"); m["ok"] != true || m["output"] != "a cat" || len(ok.parts) != 2 {
 		t.Fatalf("read_image = %v", m)
+	}
+	noMarkers := &visionStub{content: "a cat without markers"}
+	if m := run(noMarkers, img, "apa ini?"); m["ok"] != false {
+		t.Fatalf("missing markers must fail: %v", m)
 	}
 	bad := &visionStub{err: errors.New("model does not support image input")}
 	if m := run(bad, img, "apa ini?"); m["ok"] != false || bad.calls != 1 {

@@ -24,7 +24,6 @@ package memory
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -34,6 +33,7 @@ import (
 
 	"github.com/tmc/langchaingo/llms"
 
+	"github.com/purujawa06-bot/PURU-AI/internal/markers"
 	"github.com/purujawa06-bot/PURU-AI/internal/tokens"
 	"github.com/purujawa06-bot/PURU-AI/internal/workspace"
 )
@@ -210,26 +210,17 @@ func (m *Manager) compactWorkspaceFile(label, path, original string, origTokens,
 		{Role: llms.ChatMessageTypeSystem, Parts: []llms.ContentPart{llms.TextContent{Text: fileCompactInstruction(label, targetTokens)}}},
 		{Role: llms.ChatMessageTypeHuman, Parts: []llms.ContentPart{llms.TextContent{Text: body}}},
 	}
-	resp, err := model.GenerateContent(ctx, req, summaryCallOptions(
-		llms.WithTools([]llms.Tool{fileRewriteTool()}),
-	)...)
+	resp, err := model.GenerateContent(ctx, req, summaryCallOptions()...)
 	if err != nil {
 		log.Printf("[memory] file compact %s failed: %v", label, err)
 		return
 	}
-	args, ok := toolCallArguments(resp, fileRewriteToolName)
+	out, ok := markers.Extract(summaryText(resp))
 	if !ok {
-		log.Printf("[memory] file compact %s rejected: %v", label, errNoFileRewriteToolCall)
+		log.Printf("[memory] file compact %s rejected: %v", label, errMissingFileRewriteMarkers)
 		return
 	}
-	var parsed struct {
-		Content string `json:"content"`
-	}
-	if json.Unmarshal([]byte(args), &parsed) != nil {
-		log.Printf("[memory] file compact %s rejected: invalid %s arguments", label, fileRewriteToolName)
-		return
-	}
-	out := stripCodeFence(parsed.Content)
+	out = stripCodeFence(out)
 	if strings.TrimSpace(out) == "" {
 		log.Printf("[memory] file compact %s rejected: empty result", label)
 		return
@@ -279,24 +270,6 @@ func (m *Manager) compactWorkspaceFile(label, path, original string, origTokens,
 	log.Printf("[memory] file compact %s done: %d -> %d tokens (original kept as %s.bak)", label, origTokens, resultTokens, label)
 }
 
-// fileRewriteToolName is the function the rewrite must call with the new file
-// content (required by the compaction instruction).
-const fileRewriteToolName = "submit_file_rewrite"
-
-func fileRewriteTool() llms.Tool {
-	return llms.Tool{Type: "function", Function: &llms.FunctionDefinition{
-		Name:        fileRewriteToolName,
-		Description: "Submit the rewritten markdown file content. Call exactly once with the full rewritten content.",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"content": map[string]any{"type": "string", "description": "The full rewritten markdown content (no code fences)"},
-			},
-			"required": []string{"content"},
-		},
-	}}
-}
-
 // fileCompactInstruction is the system instruction for a file rewrite: keep
 // every heading, instruction and fact, merge duplicates, drop filler.
 func fileCompactInstruction(label string, targetTokens int) string {
@@ -315,7 +288,7 @@ Rules:
 - Merge duplicate or overlapping entries; drop filler, repetition, and obsolete details. When two entries conflict, keep the newer/more specific one.
 - Do not invent content that is not in the original. Keep the same language as the original.
 - Aim for at most about %d tokens (roughly %d words) — noticeably shorter than the original.
-- You MUST respond by calling the submit_file_rewrite function tool exactly once with the full rewritten content. Do not output any plain text, markdown, or code fences outside the tool call.%s`, label, targetTokens, words, userRules)
+- Reply with ONLY the rewritten markdown file content between the marker lines "# START" and "# END" (each on its own line). Do not call tools, and do not output any preamble, explanation, or code fences outside the markers.%s`, label, targetTokens, words, userRules)
 }
 
 // splitLeadingFrontmatter splits a leading YAML frontmatter block ("---"
