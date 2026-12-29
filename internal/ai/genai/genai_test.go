@@ -59,6 +59,25 @@ func TestConvertCallToolsDedupesFunctionsAndTools(t *testing.T) {
 	}
 }
 
+func TestBuildConfigForcedToolChoice(t *testing.T) {
+	var m *Model
+	opts := llms.CallOptions{}
+	llms.WithTools([]llms.Tool{{Type: "function", Function: &llms.FunctionDefinition{Name: "submit_summary"}}})(&opts)
+	llms.WithToolChoice(llms.ToolChoice{Type: "function", Function: &llms.FunctionReference{Name: "submit_summary"}})(&opts)
+
+	cfg := m.buildConfig(opts, nil)
+	if cfg == nil || cfg.ToolConfig == nil || cfg.ToolConfig.FunctionCallingConfig == nil {
+		t.Fatalf("expected forced tool config, got %#v", cfg)
+	}
+	fcc := cfg.ToolConfig.FunctionCallingConfig
+	if fcc.Mode != "ANY" {
+		t.Fatalf("mode = %q, want ANY", fcc.Mode)
+	}
+	if len(fcc.AllowedFunctionNames) != 1 || fcc.AllowedFunctionNames[0] != "submit_summary" {
+		t.Fatalf("allowed = %v, want [submit_summary]", fcc.AllowedFunctionNames)
+	}
+}
+
 func TestBuildConfigIncludesFunctions(t *testing.T) {
 	var m *Model
 	opts := llms.CallOptions{Temperature: 0.2}

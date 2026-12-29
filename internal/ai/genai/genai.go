@@ -140,7 +140,41 @@ func (m *Model) buildConfig(opts llms.CallOptions, system *genai.Content) *genai
 	if tools := convertCallTools(opts); len(tools) > 0 {
 		cfg.Tools = tools
 	}
+	if tc := forcedToolConfig(opts.ToolChoice); tc != nil {
+		cfg.ToolConfig = tc
+	}
 	return cfg
+}
+
+// forcedToolConfig translates a langchaingo ToolChoice (a specific
+// llms.ToolChoice, or the strings "required"/"any"/"none") into a Gemini
+// function-calling config that forces a tool call.
+func forcedToolConfig(choice any) *genai.ToolConfig {
+	var names []string
+	switch c := choice.(type) {
+	case llms.ToolChoice:
+		if c.Function != nil && c.Function.Name != "" {
+			names = []string{c.Function.Name}
+		}
+	case *llms.ToolChoice:
+		if c != nil && c.Function != nil && c.Function.Name != "" {
+			names = []string{c.Function.Name}
+		}
+	case string:
+		switch c {
+		case "none":
+			return &genai.ToolConfig{FunctionCallingConfig: &genai.FunctionCallingConfig{Mode: genai.FunctionCallingConfigModeNone}}
+		case "required", "any":
+		default:
+			return nil
+		}
+	default:
+		return nil
+	}
+	return &genai.ToolConfig{FunctionCallingConfig: &genai.FunctionCallingConfig{
+		Mode:                 genai.FunctionCallingConfigModeAny,
+		AllowedFunctionNames: names,
+	}}
 }
 
 func convertCallTools(opts llms.CallOptions) []*genai.Tool {

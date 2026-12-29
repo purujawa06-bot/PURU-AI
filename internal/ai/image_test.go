@@ -26,7 +26,9 @@ func (s *visionStub) GenerateContent(_ context.Context, m []llms.MessageContent,
 	if s.err != nil {
 		return nil, s.err
 	}
-	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: "a cat"}}}, nil
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{
+		ToolCalls: []llms.ToolCall{{Type: "function", FunctionCall: &llms.FunctionCall{Name: "submit_image_analysis", Arguments: `{"analysis":"a cat"}`}}},
+	}}}, nil
 }
 
 func TestReadImageTool(t *testing.T) {

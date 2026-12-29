@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/langchaingo/llms"
+
 	"github.com/purujawa06-bot/PURU-AI/internal/messages"
 	"github.com/purujawa06-bot/PURU-AI/internal/workspace"
 )
@@ -14,42 +16,48 @@ type cutErr string
 func (e cutErr) Error() string       { return "cut" }
 func (e cutErr) PartialText() string { return string(e) }
 
-func TestSalvageSummary(t *testing.T) {
-	if got, ok := salvageSummary(cutErr("## Objective\n- a\n## Next Move\n1. b\n## Work State\n- half")); !ok || strings.Contains(got, "half") {
-		t.Fatalf("salvage = %q %v", got, ok)
-	}
-	if _, ok := salvageSummary(cutErr("## Objective\n- a\n## Next Move\n1. ha")); ok {
-		t.Fatal("incomplete Next Move must be rejected")
-	}
-	// XML: a following element proves <next_move> was fully received; the
-	// unclosed trailing element is dropped.
-	got, ok := salvageSummary(cutErr("<summary><objective>Fix compact</objective><next_move>Ship it</next_move><work_state><active>half"))
-	if !ok || !strings.Contains(got, "Fix compact") || !strings.Contains(got, "Ship it") || strings.Contains(got, "half") {
-		t.Fatalf("xml salvage = %q %v", got, ok)
-	}
-	if _, ok := salvageSummary(cutErr("<summary><objective>Fix compact</objective><next_move>Shi")); ok {
-		t.Fatal("incomplete XML next_move must be rejected")
+func TestIsCutStream(t *testing.T) {
+	if !isCutStream(cutErr("partial")) {
+		t.Fatal("cutErr must be recognized as a cut stream")
 	}
 }
 
-func TestParseXMLSummaryDiscardsMixedAnswer(t *testing.T) {
-	out := "Sure! Here is the answer you asked for.\n<summary><objective>Fix compact mixing</objective><next_move>Ship it</next_move><work_state><active>editing parser</active><completed>prompt updated</completed></work_state><relevant_files>- internal/memory/memory.go: prompt</relevant_files></summary>\nHope that helps!"
-	norm, ok := parseXMLSummary(out)
+func TestSummaryFromToolArgs(t *testing.T) {
+	args := `{"objective":"Fix compact mixing","next_move":"Ship it","active":"editing parser","completed":"prompt updated","relevant_files":"- internal/memory/memory.go: prompt"}`
+	norm, ok := summaryFromToolArgs(args)
 	if !ok {
-		t.Fatalf("xml summary should parse: %q", out)
+		t.Fatalf("tool args should parse: %q", args)
 	}
 	for _, want := range []string{"## Objective", "Fix compact mixing", "## Next Move", "Ship it", "### Active", "editing parser", "### Completed", "prompt updated", "internal/memory/memory.go"} {
 		if !strings.Contains(norm, want) {
 			t.Fatalf("normalized missing %q: %q", want, norm)
 		}
 	}
-	for _, bad := range []string{"Sure!", "Hope that helps"} {
-		if strings.Contains(norm, bad) {
-			t.Fatalf("normalized must discard mixed answer %q: %q", bad, norm)
-		}
+	if _, ok := summaryFromToolArgs("not json"); ok {
+		t.Fatal("invalid JSON must not be accepted as summary")
 	}
-	if _, ok := normalizeSummaryAny("just a chat answer, no summary"); ok {
-		t.Fatal("plain answer must not be accepted as summary")
+	if _, ok := summaryFromToolArgs(`{"objective":"  "}`); ok {
+		t.Fatal("all-empty tool args must not be accepted as summary")
+	}
+}
+
+func TestToolCallArgumentsRequiresSubmitSummary(t *testing.T) {
+	textOnly := &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: "## Objective\n- prose only"}}}
+	if _, ok := toolCallArguments(textOnly, summaryToolName); ok {
+		t.Fatal("prose without a tool call must be rejected")
+	}
+	other := &llms.ContentResponse{Choices: []*llms.ContentChoice{{
+		ToolCalls: []llms.ToolCall{{Type: "function", FunctionCall: &llms.FunctionCall{Name: "other_tool", Arguments: `{"objective":"x"}`}}},
+	}}}
+	if _, ok := toolCallArguments(other, summaryToolName); ok {
+		t.Fatal("a different tool call must be rejected")
+	}
+	right := &llms.ContentResponse{Choices: []*llms.ContentChoice{{
+		ToolCalls: []llms.ToolCall{{Type: "function", FunctionCall: &llms.FunctionCall{Name: "submit_summary", Arguments: `{"objective":"x"}`}}},
+	}}}
+	args, ok := toolCallArguments(right, summaryToolName)
+	if !ok || args != `{"objective":"x"}` {
+		t.Fatalf("args = %q %v, want submit_summary arguments", args, ok)
 	}
 }
 

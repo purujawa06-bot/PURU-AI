@@ -27,11 +27,7 @@ const judgeTrustFinalRules = `- The assistant's final answer is the primary sour
 // runtime facts, conversation, and the assistant final answer.
 const judgePrompt = `You are a goal reviewer. Decide whether the active goal is met.
 
-Return exactly one JSON object and nothing else:
-{"verdict":"done","reason":"..."}
-{"verdict":"continue","reason":"...","next_step":"..."}
-{"verdict":"blocked","reason":"..."}
-{"verdict":"paused","reason":"..."}
+Call submit_verdict exactly once with verdict ("done", "continue", "blocked", or "paused"), a short reason, and next_step only when continuing. Do not write prose outside the tool call.
 
 Rules:
 %s

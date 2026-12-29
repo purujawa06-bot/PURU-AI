@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -20,13 +21,26 @@ func textMsg(role, s string) *messages.Message {
 	return m
 }
 
+// summaryToolResponse wraps text as a submit_summary tool call whose
+// objective carries the text (test summaries embed their own markdown
+// headings, which normalizeSummary redistributes into sections).
+func summaryToolResponse(text string) *llms.ContentResponse {
+	args, _ := json.Marshal(map[string]string{"objective": text})
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{
+		ToolCalls: []llms.ToolCall{{Type: "function", FunctionCall: &llms.FunctionCall{Name: summaryToolName, Arguments: string(args)}}},
+	}}}
+}
+
 type stubModel struct {
-	summary string
-	err     error
-	prompt  string
+	summary  string
+	err      error
+	prompt   string
+	calls    int
+	textOnly bool // return prose content instead of a tool call
 }
 
 func (s *stubModel) GenerateContent(ctx context.Context, msgs []llms.MessageContent, options ...llms.CallOption) (*llms.ContentResponse, error) {
+	s.calls++
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -37,7 +51,10 @@ func (s *stubModel) GenerateContent(ctx context.Context, msgs []llms.MessageCont
 			}
 		}
 	}
-	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: s.summary}}}, nil
+	if s.textOnly {
+		return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: s.summary}}}, nil
+	}
+	return summaryToolResponse(s.summary), nil
 }
 
 func (s *stubModel) Call(ctx context.Context, prompt string, options ...llms.CallOption) (string, error) {
@@ -66,7 +83,7 @@ func (s *flakyStubModel) GenerateContent(ctx context.Context, msgs []llms.Messag
 		}
 		return nil, errors.New("API returned unexpected status code: 503")
 	}
-	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: s.summary}}}, nil
+	return summaryToolResponse(s.summary), nil
 }
 
 func (s *flakyStubModel) Call(ctx context.Context, prompt string, options ...llms.CallOption) (string, error) {
@@ -86,7 +103,13 @@ func (s *scriptedStubModel) GenerateContent(ctx context.Context, msgs []llms.Mes
 	if i >= len(s.responses) {
 		i = len(s.responses) - 1
 	}
-	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: s.responses[i]}}}, nil
+	resp := s.responses[i]
+	// Heading-bearing scripts are valid summaries (tool call); anything else
+	// is prose with no tool call.
+	if strings.Contains(resp, "# goal") || strings.Contains(resp, "## ") {
+		return summaryToolResponse(resp), nil
+	}
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: resp}}}, nil
 }
 
 func (s *scriptedStubModel) Call(ctx context.Context, prompt string, options ...llms.CallOption) (string, error) {
@@ -244,19 +267,19 @@ func TestContextFilenameIsDateTimeOnly(t *testing.T) {
 	}
 }
 
-type reasoningOnlyModel struct{}
+type toolCallOnlyModel struct{}
 
-func (reasoningOnlyModel) GenerateContent(context.Context, []llms.MessageContent, ...llms.CallOption) (*llms.ContentResponse, error) {
-	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: "", ReasoningContent: "# goal\n- g\n\n# complete\n- c\n\n# next-move\n- n\n\n# relevant-file\n- (none)"}}}, nil
+func (toolCallOnlyModel) GenerateContent(context.Context, []llms.MessageContent, ...llms.CallOption) (*llms.ContentResponse, error) {
+	return summaryToolResponse("# goal\n- g\n\n# complete\n- c\n\n# next-move\n- n\n\n# relevant-file\n- (none)"), nil
 }
-func (reasoningOnlyModel) Call(context.Context, string, ...llms.CallOption) (string, error) {
+func (toolCallOnlyModel) Call(context.Context, string, ...llms.CallOption) (string, error) {
 	return "", nil
 }
 
-func TestCompactFallsBackToReasoningContent(t *testing.T) {
+func TestCompactAcceptsToolCallWithEmptyContent(t *testing.T) {
 	ws := t.TempDir()
 	m := New(ws)
-	m.Model = reasoningOnlyModel{}
+	m.Model = toolCallOnlyModel{}
 	rel, err := m.Compact(context.Background(), []*messages.Message{textMsg("user", "halo")})
 	if err != nil {
 		t.Fatalf("Compact: %v", err)
@@ -347,7 +370,8 @@ func TestSummarizeRetriesInvalidFormat(t *testing.T) {
 	fastSummaryRetry(t)
 	ws := t.TempDir()
 	m := New(ws)
-	// Attempt 1: junk + nudge junk (invalid). Attempt 2: valid summary.
+	// Attempts 1-2: prose without a tool call (invalid). Attempt 3: valid
+	// submit_summary tool call.
 	stub := &scriptedStubModel{responses: []string{"plain junk", "plain junk", retryTestSummary}}
 	m.Model = stub
 	only, err := m.SummarizeOnlyForUser(context.Background(), []*messages.Message{textMsg("user", "halo")}, 0, 0)
@@ -358,7 +382,22 @@ func TestSummarizeRetriesInvalidFormat(t *testing.T) {
 		t.Fatalf("summary retry missing objective: %q", only)
 	}
 	if stub.calls != 3 {
-		t.Fatalf("calls = %d, want 3 (junk, nudge junk, valid)", stub.calls)
+		t.Fatalf("calls = %d, want 3 (junk, junk, valid tool call)", stub.calls)
+	}
+}
+
+func TestSummarizeRequiresToolCall(t *testing.T) {
+	fastSummaryRetry(t)
+	ws := t.TempDir()
+	m := New(ws)
+	stub := &stubModel{summary: "## Objective\n- prose only, no tool call\n\n## Next Move\n- x", textOnly: true}
+	m.Model = stub
+	_, err := m.SummarizeOnlyForUser(context.Background(), []*messages.Message{textMsg("user", "halo")}, 0, 0)
+	if !errors.Is(err, errNoSummaryToolCall) {
+		t.Fatalf("err = %v, want errNoSummaryToolCall", err)
+	}
+	if stub.calls != maxSummaryAttempts {
+		t.Fatalf("calls = %d, want %d attempts", stub.calls, maxSummaryAttempts)
 	}
 }
 
@@ -412,15 +451,13 @@ func TestSummaryInstructionObjectiveAndEvidenceRules(t *testing.T) {
 	for _, want := range []string{
 		"PINNED USER GOAL (verbatim, do not narrow):",
 		"explicit user goal set with /goal",
-		"derive <objective> from the conversation",
+		"derive objective from the conversation",
 		"supersedes the old task",
 		"Never leave two competing objectives",
 		"already truncated",
 		"never invent the unseen remainder",
-		"ONLY one XML document",
+		"submit_summary exactly once",
 		"roughly 100-200 words",
-		"<summary>",
-		"<next_move>",
 	} {
 		if !strings.Contains(instr, want) {
 			t.Fatalf("summary instruction missing %q:\n%s", want, instr)

@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"html"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/tmc/langchaingo/llms"
@@ -29,138 +27,89 @@ func isCutStream(err error) bool {
 	return errors.As(err, &cut)
 }
 
-// salvageSummary accepts a cut reply when Next Move was fully received,
-// i.e. another section started after it. XML summaries additionally require
-// <objective> and a closed <next_move>; the returned text is the normalized
-// markdown checkpoint (incomplete trailing elements are omitted).
-func salvageSummary(err error) (string, bool) {
-	var cut partialError
-	if !errors.As(err, &cut) {
+// toolCallArguments returns the JSON arguments of the first tool call named
+// name in resp (any choice), or false when the model did not call it.
+func toolCallArguments(resp *llms.ContentResponse, name string) (string, bool) {
+	if resp == nil {
 		return "", false
 	}
-	text := cut.PartialText()
-	if indexFold(text, "<objective") >= 0 {
-		end := indexFold(text, "</next_move>")
-		if end < 0 {
-			end = indexFold(text, "</nextmove>")
-		}
-		if end < 0 || xmlElement(text, "objective") == "" || firstXML(text, "next_move", "nextmove", "next-move") == "" {
+	match := func(fc *llms.FunctionCall) (string, bool) {
+		if fc == nil || !strings.EqualFold(strings.TrimSpace(fc.Name), name) {
 			return "", false
 		}
-		if !containsAnyFold(text[end:], "<work_state", "<relevant_files", "<important_context", "<decisions", "<requirements") {
-			return "", false
-		}
-		return parseXMLSummary(text)
+		args := strings.TrimSpace(fc.Arguments)
+		return args, args != ""
 	}
-	i := strings.Index(text, "## Next Move")
-	if i < 0 || !strings.Contains(text[:i], "## Objective") || !strings.Contains(text[i:], "\n## ") {
+	for _, ch := range resp.Choices {
+		if ch == nil {
+			continue
+		}
+		for _, tc := range ch.ToolCalls {
+			if args, ok := match(tc.FunctionCall); ok {
+				return args, true
+			}
+		}
+		if args, ok := match(ch.FuncCall); ok {
+			return args, true
+		}
+	}
+	return "", false
+}
+
+// summaryToolArgs is the submit_summary tool call argument shape.
+type summaryToolArgs struct {
+	Objective        string `json:"objective"`
+	Requirements     string `json:"requirements"`
+	Decisions        string `json:"decisions"`
+	Active           string `json:"active"`
+	Blocked          string `json:"blocked"`
+	Completed        string `json:"completed"`
+	NextMove         string `json:"next_move"`
+	RelevantFiles    string `json:"relevant_files"`
+	ImportantContext string `json:"important_context"`
+}
+
+// summaryFromToolArgs converts submit_summary JSON arguments into the
+// canonical markdown checkpoint via normalizeSummary. It returns false for
+// invalid JSON or when every field is empty.
+func summaryFromToolArgs(args string) (string, bool) {
+	var a summaryToolArgs
+	if json.Unmarshal([]byte(strings.TrimSpace(args)), &a) != nil {
 		return "", false
-	}
-	// Drop the last, incomplete line.
-	return text[:strings.LastIndex(text, "\n")], true
-}
-
-// indexFold is strings.Index with a case-insensitive needle (already lower-case).
-func indexFold(s, needleLower string) int {
-	return strings.Index(strings.ToLower(s), needleLower)
-}
-
-func containsAnyFold(s string, needlesLower ...string) bool {
-	lower := strings.ToLower(s)
-	for _, n := range needlesLower {
-		if strings.Contains(lower, n) {
-			return true
-		}
-	}
-	return false
-}
-
-// xmlElement returns the text of the first complete <name>...</name> element
-// in text (attributes and case tolerated), or "" when absent/unclosed.
-func xmlElement(text, name string) string {
-	re := regexp.MustCompile(`(?is)<` + regexp.QuoteMeta(name) + `\b[^>]*>(.*?)</` + regexp.QuoteMeta(name) + `\s*>`)
-	m := re.FindStringSubmatch(text)
-	if m == nil {
-		return ""
-	}
-	return strings.TrimSpace(html.UnescapeString(m[1]))
-}
-
-func firstXML(text string, names ...string) string {
-	for _, n := range names {
-		if v := xmlElement(text, n); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-// parseXMLSummary extracts the <summary>...</summary> document from a model
-// reply — discarding any conversational text before/after it — and converts
-// it to the canonical markdown checkpoint via normalizeSummary.
-func parseXMLSummary(out string) (string, bool) {
-	scope := out
-	if i := indexFold(scope, "<summary"); i >= 0 {
-		scope = scope[i:]
-		if j := indexFold(scope, "</summary>"); j >= 0 {
-			scope = scope[:j]
-		}
-	} else if indexFold(scope, "<objective") < 0 {
-		return "", false
-	}
-	fields := []struct{ heading, value string }{
-		{"## Objective", firstXML(scope, "objective", "goal")},
-		{"## Requirements", firstXML(scope, "requirements", "requirement")},
-		{"## Decisions", firstXML(scope, "decisions", "decision")},
 	}
 	var b strings.Builder
 	any := false
-	for _, f := range fields {
-		if f.value != "" {
-			any = true
-			b.WriteString(f.heading + "\n" + f.value + "\n\n")
+	add := func(heading, value string) {
+		if strings.TrimSpace(value) == "" {
+			return
 		}
+		any = true
+		b.WriteString(heading + "\n" + strings.TrimSpace(value) + "\n\n")
 	}
-	completed := xmlElement(scope, "completed")
-	active := xmlElement(scope, "active")
-	blocked := xmlElement(scope, "blocked")
-	if completed != "" || active != "" || blocked != "" {
+	add("## Objective", a.Objective)
+	add("## Requirements", a.Requirements)
+	add("## Decisions", a.Decisions)
+	if strings.TrimSpace(a.Completed) != "" || strings.TrimSpace(a.Active) != "" || strings.TrimSpace(a.Blocked) != "" {
 		any = true
 		b.WriteString("## Work State\n")
-		if completed != "" {
-			b.WriteString("### Completed\n" + completed + "\n")
+		if strings.TrimSpace(a.Completed) != "" {
+			b.WriteString("### Completed\n" + strings.TrimSpace(a.Completed) + "\n")
 		}
-		if active != "" {
-			b.WriteString("### Active\n" + active + "\n")
+		if strings.TrimSpace(a.Active) != "" {
+			b.WriteString("### Active\n" + strings.TrimSpace(a.Active) + "\n")
 		}
-		if blocked != "" {
-			b.WriteString("### Blocked\n" + blocked + "\n")
+		if strings.TrimSpace(a.Blocked) != "" {
+			b.WriteString("### Blocked\n" + strings.TrimSpace(a.Blocked) + "\n")
 		}
 		b.WriteString("\n")
 	}
-	for _, f := range []struct{ heading, value string }{
-		{"## Next Move", firstXML(scope, "next_move", "nextmove", "next-move")},
-		{"## Relevant Files", firstXML(scope, "relevant_files", "relevantfiles", "relevant-files", "files")},
-		{"## Important Context", firstXML(scope, "important_context", "importantcontext", "important")},
-	} {
-		if f.value != "" {
-			any = true
-			b.WriteString(f.heading + "\n" + f.value + "\n\n")
-		}
-	}
+	add("## Next Move", a.NextMove)
+	add("## Relevant Files", a.RelevantFiles)
+	add("## Important Context", a.ImportantContext)
 	if !any {
 		return "", false
 	}
 	return normalizeSummary(b.String())
-}
-
-// normalizeSummaryAny accepts the XML summary format (preferred) and falls
-// back to the legacy markdown headings for backward compatibility.
-func normalizeSummaryAny(out string) (string, bool) {
-	if norm, ok := parseXMLSummary(out); ok {
-		return norm, true
-	}
-	return normalizeSummary(out)
 }
 
 // stripWorkspaceDocs removes the contents of the injected workspace .md files

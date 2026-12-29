@@ -51,7 +51,9 @@ func (m *fakeModel) GenerateContent(_ context.Context, msgs []llms.MessageConten
 		}
 	}
 	m.lastText = b.String()
-	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: m.resp}}}, nil
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{
+		ToolCalls: []llms.ToolCall{{Type: "function", FunctionCall: &llms.FunctionCall{Name: "submit_verdict", Arguments: m.resp}}},
+	}}}, nil
 }
 
 func TestClipMiddleRunesPreservesHeadAndTail(t *testing.T) {
@@ -99,6 +101,13 @@ func TestJudgeEvidencePromptRequiresEvidence(t *testing.T) {
 	}
 	if strings.Contains(m.lastText, "primary source of truth") {
 		t.Fatalf("evidence prompt must not contain trust-final rule:\n%s", m.lastText)
+	}
+}
+
+func TestJudgeRejectsInvalidToolArgs(t *testing.T) {
+	m := &fakeModel{resp: `not json`}
+	if _, err := Judge(context.Background(), m, "Answer the user", "(none)", "user: hi", "Hello!"); err == nil {
+		t.Fatalf("invalid submit_verdict arguments must error")
 	}
 }
 

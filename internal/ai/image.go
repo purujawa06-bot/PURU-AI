@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -12,6 +13,24 @@ import (
 
 // maxReadImageBytes caps one read_image input (base64 adds about 33% on the wire).
 const maxReadImageBytes = 10 << 20
+
+// imageAnalysisToolName is the forced function the vision model must call
+// with its analysis.
+const imageAnalysisToolName = "submit_image_analysis"
+
+func imageAnalysisTool() llms.Tool {
+	return llms.Tool{Type: "function", Function: &llms.FunctionDefinition{
+		Name:        imageAnalysisToolName,
+		Description: "Submit your analysis of the image. Call exactly once.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"analysis": map[string]any{"type": "string", "description": "Your analysis/answer about the image"},
+			},
+			"required": []string{"analysis"},
+		},
+	}}
+}
 
 // readImage sends a local image plus prompt to the request's model and returns
 // its text answer. A provider rejection (e.g. a model without image support)
@@ -63,12 +82,33 @@ func readImage(ctx context.Context, model llms.Model, workspace string, restrict
 			llms.TextContent{Text: prompt},
 			llms.BinaryContent{MIMEType: mime, Data: data},
 		},
-	}}, llms.WithStreamingFunc(noopStream))
+	}}, llms.WithStreamingFunc(noopStream),
+		llms.WithTools([]llms.Tool{imageAnalysisTool()}),
+		llms.WithToolChoice(llms.ToolChoice{Type: "function", Function: &llms.FunctionReference{Name: imageAnalysisToolName}}),
+	)
 	if err != nil {
 		return nil, outputErr("read_image.model_failed", err)
 	}
-	if resp == nil || len(resp.Choices) == 0 || resp.Choices[0] == nil || strings.TrimSpace(resp.Choices[0].Content) == "" {
+	analysis := ""
+	if resp != nil {
+		for _, ch := range resp.Choices {
+			if ch == nil {
+				continue
+			}
+			for _, tc := range ch.ToolCalls {
+				if tc.FunctionCall != nil && strings.EqualFold(strings.TrimSpace(tc.FunctionCall.Name), imageAnalysisToolName) {
+					var parsed struct {
+						Analysis string `json:"analysis"`
+					}
+					if json.Unmarshal([]byte(strings.TrimSpace(tc.FunctionCall.Arguments)), &parsed) == nil {
+						analysis = strings.TrimSpace(parsed.Analysis)
+					}
+				}
+			}
+		}
+	}
+	if analysis == "" {
 		return nil, outputErr("read_image.empty")
 	}
-	return map[string]any{"path": path, "mime_type": mime, "output": strings.TrimSpace(resp.Choices[0].Content)}, nil
+	return map[string]any{"path": path, "mime_type": mime, "output": analysis}, nil
 }

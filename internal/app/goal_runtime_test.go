@@ -72,7 +72,9 @@ func (m *fakeJudgeModel) GenerateContent(_ context.Context, msgs []llms.MessageC
 			m.last = t.Text
 		}
 	}
-	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: m.resp}}}, nil
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{
+		ToolCalls: []llms.ToolCall{{Type: "function", FunctionCall: &llms.FunctionCall{Name: "submit_verdict", Arguments: m.resp}}},
+	}}}, nil
 }
 
 func TestGoalRuntimeFactsIncludeActiveSkill(t *testing.T) {

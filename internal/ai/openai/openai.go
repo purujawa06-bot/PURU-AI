@@ -147,6 +147,7 @@ type wireRequest struct {
 	Stream        bool           `json:"stream,omitempty"`
 	StreamOptions *streamOptions `json:"stream_options,omitempty"`
 	Tools         []wireTool     `json:"tools,omitempty"`
+	ToolChoice    any            `json:"tool_choice,omitempty"`
 }
 
 type streamOptions struct {
@@ -325,6 +326,9 @@ func (c *Client) GenerateContentWithReasoning(ctx context.Context, messages []ll
 		if t.Function != nil {
 			req.Tools = append(req.Tools, wireTool{Type: t.Type, Function: *t.Function})
 		}
+	}
+	if opts.ToolChoice != nil {
+		req.ToolChoice = opts.ToolChoice
 	}
 
 	resp, err := c.roundTrip(ctx, req, opts)

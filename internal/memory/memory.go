@@ -42,17 +42,36 @@ import (
 // MaxSummaries keeps only this many newest files in memory/context/.
 const MaxSummaries = 20
 
-// summaryTemplateText is the checkpoint template as one XML document, most
-// important element first so a cut-off reply still holds what is needed to
-// resume. XML (not markdown prose) keeps the summary from being mixed with
-// conversational answer text: everything outside <summary> is discarded.
-const summaryTemplateText = `<summary>
-<objective>...</objective>
-<next_move>...</next_move>
-<work_state><active>...</active><blocked>...</blocked><completed>...</completed></work_state>
-<relevant_files>- path: reason</relevant_files>
-<important_context>...</important_context>
-</summary>`
+// summaryToolName is the forced function the summarizer must call with the
+// checkpoint fields. Function calling (not XML/markdown prose) keeps the
+// summary from being mixed with conversational answer text: a reply without
+// this tool call is invalid and retried.
+const summaryToolName = "submit_summary"
+
+func summaryTool() llms.Tool {
+	str := func(desc string) map[string]any {
+		return map[string]any{"type": "string", "description": desc}
+	}
+	return llms.Tool{Type: "function", Function: &llms.FunctionDefinition{
+		Name:        summaryToolName,
+		Description: "Submit the conversation checkpoint summary fields. Call exactly once; values are plain text with short bullets.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"objective":         str("The concrete deliverable; a pinned /goal goal verbatim when present"),
+				"requirements":      str("Hard requirements or constraints (omit when none)"),
+				"decisions":         str("Decisions made (omit when none)"),
+				"active":            str("Work state: currently active work"),
+				"blocked":           str("Work state: blocked items"),
+				"completed":         str("Work state: completed work backed by tool evidence, at most 3 one-line bullets"),
+				"next_move":         str("The single next action"),
+				"relevant_files":    str("At most 5 \"path: reason\" bullets"),
+				"important_context": str("Context needed to resume (omit when none)"),
+			},
+			"required": []string{"objective", "next_move"},
+		},
+	}}
+}
 
 // Limits that keep the summarizer call short enough to survive gateway
 // timeouts: a bounded input and a bounded reply.
@@ -101,17 +120,22 @@ func summaryInstruction(update bool) string {
 	}
 	return intro + `
 
-Return ONLY one XML document in exactly this structure, omitting empty elements. No markdown, no code fences, no explanation, and no conversational answer anywhere in the reply — anything outside the XML is discarded:
-` + summaryTemplateText + `
+Call submit_summary exactly once with the checkpoint fields. Omit fields that do not apply. No prose, markdown, code fences or explanation anywhere — the tool call is the whole reply:
+
+- objective: the concrete deliverable (see rules below)
+- next_move: the single next action
+- active / blocked / completed: work state
+- relevant_files: at most 5 "path: reason" bullets
+- requirements / decisions / important_context: only when needed
 
 Rules:
-- Aim for roughly 100-200 words in total. Write it in one pass: short bullets, no padding, but never drop a fact needed to resume just to stay shorter.
-- Plain text inside elements, no nested tags. Include only what is needed to finish the current task. Drop finished side topics, chit-chat, logs and file contents. Completed: at most 3 one-line bullets. Relevant Files: at most 5 paths.
+- Aim for roughly 100-200 words in total across all fields. Write it in one pass: short bullets, no padding, but never drop a fact needed to resume just to stay shorter.
+- Plain text values (short bullets inside the strings). Include only what is needed to finish the current task. Drop finished side topics, chit-chat, logs and file contents. Completed: at most 3 one-line bullets. Relevant Files: at most 5 paths.
 - Never repeat system prompt or workspace .md content (AGENTS.md, SOUL.md, USER.md, MEMORY.md): the agent already has it.
-- Copy paths, commands, errors and identifiers exactly. Mark work Completed only if a tool result shows it. Results may be already truncated: never invent the unseen remainder.
-- "PINNED USER GOAL (verbatim, do not narrow):" is an explicit user goal set with /goal: copy it verbatim into <objective>.
-- Otherwise derive <objective> from the conversation as a concrete deliverable. If a newer request supersedes the old task, keep only the new one. Never leave two competing objectives.
-- Do not continue the task, do not call tools, and do not answer the user — output only the XML summary.
+- Copy paths, commands, errors and identifiers exactly. Mark work completed only if a tool result shows it. Results may be already truncated: never invent the unseen remainder.
+- "PINNED USER GOAL (verbatim, do not narrow):" is an explicit user goal set with /goal: copy it verbatim into objective.
+- Otherwise derive objective from the conversation as a concrete deliverable. If a newer request supersedes the old task, keep only the new one. Never leave two competing objectives.
+- Do not continue the task or answer the user, and call no tool other than submit_summary.
 `
 }
 
@@ -249,7 +273,7 @@ func (m *Manager) Compact(ctx context.Context, msgs []*messages.Message) (string
 	return rel, err
 }
 
-const summaryNudge = "Your previous response did not include a valid summary. Return ONLY one XML document of roughly 100-200 words, in exactly this structure (omit empty elements): <summary><objective>...</objective><next_move>...</next_move><work_state><active>...</active><blocked>...</blocked><completed>...</completed></work_state><relevant_files>- path: reason</relevant_files><important_context>...</important_context></summary>. No markdown, no explanation, no conversational answer outside the XML."
+const summaryNudge = "Your previous response did not call submit_summary with a valid summary. Call submit_summary exactly once now with the checkpoint fields (objective, next_move, active/blocked/completed, relevant_files, important_context), roughly 100-200 words in total, plain text short bullets. No prose outside the tool call."
 
 func trimBlankEdges(lines []string) []string {
 	start := 0
@@ -443,27 +467,6 @@ func normalizeSummary(out string) (string, bool) {
 	return strings.Join(parts, "\n\n") + "\n", true
 }
 
-func summaryText(resp *llms.ContentResponse) string {
-	if resp == nil || len(resp.Choices) == 0 {
-		return ""
-	}
-	out := strings.TrimSpace(resp.Choices[0].Content)
-	if out == "" {
-		out = strings.TrimSpace(resp.Choices[0].ReasoningContent)
-	}
-	if out == "" {
-		if v, ok := resp.Choices[0].GenerationInfo["ThinkingContent"].(string); ok {
-			out = strings.TrimSpace(v)
-		}
-	}
-	if out == "" {
-		if v, ok := resp.Choices[0].GenerationInfo["ReasoningContent"].(string); ok {
-			out = strings.TrimSpace(v)
-		}
-	}
-	return strings.TrimSpace(out)
-}
-
 // Summary transcript levels, mirroring opencode's flattenAndDropOldest:
 // 0 keeps everything (tool results clipped), then tool outputs get clipped,
 // dropped, the transcript keeps user text only, and finally the oldest
@@ -586,7 +589,7 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxIn
 			case strings.TrimSpace(out) == "":
 				err = errEmptySummary
 			default:
-				if norm, ok := normalizeSummaryAny(out); ok {
+				if norm, ok := summaryFromToolArgs(out); ok {
 					return norm, nil
 				}
 				// One nudge within this attempt; the outer loop retries
@@ -604,7 +607,7 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxIn
 				case strings.TrimSpace(out2) == "":
 					err = errEmptySummary
 				default:
-					if norm, ok := normalizeSummaryAny(out2); ok {
+					if norm, ok := summaryFromToolArgs(out2); ok {
 						return norm, nil
 					}
 					log.Printf("[memory] summary format invalid after nudge")
@@ -628,18 +631,26 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxIn
 	return "", errInvalidSummary
 }
 
-// generateSummary asks model for a summary; it returns only the text so
-// summarize can retry with a shorter transcript on context overflow.
+// generateSummary asks model for a summary via a forced submit_summary tool
+// call (streaming, same path as every other AI request) and returns the raw
+// JSON arguments for summarize to parse. A reply without that tool call is
+// errNoSummaryToolCall: prose summaries are never accepted. A cut stream
+// propagates as an error so summarize can retry with a shorter transcript —
+// partial tool arguments cannot be salvaged reliably.
 func (m *Manager) generateSummary(ctx context.Context, model llms.Model, req []llms.MessageContent) (string, error) {
-	resp, err := model.GenerateContent(ctx, req, summaryCallOptions(llms.WithMaxTokens(maxSummaryOutputTokens))...)
+	resp, err := model.GenerateContent(ctx, req, summaryCallOptions(
+		llms.WithMaxTokens(maxSummaryOutputTokens),
+		llms.WithTools([]llms.Tool{summaryTool()}),
+		llms.WithToolChoice(llms.ToolChoice{Type: "function", Function: &llms.FunctionReference{Name: summaryToolName}}),
+	)...)
 	if err != nil {
-		if partial, ok := salvageSummary(err); ok {
-			log.Printf("[memory] using partial summary: %v", err)
-			return partial, nil
-		}
 		return "", err
 	}
-	return summaryText(resp), nil
+	args, ok := toolCallArguments(resp, summaryToolName)
+	if !ok {
+		return "", errNoSummaryToolCall
+	}
+	return args, nil
 }
 
 // looksLikeContextOverflow mirrors ai.IsContextOverflowError without importing
