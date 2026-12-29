@@ -46,7 +46,6 @@ func JudgeEvidence(ctx context.Context, model llms.Model, objective, runtimeFact
 		llms.TextParts(llms.ChatMessageTypeHuman, prompt),
 	}, llms.WithTemperature(0), llms.WithStreamingFunc(func(context.Context, []byte) error { return nil }),
 		llms.WithTools([]llms.Tool{judgeTool()}),
-		llms.WithToolChoice(llms.ToolChoice{Type: "function", Function: &llms.FunctionReference{Name: judgeToolName}}),
 	)
 	if err != nil {
 		return JudgeResult{}, err
@@ -65,7 +64,8 @@ func JudgeEvidence(ctx context.Context, model llms.Model, objective, runtimeFact
 	return r, nil
 }
 
-// judgeToolName is the forced function the reviewer must call with its verdict.
+// judgeToolName is the function the reviewer must call with its verdict
+// (required by the judge prompt).
 const judgeToolName = "submit_verdict"
 
 func judgeTool() llms.Tool {

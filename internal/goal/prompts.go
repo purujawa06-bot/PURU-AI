@@ -27,7 +27,7 @@ const judgeTrustFinalRules = `- The assistant's final answer is the primary sour
 // runtime facts, conversation, and the assistant final answer.
 const judgePrompt = `You are a goal reviewer. Decide whether the active goal is met.
 
-Call submit_verdict exactly once with verdict ("done", "continue", "blocked", or "paused"), a short reason, and next_step only when continuing. Do not write prose outside the tool call.
+You MUST respond by calling the submit_verdict function tool exactly once with verdict ("done", "continue", "blocked", or "paused"), a short reason, and next_step only when continuing. Do not write any prose or JSON outside the tool call — the tool call is the only valid response.
 
 Rules:
 %s

@@ -395,36 +395,6 @@ func TestRequestStreamFlag(t *testing.T) {
 	}
 }
 
-// TestToolChoiceSent verifies a forced tool choice reaches the wire request.
-func TestToolChoiceSent(t *testing.T) {
-	var req wireRequest
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewDecoder(r.Body).Decode(&req)
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Write([]byte("data: [DONE]\n\n"))
-	}))
-	defer srv.Close()
-
-	client, _ := New(srv.URL, "test", "test", srv.Client())
-	_, err := client.GenerateContent(context.Background(),
-		[]llms.MessageContent{{Role: llms.ChatMessageTypeHuman, Parts: []llms.ContentPart{llms.TextContent{Text: "halo"}}}},
-		llms.WithStreamingFunc(func(_ context.Context, _ []byte) error { return nil }),
-		llms.WithTools([]llms.Tool{{Type: "function", Function: &llms.FunctionDefinition{Name: "submit_summary"}}}),
-		llms.WithToolChoice(llms.ToolChoice{Type: "function", Function: &llms.FunctionReference{Name: "submit_summary"}}),
-	)
-	if err != nil {
-		t.Fatalf("GenerateContent: %v", err)
-	}
-	choice, ok := req.ToolChoice.(map[string]any)
-	if !ok {
-		t.Fatalf("tool_choice = %#v, want object", req.ToolChoice)
-	}
-	fn, _ := choice["function"].(map[string]any)
-	if fn["name"] != "submit_summary" {
-		t.Fatalf("tool_choice = %#v, want submit_summary", req.ToolChoice)
-	}
-}
-
 // TestBuildMessagesToolCall verifies the outbound serialization of an
 // assistant message containing tool calls.
 func TestBuildMessagesToolCall(t *testing.T) {

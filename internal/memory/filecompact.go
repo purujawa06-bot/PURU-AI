@@ -212,7 +212,6 @@ func (m *Manager) compactWorkspaceFile(label, path, original string, origTokens,
 	}
 	resp, err := model.GenerateContent(ctx, req, summaryCallOptions(
 		llms.WithTools([]llms.Tool{fileRewriteTool()}),
-		llms.WithToolChoice(llms.ToolChoice{Type: "function", Function: &llms.FunctionReference{Name: fileRewriteToolName}}),
 	)...)
 	if err != nil {
 		log.Printf("[memory] file compact %s failed: %v", label, err)
@@ -280,8 +279,8 @@ func (m *Manager) compactWorkspaceFile(label, path, original string, origTokens,
 	log.Printf("[memory] file compact %s done: %d -> %d tokens (original kept as %s.bak)", label, origTokens, resultTokens, label)
 }
 
-// fileRewriteToolName is the forced function the rewrite must call with the
-// new file content.
+// fileRewriteToolName is the function the rewrite must call with the new file
+// content (required by the compaction instruction).
 const fileRewriteToolName = "submit_file_rewrite"
 
 func fileRewriteTool() llms.Tool {
@@ -316,7 +315,7 @@ Rules:
 - Merge duplicate or overlapping entries; drop filler, repetition, and obsolete details. When two entries conflict, keep the newer/more specific one.
 - Do not invent content that is not in the original. Keep the same language as the original.
 - Aim for at most about %d tokens (roughly %d words) — noticeably shorter than the original.
-- Submit the rewritten markdown only via submit_file_rewrite's content argument: no preamble, no explanation, no code fences outside the tool call.%s`, label, targetTokens, words, userRules)
+- You MUST respond by calling the submit_file_rewrite function tool exactly once with the full rewritten content. Do not output any plain text, markdown, or code fences outside the tool call.%s`, label, targetTokens, words, userRules)
 }
 
 // splitLeadingFrontmatter splits a leading YAML frontmatter block ("---"

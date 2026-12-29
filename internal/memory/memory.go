@@ -631,17 +631,16 @@ func (m *Manager) summarize(ctx context.Context, msgs []*messages.Message, maxIn
 	return "", errInvalidSummary
 }
 
-// generateSummary asks model for a summary via a forced submit_summary tool
+// generateSummary asks model for a summary via a submit_summary tool
 // call (streaming, same path as every other AI request) and returns the raw
-// JSON arguments for summarize to parse. A reply without that tool call is
-// errNoSummaryToolCall: prose summaries are never accepted. A cut stream
-// propagates as an error so summarize can retry with a shorter transcript —
-// partial tool arguments cannot be salvaged reliably.
+// JSON arguments for summarize to parse. The summary instruction requires the
+// tool call; a reply without it is errNoSummaryToolCall and prose summaries are
+// never accepted. A cut stream propagates as an error so summarize can retry
+// with a shorter transcript — partial tool arguments cannot be salvaged reliably.
 func (m *Manager) generateSummary(ctx context.Context, model llms.Model, req []llms.MessageContent) (string, error) {
 	resp, err := model.GenerateContent(ctx, req, summaryCallOptions(
 		llms.WithMaxTokens(maxSummaryOutputTokens),
 		llms.WithTools([]llms.Tool{summaryTool()}),
-		llms.WithToolChoice(llms.ToolChoice{Type: "function", Function: &llms.FunctionReference{Name: summaryToolName}}),
 	)...)
 	if err != nil {
 		return "", err

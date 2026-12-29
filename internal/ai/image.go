@@ -14,14 +14,14 @@ import (
 // maxReadImageBytes caps one read_image input (base64 adds about 33% on the wire).
 const maxReadImageBytes = 10 << 20
 
-// imageAnalysisToolName is the forced function the vision model must call
-// with its analysis.
+// imageAnalysisToolName is the function the vision model must call with its
+// analysis (required by the prompt).
 const imageAnalysisToolName = "submit_image_analysis"
 
 func imageAnalysisTool() llms.Tool {
 	return llms.Tool{Type: "function", Function: &llms.FunctionDefinition{
 		Name:        imageAnalysisToolName,
-		Description: "Submit your analysis of the image. Call exactly once.",
+		Description: "Submit your analysis of the image. You MUST call this exactly once; do not answer with plain text.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -79,12 +79,11 @@ func readImage(ctx context.Context, model llms.Model, workspace string, restrict
 	resp, err := model.GenerateContent(ctx, []llms.MessageContent{{
 		Role: llms.ChatMessageTypeHuman,
 		Parts: []llms.ContentPart{
-			llms.TextContent{Text: prompt},
+			llms.TextContent{Text: prompt + "\n\nYou MUST respond by calling the submit_image_analysis function tool exactly once with your analysis. Do not answer with plain text."},
 			llms.BinaryContent{MIMEType: mime, Data: data},
 		},
 	}}, llms.WithStreamingFunc(noopStream),
 		llms.WithTools([]llms.Tool{imageAnalysisTool()}),
-		llms.WithToolChoice(llms.ToolChoice{Type: "function", Function: &llms.FunctionReference{Name: imageAnalysisToolName}}),
 	)
 	if err != nil {
 		return nil, outputErr("read_image.model_failed", err)
